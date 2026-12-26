@@ -1,0 +1,99 @@
+//! Decode independent pages under a shared output limit.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use dataframe_codecs::{gzip, snappy};
+
+ghost { from RattleGenerated.Prelude use Some, Ok, Err };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+/// The encoding of one complete page.
+#[derive(Clone, Copy)]
+pub enum Format {
+    Gzip,
+    Snappy,
+    Lz4Block,
+    Lz4Frame,
+    Zstd,
+}
+
+/// Each error carries the zero-based position of the rejected page.
+#[derive(Clone, Copy)]
+pub enum Error {
+    /// The declared size exceeds the per-page limit.
+    PageLimit(usize),
+    /// The declared size exceeds the remaining output budget.
+    TotalLimit(usize),
+    /// The codec rejected the input or its declared size.
+    InvalidPage(usize),
+    /// The number of accepted pages has reached `usize::MAX`.
+    PageCountLimit(usize),
+}
+
+/// Decode one page at a time. No compressed input or output is retained.
+#[derive(Drop)]
+pub struct Decoder {
+    max_page: usize,
+    remaining: usize,
+    position: usize,
+}
+
+fn read(format: Format, input: &[u8], expected: usize) -> Option<Vec<u8>>
+    ensures exact { result ≡ specs.read format input.now expected }
+    ensures size { (it : _) → result ≡ Some it → length it ≡ expected }
+{
+    match format {
+        Format::Gzip => gzip::decode(input, expected),
+        Format::Snappy => snappy::decode(input, expected),
+        Format::Lz4Block => lz4::decode_block(input, expected),
+        Format::Lz4Frame => lz4::decode_frame(input, expected),
+        Format::Zstd => zstd::decode(input, expected),
+    }
+}
+
+impl Decoder {
+    /// Set trusted limits on decoded bytes per page and across all pages.
+    pub fn new(max_page: usize, max_total: usize) -> Self
+        ensures page { result.max_page ≡ max_page }
+        ensures total { result.remaining ≡ max_total }
+        ensures start { result.position ≡ 0 }
+    {
+        Self { max_page, remaining: max_total, position: 0 }
+    }
+
+    /// Number of pages successfully decoded so far.
+    pub fn position(&self) -> usize
+        ensures { result ≡ self.now.position }
+    {
+        self.position
+    }
+
+    /// Unspent output bytes, including those available for the next page.
+    pub fn remaining(&self) -> usize
+        ensures { result ≡ self.now.remaining }
+    {
+        self.remaining
+    }
+
+    /// Check the declared size before decoding. A rejected page consumes
+    /// neither a position nor any bytes, so a caller can retry it.
+    pub fn decode(&mut self, format: Format, input: &[u8], expected: usize) -> Result<Vec<u8>, Error>
+        ensures limit { self.new.max_page ≡ self.old.max_page }
+        ensures exact {
+            elim result [
+                Ok bytes ↦ specs.Accepted self.old self.new format input.now expected bytes
+              | Err error ↦ (self.new ≡ self.old) × specs.Rejected self.old format input.now expected error
+            ]
+        }
+    {
+        if expected > self.max_page { return Err(Error::PageLimit(self.position)); }
+        if expected > self.remaining { return Err(Error::TotalLimit(self.position)); }
+        if self.position == usize::MAX { return Err(Error::PageCountLimit(self.position)); }
+        let Some(bytes) = read(format, input, expected) else { return Err(Error::InvalidPage(self.position)); };
+        self.remaining -= expected;
+        self.position += 1;
+        Ok(bytes)
+    }
+}

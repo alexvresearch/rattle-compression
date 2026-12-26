@@ -1,0 +1,105 @@
+use dataframe_codecs::{gzip, snappy};
+use pages::{Decoder, Error, Format};
+
+fn mixed_pages() {
+    let mut d = Decoder::new(6, 10);
+    let first = gzip::encode(b"Oslo");
+    let second = zstd::encode(b"Bergen");
+    let Ok(bytes) = d.decode(Format::Gzip, &first, 4) else { panic!(); };
+    assert_eq!(bytes, b"Oslo");
+    assert_eq!(d.remaining(), 6);
+    let Ok(bytes) = d.decode(Format::Zstd, &second, 6) else { panic!(); };
+    assert_eq!(bytes, b"Bergen");
+    assert_eq!(d.remaining(), 0);
+    assert_eq!(d.position(), 2);
+}
+
+// Malformed bytes would cause InvalidPage if the codec ran first.
+fn limits_before_input() {
+    let mut d = Decoder::new(4, 5);
+    for format in [Format::Gzip, Format::Snappy, Format::Lz4Block, Format::Lz4Frame, Format::Zstd] {
+        let Err(Error::PageLimit(i)) = d.decode(format, &[], usize::MAX) else { panic!(); };
+        assert_eq!(i, 0);
+    }
+    // A valid frame can fit the overall budget and still exceed one page.
+    let larger = lz4::encode_frame(b"Paris");
+    let Err(Error::PageLimit(i)) = d.decode(Format::Lz4Frame, &larger, 5) else { panic!(); };
+    assert_eq!(i, 0);
+    assert_eq!(d.remaining(), 5);
+    let first = snappy::encode(b"Oslo");
+    let Ok(bytes) = d.decode(Format::Snappy, &first, 4) else { panic!(); };
+    assert_eq!(bytes, b"Oslo");
+
+    let Err(Error::TotalLimit(i)) = d.decode(Format::Lz4Frame, &[], 2) else { panic!(); };
+    assert_eq!(i, 1);
+    let Err(Error::PageLimit(i)) = d.decode(Format::Gzip, &[], 5) else { panic!(); };
+    assert_eq!(i, 1);
+    assert_eq!(d.position(), 1);
+    assert_eq!(d.remaining(), 1);
+
+    let Ok(bytes) = d.decode(Format::Lz4Block, &[0x10, 42], 1) else { panic!(); };
+    assert_eq!(bytes, &[42]);
+    assert_eq!(d.remaining(), 0);
+    let Err(Error::TotalLimit(i)) = d.decode(Format::Snappy, &first, 4) else { panic!(); };
+    assert_eq!(i, 2);
+}
+
+// A sum of already decoded bytes and the next size would overflow.
+fn maximum_size() {
+    let mut d = Decoder::new(usize::MAX, usize::MAX);
+    let Ok(_) = d.decode(Format::Snappy, &[1, 0, 42], 1) else { panic!(); };
+    let Err(Error::TotalLimit(i)) = d.decode(Format::Snappy, &[], usize::MAX) else { panic!(); };
+    assert_eq!(i, 1);
+    assert_eq!(d.remaining(), usize::MAX - 1);
+}
+
+fn retry_page(d: &mut Decoder, format: Format, page: &[u8], plain: &[u8]) {
+    let position = d.position();
+    let remaining = d.remaining();
+    let end = page.len() - 1;
+    let Err(Error::InvalidPage(i)) = d.decode(format, &page[..end], plain.len()) else { panic!(); };
+    assert_eq!(i, position);
+    let Err(Error::InvalidPage(i)) = d.decode(format, page, plain.len() - 1) else { panic!(); };
+    assert_eq!(i, position);
+    assert_eq!(d.position(), position);
+    assert_eq!(d.remaining(), remaining);
+    let Ok(bytes) = d.decode(format, page, plain.len()) else { panic!(); };
+    assert_eq!(bytes, plain);
+    assert_eq!(d.position(), position + 1);
+    assert_eq!(d.remaining(), remaining - bytes.len());
+}
+
+fn every_format() {
+    let plain = vec![42u8; 4096];
+    let mut d = Decoder::new(plain.len(), 5 * plain.len());
+    retry_page(&mut d, Format::Gzip, &gzip::encode(&plain), &plain);
+    retry_page(&mut d, Format::Snappy, &snappy::encode(&plain), &plain);
+    retry_page(&mut d, Format::Lz4Block, &lz4::encode_block(&plain), &plain);
+    retry_page(&mut d, Format::Lz4Frame, &lz4::encode_frame(&plain), &plain);
+    retry_page(&mut d, Format::Zstd, &zstd::encode(&plain), &plain);
+    assert_eq!(d.remaining(), 0);
+    assert_eq!(d.position(), 5);
+}
+
+fn empty_pages() {
+    let mut d = Decoder::new(0, 0);
+    let Ok(bytes) = d.decode(Format::Lz4Block, &[0], 0) else { panic!(); };
+    assert!(bytes.is_empty());
+    let Ok(bytes) = d.decode(Format::Gzip, &gzip::encode(b""), 0) else { panic!(); };
+    assert!(bytes.is_empty());
+    // A huge embedded Snappy length cannot override the declared size.
+    let header = [255, 255, 255, 255, 15];
+    let Err(Error::InvalidPage(i)) = d.decode(Format::Snappy, &header, 0) else { panic!(); };
+    assert_eq!(i, 2);
+    assert_eq!(d.remaining(), 0);
+    assert_eq!(d.position(), 2);
+}
+
+fn main() {
+    mixed_pages();
+    limits_before_input();
+    maximum_size();
+    every_format();
+    empty_pages();
+    println!("ok page sizes, budgets, codec errors and retries");
+}

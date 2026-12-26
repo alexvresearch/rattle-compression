@@ -1,0 +1,39 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.dataframe_codecs.specs use gzip_out, snappy_out
+from Rattle.lz4.specs use block_out, frame_out, on_some
+from Rattle.pages.types use Decoder, Error, Format
+from Rattle.zstd.specs use decoded
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use cond
+from std.List use List, []
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- A complete independent page, using the existing wire specifications.
+abbrev pub read : Format → List ℕ → ℕ → Option (List ℕ)
+read Format.Gzip input size = gzip_out size input
+read Format.Snappy input size = snappy_out size input
+read Format.Lz4Frame input size = frame_out input size
+read Format.Zstd input size = decoded input size
+read Format.Lz4Block input size = cond (ltb (255 * length input) size) none
+  (on_some (block_out 0 size [] input) (λ bytes. cond (eqb (length bytes) size) (some bytes) none))
+
+abbrev pub Fits : Decoder → ℕ → Type 0
+Fits old size = (size ≤ old.max_page) × (size ≤ old.remaining)
+
+-- An accepted page has exactly the declared size. Its actual output plus
+-- the new balance equals the old balance, even at the machine word limit.
+abbrev pub Accepted : Decoder → Decoder → Format → List ℕ → ℕ → List ℕ → Type 0
+Accepted old new format input size bytes = Fits old size
+  × (read format input size ≡ some bytes) × (length bytes ≡ size)
+  × (new.remaining + length bytes ≡ old.remaining) × (new.position ≡ old.position + 1)
+
+-- Check the page budget first, then the total, then the position counter.
+-- A payload error is possible only if all three checks succeeded.
+abbrev pub Rejected : Decoder → Format → List ℕ → ℕ → Error → Type 0
+Rejected old _ _ size (Error.PageLimit i) = (i ≡ old.position) × (old.max_page < size)
+Rejected old _ _ size (Error.TotalLimit i) = (i ≡ old.position) × (size ≤ old.max_page) × (old.remaining < size)
+Rejected old _ _ size (Error.PageCountLimit i) = (i ≡ old.position) × Fits old size × (old.position + 1 ≡ 2 ^ 64)
+Rejected old format input size (Error.InvalidPage i) = (i ≡ old.position) × Fits old size × (old.position + 1 < 2 ^ 64)
+  × (read format input size ≡ none)

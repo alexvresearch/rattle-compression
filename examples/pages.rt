@@ -1,0 +1,18 @@
+use dataframe_codecs::snappy;
+use pages::{Decoder, Error, Format};
+
+fn main() {
+    // Page lengths come from the file. Both output limits come from us.
+    let mut pages = Decoder::new(8, 10);
+    let first = snappy::encode(b"Oslo\n");
+    let second = zstd::encode(b"Lima\n");
+    let Ok(oslo) = pages.decode(Format::Snappy, &first, 5) else { panic!(); };
+    assert_eq!(oslo, b"Oslo\n");
+
+    // A bad length leaves the five remaining bytes available for a retry.
+    let Err(Error::TotalLimit(i)) = pages.decode(Format::Zstd, &second, 7) else { panic!(); };
+    assert_eq!(i, 1);
+    let Ok(lima) = pages.decode(Format::Zstd, &second, 5) else { panic!(); };
+    assert_eq!(lima, b"Lima\n");
+    println!("{} pages, {} bytes left", pages.position(), pages.remaining());
+}

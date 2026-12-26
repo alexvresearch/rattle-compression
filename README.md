@@ -3,6 +3,7 @@
 <p align="center">Encode byte buffers and decode them to an exact size.</p>
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="#bounded-pages">Bounded pages</a> ·
   <a href="#formats-and-limits">Formats and limits</a> ·
   <a href="#bazel">Bazel</a> ·
   <a href="#verification">Verification</a> ·
@@ -10,10 +11,11 @@
 </p>
 
 **rattle-compression** provides GZIP, Snappy, LZ4 and Zstandard in Rattle.
-The three crates depend only on the Rattle standard library. Each byte
-decoder takes a buffer and its expected uncompressed length. It returns
-`Some(bytes)` on success and `None` for a decoding error or size mismatch.
-Use a trusted size limit before passing a length from file metadata.
+The three codec crates depend only on the Rattle standard library.
+Their byte decoders take a buffer and its expected uncompressed length,
+returning `Some(bytes)` on success and `None` on failure. Use
+[`pages::Decoder`](pages/src/lib.rt) to check lengths from file metadata
+against trusted per-page and total output limits before decoding.
 
 ## Quick start
 
@@ -40,6 +42,53 @@ fn main() {
 Run `./run examples/column.rt` to [rebuild a nullable column](examples/column.rt)
 from eight presence flags and five Zstandard-compressed values. You can
 also pass the path to your own single-file Rattle program.
+
+## Bounded pages
+
+Run `./run examples/pages.rt` to [decode two pages and retry a bad length](examples/pages.rt).
+Pass one complete, independently compressed buffer to each call. A decoder
+can mix `Format::Gzip`, `Format::Snappy`, `Format::Lz4Block`,
+`Format::Lz4Frame` and `Format::Zstd`. It keeps only the limits and page
+position between calls.
+
+```rust
+use dataframe_codecs::snappy;
+use pages::{Decoder, Error, Format};
+
+fn main() {
+    // Page lengths come from the file. Both output limits come from us.
+    let mut pages = Decoder::new(8, 10);
+    let first = snappy::encode(b"Oslo\n");
+    let second = zstd::encode(b"Lima\n");
+    let Ok(oslo) = pages.decode(Format::Snappy, &first, 5) else { panic!(); };
+    assert_eq!(oslo, b"Oslo\n");
+
+    // A bad length leaves the five remaining bytes available for a retry.
+    let Err(Error::TotalLimit(i)) = pages.decode(Format::Zstd, &second, 7) else { panic!(); };
+    assert_eq!(i, 1);
+    let Ok(lima) = pages.decode(Format::Zstd, &second, 5) else { panic!(); };
+    assert_eq!(lima, b"Lima\n");
+    println!("{} pages, {} bytes left", pages.position(), pages.remaining());
+}
+```
+
+`Decoder::new(max_page, max_total)` takes both limits in decoded bytes.
+A success returns exactly the declared number of bytes, subtracts that
+count from `remaining()` and advances `position()` by one. Empty pages
+still advance the position. Errors preserve both values, so a retry
+uses the same zero-based page index.
+
+| Error in check order | Cause |
+| --- | --- |
+| `Error::PageLimit(i)` | The declared length exceeds `max_page`. |
+| `Error::TotalLimit(i)` | The length exceeds the remaining output budget. |
+| `Error::PageCountLimit(i)` | The number of successful pages has reached `usize::MAX`. |
+| `Error::InvalidPage(i)` | The codec rejected the payload or its declared length. |
+
+The first three checks run before decompression. The limits cover
+successful output bytes only. Limit compressed input and decoding attempts
+separately. Temporary codec buffers and spare vector capacity can increase
+memory use beyond the output size.
 
 ## Formats and limits
 
@@ -76,6 +125,7 @@ deps = [
     "@rattle//library/std",
     "@rattle_compression//dataframe_codecs:dataframe_codecs",
     "@rattle_compression//lz4:lz4",
+    "@rattle_compression//pages:pages",
     "@rattle_compression//zstd:zstd",
 ],
 ```
@@ -86,17 +136,20 @@ each crate in their dependency graph.
 
 ## Verification
 
-- `./run test` runs both examples and the fixture suites. They cover
+- `./run test` runs the examples and the fixture suites. They cover
   round trips, truncation, corrupted checksums, invalid offsets, frame
-  boundaries and mixed definition levels. Runtime builds use `--unproved`.
+  boundaries, mixed definition levels, oversized page metadata and
+  [retries across codecs](tests/pages.rt). Runtime builds use `--unproved`.
 - `./run interop` checks GZIP, LZ4 frames and Zstandard in both directions
   with a 131,400-byte CSV payload. This optional check requires Python 3
   and the `lz4` and `zstd` command-line tools on the host.
-- `./run prove` builds all three Rattle library targets with Bazel. The
+- `./run prove` builds all four Rattle library targets with Bazel. The
   contracts describe the encoders' output and decoder results against
   the [LZ4](lz4/specs/Lib.antt), [Zstandard](zstd/specs/Lib.antt) and
   [GZIP, Snappy and hybrid](dataframe_codecs/specs/Lib.antt) specifications.
-  Tests and examples are outside these proofs.
+  The [page contracts](pages/specs/Lib.antt) relate returned bytes to
+  those same specifications and check budget and position changes on
+  success and failure. Tests and examples are outside these proofs.
 
 ## Source and license
 
@@ -114,4 +167,5 @@ with its [standalone test](tests/zstd_frames.rt).
 
 ## Next steps
 
-Exercise streamed reads with explicit output limits and measure the codecs on Parquet pages. Keep the existing wire fixtures through any dependency change.
+Measure throughput and peak memory on Parquet pages. Keep the existing
+wire fixtures through any dependency change.
