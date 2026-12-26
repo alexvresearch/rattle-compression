@@ -1,0 +1,58 @@
+#!/bin/sh
+set -eu
+
+image=ghcr.io/rattle-tools/rattle@sha256:63a26ab8cb51849f2247d9e47f4b2af3a6fcb786e558e908f761bcdba9cdddc8
+root=$(cd "$(dirname "$0")" && pwd -P)
+usage() {
+    echo "usage: ./run [example|test|interop|prove|path/to/program.rt]" >&2
+    exit 2
+}
+
+[ "$#" -le 1 ] || usage
+case "${1-example}" in
+    example) set -- examples/quickstart.rt ;;
+    test)
+        cd "$root"
+        set -- examples/*.rt lz4/tests/*.rt dataframe_codecs/tests/*.rt tests/*.rt
+        ;;
+    interop) exec python3 "$root/tests/interop.py" ;;
+    prove) ;;
+    *.rt)
+        [ -f "$1" ] || { echo "Missing program: $1" >&2; exit 1; }
+        input=$(mktemp -d)
+        trap 'rm -rf "$input"' EXIT
+        cp -- "$1" "$input/main.rt"
+        set -- main.rt
+        ;;
+    *) usage ;;
+esac
+cd "$root"
+
+# Stream source into a disposable Linux workspace, including on remote Docker hosts.
+archive() {
+    if [ -n "${input-}" ]; then set -- -C "$input" main.rt; else set --; fi
+    COPYFILE_DISABLE=1 tar -cf - MODULE.bazel lz4 zstd dataframe_codecs tests examples "$@"
+}
+archive | docker run --rm -i --platform linux/amd64 --network none --cap-drop ALL "$image" sh -ec '
+    cd "$(mktemp -d)"
+    tar --no-same-owner --warning=no-unknown-keyword -xf -
+    if [ "$1" = prove ]; then
+        cp "$RATTLE_HOME/cache/MODULE.bazel.lock" .
+        exec bazel --batch build --override_module=rattle="$RATTLE_HOME/rattle" \
+            //lz4:lz4 //zstd:zstd //dataframe_codecs:dataframe_codecs
+    fi
+    for program do
+        echo "Running $program" >&2
+        libs=core,os,access,heap,global,alloc,std
+        set -- build --unproved --table-space 16777216 --crate-name app \
+            --output "$PWD/app" --library-crates "$libs"
+        for lib in core os access heap global alloc std; do
+            set -- "$@" "$lib=$RATTLE_HOME/lib/std/$lib/$lib.rti"
+        done
+        for crate in lz4 zstd dataframe_codecs; do
+            set -- "$@" "$crate=$PWD/$crate/src/lib.rt,core,os,std"
+        done
+        rattle "$@" "app=$PWD/$program,core,os,std,lz4,zstd,dataframe_codecs"
+        ./app
+    done
+' sh "$@"

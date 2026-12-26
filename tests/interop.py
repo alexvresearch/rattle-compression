@@ -1,0 +1,69 @@
+"""Check both directions of three frame formats against independent implementations."""
+
+import gzip
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+# Cross the 64 KiB LZ4 and 128 KiB Zstandard block boundaries.
+DATA = b"north,12\nsouth,97\n" * 7300
+
+
+def reference_frames():
+    return {
+        "gzip": gzip.compress(DATA, mtime=0),
+        "lz4": subprocess.check_output(["lz4", "-q", "-c", "-BX"], input=DATA),
+        "zstd": subprocess.check_output(["zstd", "-q", "-c"], input=DATA),
+    }
+
+
+def program(frames):
+    # The single-file runner reads its source from a tar stream. Embed the
+    # reference bytes so this check also works with a remote Docker daemon.
+    source = r'''use dataframe_codecs::gzip;
+use std::io::{self, Write};
+
+fn main() {
+    let mut original = Vec::new();
+    for _ in 0..7300 { original.extend_from_slice(b"north,12\nsouth,97\n"); }
+    let mut sink = io::stdout();
+'''
+    for name, frame in frames.items():
+        suffix = "_frame" if name == "lz4" else ""
+        source += f'''    let reference = {list(frame)};
+    assert_eq!({name}::decode{suffix}(&reference, original.len()).unwrap(), original);
+    let encoded = {name}::encode{suffix}(&original);
+    sink.write_all(&(encoded.len() as u32).to_le_bytes()).unwrap();
+    sink.write_all(&encoded).unwrap();
+'''
+    return source + "}\n"
+
+
+def main():
+    frames = reference_frames()
+    with tempfile.TemporaryDirectory() as tmp:
+        app = Path(tmp) / "reference.rt"
+        app.write_text(program(frames))
+        result = subprocess.check_output([ROOT / "run", app])
+
+    for name in frames:
+        size, = struct.unpack("<I", result[:4])
+        frame, result = result[4:4 + size], result[4 + size:]
+        if len(frame) != size:
+            raise ValueError(f"Truncated {name} frame")
+        if name == "gzip":
+            decoded = gzip.decompress(frame)
+        else:
+            decoded = subprocess.check_output([name, "-q", "-d", "-c"], input=frame)
+        if decoded != DATA:
+            raise ValueError(f"{name} changed the original bytes")
+        print(f"ok {name} in both directions, {len(DATA)} bytes")
+    if result:
+        raise ValueError("Unexpected trailing output")
+
+
+if __name__ == "__main__":
+    main()

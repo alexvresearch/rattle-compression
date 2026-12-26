@@ -1,0 +1,17 @@
+fn frames() {
+    for len in [0usize, 1, 7, 31, 255, 256, 4096, 65791, 65792, 131071, 131072, 131073, 524321] {
+        for period in [1usize, 13, 251] {
+            let input: Vec<u8> = (0..len).map(|i| (i % period) as u8).collect();
+            let frame = zstd::encode(&input);
+            assert_eq!(zstd::decode(&frame, len), Some(input));
+            assert!(zstd::decode(&frame, len + 1).is_none());
+            assert!(zstd::decode(&frame[..frame.len() - 1], len).is_none());
+            if len > 4095 { assert!(frame.len() < len / 2); }
+        }
+    }
+}
+
+fn main() {
+    frames();
+    println!("ok Zstandard round trips across size and block boundaries");
+}

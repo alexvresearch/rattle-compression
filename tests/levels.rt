@@ -1,0 +1,19 @@
+use dataframe_codecs::hybrid::{decode, flags, Flags};
+
+fn main() {
+    // First three present, then five packed bits. Ignore padding in the last group.
+    let levels = [6u8, 1, 3, 0xea];
+    assert_eq!(decode(&levels, 8, 1), Some(vec![1, 1, 1, 0, 1, 0, 1, 0]));
+    assert!(matches!(flags(&levels, 8), Flags::Mixed));
+    assert!(matches!(flags(&[16, 1], 8), Flags::Same(1)));
+    assert!(matches!(flags(&[3, 0xea], 5), Flags::Packed(_)));
+    for end in 0..levels.len() {
+        assert!(decode(&levels[..end], 8, 1).is_none());
+    }
+    assert!(decode(&[16, 2], 8, 1).is_none()); // A repeated 2 needs more than one bit.
+    assert!(decode(&[16, 1, 0], 8, 1).is_none());
+    assert!(decode(&[18, 1], 8, 1).is_none());
+    assert!(decode(&[], 0, 33).is_none());
+    assert!(decode(&[], 0x8000_0001, 1).is_none());
+    println!("ok repeated, packed and invalid Parquet definition levels");
+}

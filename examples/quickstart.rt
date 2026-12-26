@@ -1,0 +1,9 @@
+use dataframe_codecs::gzip;
+
+fn main() {
+    let rows = b"city,count\nOslo,17\nLima,25\n";
+    let member = gzip::encode(rows);
+    let decoded = gzip::decode(&member, rows.len()).unwrap();
+    assert_eq!(decoded, rows);
+    println!("{} bytes recovered", decoded.len());
+}

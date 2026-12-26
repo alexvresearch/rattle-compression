@@ -1,0 +1,16 @@
+use dataframe_codecs::hybrid;
+
+fn main() {
+    // A nullable column stores only the present values, in row order.
+    // Header 3 means one packed group of eight flags, lowest bit first.
+    let levels = hybrid::decode(&[3, 0xad], 8, 1).unwrap();
+    let frame = zstd::encode(&[8, 12, 9, 8, 10]);
+    let present = levels.iter().filter(|flag| **flag == 1).count();
+    let mut values = zstd::decode(&frame, present).unwrap().into_iter();
+    let mut rows = Vec::new();
+    for level in levels {
+        rows.push(if level == 1 { Some(values.next().unwrap()) } else { None });
+    }
+    assert_eq!(rows, vec![Some(8), None, Some(12), Some(9), None, Some(8), None, Some(10)]);
+    println!("{} rows, {} present values", rows.len(), present);
+}

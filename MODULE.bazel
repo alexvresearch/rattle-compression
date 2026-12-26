@@ -1,0 +1,3 @@
+module(name = "rattle_compression")
+
+bazel_dep(name = "rattle")
