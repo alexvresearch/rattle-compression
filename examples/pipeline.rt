@@ -1,0 +1,29 @@
+use pages::{Decoder, Encoder, Format};
+
+fn main() {
+    let mut rows = Vec::new();
+    for _ in 0..7300 { rows.extend_from_slice(b"north,12\nsouth,97\n"); }
+
+    // Four full 32 KiB pages and a short tail. Keep each payload's metadata.
+    let formats = [Format::Gzip, Format::Snappy, Format::Lz4Block, Format::Lz4Frame, Format::Zstd];
+    let mut writer = Encoder::new(32768, rows.len());
+    let mut pages = Vec::new();
+    for part in rows.chunks(32768) {
+        let format = formats[writer.position() % formats.len()];
+        let Ok(page) = writer.encode(format, part) else { panic!(); };
+        pages.push(page);
+    }
+    assert_eq!(writer.position(), 5);
+    assert_eq!(writer.remaining(), 0);
+
+    // Choose trusted limits independently of the incoming page sizes.
+    let mut reader = Decoder::new(32768, 131400);
+    let mut recovered = Vec::new();
+    for page in pages {
+        let Ok(part) = reader.decode_page(&page) else { panic!(); };
+        recovered.extend_from_slice(&part);
+    }
+    assert_eq!(recovered, rows);
+    assert_eq!(reader.remaining(), 0);
+    println!("{} pages, {} bytes recovered", reader.position(), recovered.len());
+}

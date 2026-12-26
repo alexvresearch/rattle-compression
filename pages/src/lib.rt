@@ -1,10 +1,11 @@
-//! Decode independent pages under a shared output limit.
+//! Encode and decode independent pages under limits on uncompressed bytes.
 
 #![targets("x86_64-linux")]
 #![never_panics]
 
 use dataframe_codecs::{gzip, snappy};
 
+ghost { from Prim.Native.Nat use ◌≤◌ };
 ghost { from RattleGenerated.Prelude use Some, Ok, Err };
 ghost { from native.List use length };
 ghost { from std.Path use ◌≡◌ };
@@ -22,11 +23,11 @@ pub enum Format {
 /// Each error carries the zero-based position of the rejected page.
 #[derive(Clone, Copy)]
 pub enum Error {
-    /// The declared size exceeds the per-page limit.
+    /// The uncompressed size exceeds the per-page limit.
     PageLimit(usize),
-    /// The declared size exceeds the remaining output budget.
+    /// The uncompressed size exceeds the remaining budget.
     TotalLimit(usize),
-    /// The codec rejected the input or its declared size.
+    /// The size exceeds the codec limit or the decoder rejected the page.
     InvalidPage(usize),
     /// The number of accepted pages has reached `usize::MAX`.
     PageCountLimit(usize),
@@ -95,5 +96,120 @@ impl Decoder {
         self.remaining -= expected;
         self.position += 1;
         Ok(bytes)
+    }
+
+    /// Validate and decode a page, using the same limits as `decode`.
+    pub fn decode_page(&mut self, page: &Page) -> Result<Vec<u8>, Error>
+        ensures limit { self.new.max_page ≡ self.old.max_page }
+        ensures exact {
+            elim result [
+                Ok bytes ↦ specs.Accepted self.old self.new page.now.format page.now.bytes page.now.size bytes
+              | Err error ↦ (self.new ≡ self.old) × specs.Rejected self.old page.now.format page.now.bytes page.now.size error
+            ]
+        }
+    {
+        self.decode(page.format, &page.bytes, page.size)
+    }
+}
+
+/// One independent payload with the metadata needed by `Decoder::decode`.
+#[derive(Drop)]
+pub struct Page {
+    pub format: Format,
+    /// Uncompressed byte count.
+    pub size: usize,
+    /// Encoded bytes, without any extra page header.
+    pub bytes: Vec<u8>,
+}
+
+/// Encode one page at a time. Only the limits and position persist.
+#[derive(Drop)]
+pub struct Encoder {
+    max_page: usize,
+    remaining: usize,
+    position: usize,
+}
+
+fn max_size(format: Format) -> usize
+    ensures { result ≡ specs.max_size format }
+{
+    match format {
+        Format::Snappy => u32::MAX as usize,
+        // Match the Zstandard reader's maximum decoded size.
+        Format::Zstd => 512 * 1024 * 1024,
+        _ => usize::MAX,
+    }
+}
+
+fn write(format: Format, input: &[u8]) -> Vec<u8>
+    requires size { length input.now ≤ specs.max_size format }
+    ensures exact { specs.Encodes format input.now result }
+{
+    match format {
+        Format::Gzip => gzip::encode(input),
+        Format::Snappy => snappy::encode(input),
+        Format::Lz4Block => lz4::encode_block(input),
+        Format::Lz4Frame => lz4::encode_frame(input),
+        Format::Zstd => zstd::encode(input),
+    }
+}
+
+impl Encoder {
+    /// Set limits on uncompressed bytes per page and across all pages.
+    pub fn new(max_page: usize, max_total: usize) -> Self
+        ensures page { result.max_page ≡ max_page }
+        ensures total { result.remaining ≡ max_total }
+        ensures start { result.position ≡ 0 }
+    {
+        Self { max_page, remaining: max_total, position: 0 }
+    }
+
+    /// Number of pages successfully encoded so far.
+    pub fn position(&self) -> usize
+        ensures { result ≡ self.now.position }
+    {
+        self.position
+    }
+
+    /// Unspent input bytes, including those available for the next page.
+    pub fn remaining(&self) -> usize
+        ensures { result ≡ self.now.remaining }
+    {
+        self.remaining
+    }
+
+    /// Check a proposed input size without allocating or reserving a page.
+    /// Snappy requires fewer than 4 GiB and Zstandard allows up to 512 MiB.
+    pub fn check(&self, format: Format, size: usize) -> Result<(), Error>
+        ensures exact {
+            elim result [
+                Ok _ ↦ specs.Writable self.now format size
+              | Err error ↦ specs.Refused self.now format size error
+            ]
+        }
+    {
+        if size > self.max_page { return Err(Error::PageLimit(self.position)); }
+        if size > self.remaining { return Err(Error::TotalLimit(self.position)); }
+        if self.position == usize::MAX { return Err(Error::PageCountLimit(self.position)); }
+        if size > max_size(format) { return Err(Error::InvalidPage(self.position)); }
+        Ok(())
+    }
+
+    /// Encode one complete page. A refusal leaves both counters unchanged.
+    pub fn encode(&mut self, format: Format, input: &[u8]) -> Result<Page, Error>
+        ensures limit { self.new.max_page ≡ self.old.max_page }
+        ensures exact {
+            elim result [
+                Ok page ↦ specs.Encoded self.old self.new format input.now page
+              | Err error ↦ (self.new ≡ self.old) × specs.Refused self.old format (length input.now) error
+            ]
+        }
+    {
+        let size = input.len();
+        self.check(format, size)?;
+        let bytes = write(format, input);
+        self.remaining -= size;
+        self.position += 1;
+        Ok(Page { format, size, bytes })
     }
 }

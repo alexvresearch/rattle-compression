@@ -24,6 +24,7 @@ def program(frames):
     # The single-file runner reads its source from a tar stream. Embed the
     # reference bytes so this check also works with a remote Docker daemon.
     source = r'''use dataframe_codecs::gzip;
+use pages::{Decoder, Encoder, Format};
 use std::io::{self, Write};
 
 fn main() {
@@ -33,9 +34,17 @@ fn main() {
 '''
     for name, frame in frames.items():
         suffix = "_frame" if name == "lz4" else ""
+        variant = {"gzip": "Gzip", "lz4": "Lz4Frame", "zstd": "Zstd"}[name]
         source += f'''    let reference = {list(frame)};
     assert_eq!({name}::decode{suffix}(&reference, original.len()).unwrap(), original);
     let encoded = {name}::encode{suffix}(&original);
+    let mut reader = Decoder::new(original.len(), original.len());
+    let mut writer = Encoder::new(original.len(), original.len());
+    let Ok(plain) = reader.decode(Format::{variant}, &reference, original.len()) else {{ panic!(); }};
+    assert_eq!(plain, original);
+    let Ok(page) = writer.encode(Format::{variant}, &original) else {{ panic!(); }};
+    assert_eq!(page.bytes, encoded);
+    assert_eq!(page.size, original.len());
     sink.write_all(&(encoded.len() as u32).to_le_bytes()).unwrap();
     sink.write_all(&encoded).unwrap();
 '''

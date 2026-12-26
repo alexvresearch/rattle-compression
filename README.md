@@ -14,8 +14,8 @@
 The three codec crates depend only on the Rattle standard library.
 Their byte decoders take a buffer and its expected uncompressed length,
 returning `Some(bytes)` on success and `None` on failure. Use
-[`pages::Decoder`](pages/src/lib.rt) to check lengths from file metadata
-against trusted per-page and total output limits before decoding.
+[`pages::Encoder` and `pages::Decoder`](pages/src/lib.rt) to mix formats
+under per-page and total limits on uncompressed bytes.
 
 ## Quick start
 
@@ -45,11 +45,45 @@ also pass the path to your own single-file Rattle program.
 
 ## Bounded pages
 
+Run `./run examples/pipeline.rt` to [split a CSV buffer into pages](examples/pipeline.rt),
+encode each with a different codec, then recover the original 131,400
+bytes under an independent read budget. The example uses four full 32 KiB
+pages and a 328-byte tail.
+
+```rust
+use pages::{Decoder, Encoder, Format};
+
+fn main() {
+    let mut writer = Encoder::new(8, 10);
+    let Ok(page) = writer.encode(Format::Snappy, b"Oslo\n") else { panic!(); };
+    assert_eq!(page.size, 5);
+    assert_eq!(writer.remaining(), 5);
+
+    let mut reader = Decoder::new(8, 10);
+    let Ok(bytes) = reader.decode_page(&page) else { panic!(); };
+    assert_eq!(bytes, b"Oslo\n");
+}
+```
+
+Each `Page` holds the requested `format`, the uncompressed `size` and the
+encoded `bytes`. The bytes have exactly the selected codec's wire format.
+Store the metadata separately if you write the payload to a file.
+Both directions support `Format::Gzip`, `Format::Snappy`, `Format::Lz4Block`,
+`Format::Lz4Frame` and `Format::Zstd`.
+
+`Encoder::new(max_page, max_total)` counts input bytes. Use
+`writer.check(format, size)` to check a proposed input length before
+allocating it. This checks only the page, total, position and codec limits.
+It leaves the budget unchanged. Encoding repeats the checks before
+calling the codec. Snappy requires a length below 4 GiB. Zstandard pages
+are capped at 512 MiB to match the reader.
+
+`Decoder::new(max_page, max_total)` counts output bytes. Choose both limits
+independently of the incoming metadata. Use `decode_page(&page)` or pass the
+three parts to `decode(format, bytes, size)`. Both paths validate the
+declared length and require exactly that many decoded bytes.
+
 Run `./run examples/pages.rt` to [decode two pages and retry a bad length](examples/pages.rt).
-Pass one complete, independently compressed buffer to each call. A decoder
-can mix `Format::Gzip`, `Format::Snappy`, `Format::Lz4Block`,
-`Format::Lz4Frame` and `Format::Zstd`. It keeps only the limits and page
-position between calls.
 
 ```rust
 use dataframe_codecs::snappy;
@@ -72,23 +106,22 @@ fn main() {
 }
 ```
 
-`Decoder::new(max_page, max_total)` takes both limits in decoded bytes.
-A success returns exactly the declared number of bytes, subtracts that
-count from `remaining()` and advances `position()` by one. Empty pages
+In both directions, successful pages subtract their uncompressed size
+from `remaining()` and advance `position()` by one. Empty pages
 still advance the position. Errors preserve both values, so a retry
 uses the same zero-based page index.
 
 | Error in check order | Cause |
 | --- | --- |
-| `Error::PageLimit(i)` | The declared length exceeds `max_page`. |
-| `Error::TotalLimit(i)` | The length exceeds the remaining output budget. |
+| `Error::PageLimit(i)` | The uncompressed size exceeds `max_page`. |
+| `Error::TotalLimit(i)` | The size exceeds the remaining byte budget. |
 | `Error::PageCountLimit(i)` | The number of successful pages has reached `usize::MAX`. |
-| `Error::InvalidPage(i)` | The codec rejected the payload or its declared length. |
+| `Error::InvalidPage(i)` | The encoder refused a codec-specific size or the decoder rejected the payload or length. |
 
-The first three checks run before decompression. The limits cover
-successful output bytes only. Limit compressed input and decoding attempts
-separately. Temporary codec buffers and spare vector capacity can increase
-memory use beyond the output size.
+The first three checks run before either codec operation. The limits cover
+successful uncompressed bytes only. Limit encoded payload sizes and decoding
+attempts separately. Temporary codec buffers and spare vector capacity can
+increase memory use beyond the uncompressed size.
 
 ## Formats and limits
 
@@ -139,17 +172,24 @@ each crate in their dependency graph.
 - `./run test` runs the examples and the fixture suites. They cover
   round trips, truncation, corrupted checksums, invalid offsets, frame
   boundaries, mixed definition levels, oversized page metadata and
-  [retries across codecs](tests/pages.rt). Runtime builds use `--unproved`.
+  [retries across codecs](tests/pages.rt). [Page encoding tests](tests/encode.rt)
+  compare all five formats with the raw encoders and exercise size limits
+  through `check`. Runtime builds use `--unproved`.
 - `./run interop` checks GZIP, LZ4 frames and Zstandard in both directions
-  with a 131,400-byte CSV payload. This optional check requires Python 3
-  and the `lz4` and `zstd` command-line tools on the host.
+  with a 131,400-byte CSV payload, including the page interface. This
+  optional check requires Python 3 and the `lz4` and `zstd` command-line
+  tools on the host.
 - `./run prove` builds all four Rattle library targets with Bazel. The
   contracts describe the encoders' output and decoder results against
   the [LZ4](lz4/specs/Lib.antt), [Zstandard](zstd/specs/Lib.antt) and
   [GZIP, Snappy and hybrid](dataframe_codecs/specs/Lib.antt) specifications.
-  The [page contracts](pages/specs/Lib.antt) relate returned bytes to
-  those same specifications and check budget and position changes on
-  success and failure. Tests and examples are outside these proofs.
+  The [page contracts](pages/specs/Lib.antt) prove the returned format,
+  uncompressed size, exact refusal conditions, and budget and position
+  changes. For GZIP and Snappy, the proof shows that the decode
+  specification recovers the original bytes. For LZ4 blocks, LZ4 frames
+  and Zstandard frames, it establishes the corresponding `IsBlock` or
+  `IsFrame` relation to the input. Runtime tests check full round trips
+  for all five formats. Tests and examples are outside these proofs.
 
 ## Source and license
 

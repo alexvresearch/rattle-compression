@@ -1,8 +1,10 @@
-from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.dataframe_codecs.specs use gzip_out, snappy_out
 from Rattle.lz4.specs use block_out, frame_out, on_some
-from Rattle.pages.types use Decoder, Error, Format
+from Rattle.pages.types use Decoder, Encoder, Error, Format, Page
 from Rattle.zstd.specs use decoded
+use Rattle.lz4.specs as lz4
+use Rattle.zstd.specs as zstd
 from native.Bool use eqb, ltb
 from native.List use length
 from std.Bool use cond
@@ -37,3 +39,38 @@ Rejected old _ _ size (Error.TotalLimit i) = (i ≡ old.position) × (size ≤ o
 Rejected old _ _ size (Error.PageCountLimit i) = (i ≡ old.position) × Fits old size × (old.position + 1 ≡ 2 ^ 64)
 Rejected old format input size (Error.InvalidPage i) = (i ≡ old.position) × Fits old size × (old.position + 1 < 2 ^ 64)
   × (read format input size ≡ none)
+
+-- Snappy stores a 32-bit length. The Zstandard reader caps decoded output.
+abbrev pub max_size : Format → ℕ
+max_size Format.Snappy = 2 ^ 32 - 1
+max_size Format.Zstd = 536870912
+max_size Format.Gzip = 2 ^ 64 - 1
+max_size Format.Lz4Block = 2 ^ 64 - 1
+max_size Format.Lz4Frame = 2 ^ 64 - 1
+
+-- The wire relation each codec establishes for the original input.
+abbrev pub Encodes : Format → (input bytes : List ℕ) → Type 0
+Encodes Format.Gzip input bytes = gzip_out (length input) bytes ≡ some input
+Encodes Format.Snappy input bytes = snappy_out (length input) bytes ≡ some input
+Encodes Format.Lz4Block input bytes = lz4.IsBlock 0 [] bytes input
+Encodes Format.Lz4Frame input bytes = lz4.IsFrame bytes input
+Encodes Format.Zstd input bytes = zstd.IsFrame bytes input
+
+abbrev pub Room : Encoder → ℕ → Type 0
+Room old size = (size ≤ old.max_page) × (size ≤ old.remaining)
+
+abbrev pub Writable : Encoder → Format → ℕ → Type 0
+Writable old format size = Room old size × (old.position + 1 < 2 ^ 64) × (size ≤ max_size format)
+
+abbrev pub Encoded : Encoder → Encoder → Format → List ℕ → Page → Type 0
+Encoded old new format input page = Writable old format (length input)
+  × (page.format ≡ format) × (page.size ≡ length input) × Encodes format input page.bytes
+  × (new.remaining + length input ≡ old.remaining) × (new.position ≡ old.position + 1)
+
+-- Preflight and encoding refuse exactly the same sizes, in this order.
+abbrev pub Refused : Encoder → Format → ℕ → Error → Type 0
+Refused old _ size (Error.PageLimit i) = (i ≡ old.position) × (old.max_page < size)
+Refused old _ size (Error.TotalLimit i) = (i ≡ old.position) × (size ≤ old.max_page) × (old.remaining < size)
+Refused old _ size (Error.PageCountLimit i) = (i ≡ old.position) × Room old size × (old.position + 1 ≡ 2 ^ 64)
+Refused old format size (Error.InvalidPage i) = (i ≡ old.position) × Room old size × (old.position + 1 < 2 ^ 64)
+  × (max_size format < size)
