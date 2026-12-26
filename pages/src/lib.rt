@@ -3,7 +3,7 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
-use dataframe_codecs::{gzip, snappy};
+use dataframe_codecs::{gzip, hybrid, snappy};
 
 ghost { from Prim.Native.Nat use ◌≤◌ };
 ghost { from RattleGenerated.Prelude use Some, Ok, Err };
@@ -194,6 +194,50 @@ impl<'a> V2Payload<'a> {
             Values::Decoded(bytes) => bytes.as_slice(),
         }
     }
+}
+
+/// Failure to decode one Parquet V2 level stream.
+#[derive(Clone, Copy)]
+pub enum LevelError {
+    /// The declared number of levels exceeds the caller's limit.
+    Limit,
+    /// The count does not fit the page header's nonnegative INT32.
+    InvalidCount,
+    /// The input does not encode exactly the requested levels.
+    InvalidStream,
+}
+
+fn in_range(levels: &[u32], max_level: u32) -> bool
+    ensures { result ≡ specs.in_range max_level levels.now }
+{
+    let mut rest = levels;
+    while let Some((level, tail)) = rest.split_first() {
+        if *level > max_level { return false; }
+        rest = tail;
+    }
+    true
+}
+
+/// Decode one V2 repetition or definition stream without a length prefix.
+/// Supply the schema's maximum level and the page's value count, including nulls.
+pub fn decode_levels(input: &[u8], max_level: u32, count: usize, limit: usize) -> Result<Vec<u32>, LevelError>
+    ensures exact {
+        elim result [
+            Ok levels ↦ specs.Levels input.now max_level count limit levels
+          | Err error ↦ specs.LevelFailure input.now max_level count limit error
+        ]
+    }
+{
+    if count > limit { return Err(LevelError::Limit); }
+    if count > i32::MAX as usize { return Err(LevelError::InvalidCount); }
+    if max_level == 0 {
+        if !input.is_empty() { return Err(LevelError::InvalidStream); }
+        return Ok(vec![0; count]);
+    }
+    let width = max_level.bit_width() as usize;
+    let Some(levels) = hybrid::decode(input, count, width) else { return Err(LevelError::InvalidStream); };
+    if levels.len() != count || !in_range(&levels, max_level) { return Err(LevelError::InvalidStream); }
+    Ok(levels)
 }
 
 /// The reader keeps its place on every error.

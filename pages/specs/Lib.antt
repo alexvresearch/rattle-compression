@@ -1,14 +1,14 @@
-from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
-from Rattle.dataframe_codecs.specs use gzip_out, snappy_out
+from Prim.Native.Nat use log2, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.dataframe_codecs.specs use gzip_out, hybrid_out, snappy_out
 from Rattle.lz4.specs use block_out, frame_out, on_some
-from Rattle.pages.types use Decoder, Descriptor, Encoder, Error, Format, Page, ReadError, Reader, V2Descriptor, V2Payload, Values
+from Rattle.pages.types use Decoder, Descriptor, Encoder, Error, Format, LevelError, Page, ReadError, Reader, V2Descriptor, V2Payload, Values
 from Rattle.zstd.specs use decoded
 use Rattle.lz4.specs as lz4
 use Rattle.zstd.specs as zstd
 from native.Bool use eqb, ltb
-from native.List use drop, length, take
-from std.Bool use cond
-from std.List use List, []
+from native.List use drop, length, replicate, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -100,6 +100,30 @@ V2Unread old page (ReadError.Truncated i) = (i ≡ old.decoder.position) × (len
 V2Unread old page (ReadError.Decode error) = (page.compressed_size ≤ length old.rest.now)
   × Failure old.decoder page.size (v2_values page (take page.compressed_size old.rest.now)) error
 V2Unread _ _ (ReadError.TrailingBytes _) = ⊥
+
+-- The schema may exclude some values that fit the encoded width.
+abbrev pub in_range : ℕ → List ℕ → Bool
+in_range _ [] = true
+in_range maximum (level ∷ rest) = cond (ltb maximum level) false (in_range maximum rest)
+
+-- A zero maximum omits the stream. Otherwise only the requested levels
+-- participate in the range check, excluding the final group's padding.
+abbrev pub level_stream : List ℕ → ℕ → ℕ → Option (List ℕ)
+level_stream input maximum count = cond (eqb maximum 0)
+  (cond (eqb (length input) 0) (some (replicate count 0)) none)
+  (on_some (hybrid_out count (log2 maximum + 1) input)
+    (λ levels. cond (eqb (length levels) count && in_range maximum levels) (some levels) none))
+
+abbrev pub Levels : List ℕ → ℕ → ℕ → ℕ → List ℕ → Type 0
+Levels input maximum count limit levels = (count ≤ limit) × (count < 2 ^ 31)
+  × (level_stream input maximum count ≡ some levels) × (length levels ≡ count)
+  × (in_range maximum levels ≡ true)
+
+abbrev pub LevelFailure : List ℕ → ℕ → ℕ → ℕ → LevelError → Type 0
+LevelFailure _ _ count limit LevelError.Limit = limit < count
+LevelFailure _ _ count limit LevelError.InvalidCount = (count ≤ limit) × (2 ^ 31 ≤ count)
+LevelFailure input maximum count limit LevelError.InvalidStream =
+  (count ≤ limit) × (count < 2 ^ 31) × (level_stream input maximum count ≡ none)
 
 -- Snappy stores a 32-bit length. The Zstandard reader caps decoded output.
 abbrev pub max_size : Format → ℕ

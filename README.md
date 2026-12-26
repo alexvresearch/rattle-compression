@@ -196,7 +196,8 @@ fn main() {
     };
     let mut reader = Reader::new(&input, 64, 256);
     let Ok(body) = reader.read_v2(page) else { panic!(); };
-    assert_eq!(body.definition, &[3, 0xad]);
+    let Ok(levels) = pages::decode_levels(body.definition, 1, 8, 64) else { panic!(); };
+    assert_eq!(levels, &[1, 0, 1, 1, 0, 1, 0, 1]);
     assert_eq!(body.values().len(), 20);
     assert_eq!(reader.remaining(), 234);
 }
@@ -220,9 +221,8 @@ when reading the header. Reserve `None` for raw values.
 `V2Payload` borrows `repetition` and `definition` in wire order.
 `values()` returns a slice of the uncompressed value bytes. Raw values
 borrow the input too. The payload owns any decompressed values.
-Use `dataframe_codecs::hybrid::decode` with the page's value count
-and each stream's bit width to interpret the levels. The caller handles the schema,
-header parsing, page checksums and value encoding.
+The caller handles the schema, header parsing, page checksums and value
+encoding.
 
 `read_v2` and `read` share one position and output budget. Both check
 truncation before limits. A level prefix that exceeds either total,
@@ -230,6 +230,36 @@ a raw length mismatch or a codec failure returns
 `ReadError::Decode(Error::InvalidPage(i))`. All errors leave the input,
 position and budget unchanged. A successful V2 page consumes exactly
 `compressed_size` input bytes and charges `size` bytes.
+
+### Repetition and definition levels
+
+Run `./run examples/parquet_lists.rt` to [rebuild five list rows](examples/parquet_lists.rt)
+from nine level pairs and six PLAIN values. The example distinguishes a
+null list, an empty list and a null element.
+
+Call `pages::decode_levels(input, max_level, count, limit)` separately for
+`body.repetition` and `body.definition`. Pass the maximum level from the
+schema as a `u32`. For both calls use the page's nonnegative
+`DataPageHeaderV2.num_values` as `count`, including nulls. A list can
+contribute several levels to a single row. The caller checks that the
+two streams describe valid rows and match the stored values.
+
+Set a trusted `limit` in levels per call. Each successful call returns
+a `Vec<u32>` with exactly `count` entries. Budget four bytes per entry
+plus spare capacity, separately from the reader's byte limits. A level
+error leaves the page consumed and the reader's byte charge unchanged.
+
+A maximum of zero requires an empty stream and yields all zeros. For
+positive maxima the decoder derives the bit width and reads
+[hybrid RLE and bit-packed runs](https://parquet.apache.org/docs/file-format/data-pages/encodings/)
+without a length prefix. Only the final packed group may have padding.
+All bytes of that group must be present, including unused bits.
+
+| Error in check order | Cause |
+| --- | --- |
+| `LevelError::Limit` | `count` exceeds `limit`. |
+| `LevelError::InvalidCount` | `count` exceeds `i32::MAX`, the Parquet header limit. |
+| `LevelError::InvalidStream` | A run is malformed, the stream has missing or extra bytes, or a decoded level exceeds the schema maximum. |
 
 ## Formats and limits
 
@@ -285,7 +315,9 @@ each crate in their dependency graph.
   through `check`. [Reader tests](tests/reader.rt) check page boundaries,
   truncation, retries and trailing input. [V2 tests](tests/v2.rt) cover
   raw and compressed values, a nested PyArrow 27 page with both level
-  streams, all-null pages, oversized lengths and retries. Runtime builds use `--unproved`.
+  streams, all-null pages, oversized lengths and retries. [Level tests](tests/levels.rt)
+  cover count limits, schema bounds, mixed runs, padding, empty streams,
+  malformed headers and trailing bytes. Runtime builds use `--unproved`.
 - `./run interop` checks GZIP, LZ4 frames and Zstandard in both directions
   with a 131,400-byte CSV payload. It also reads all three external frames
   from one buffer using their separate descriptors. This optional
@@ -301,7 +333,9 @@ each crate in their dependency graph.
   exact suffix it leaves, the unchanged state on errors and the final
   count of trailing bytes. For V2 the contracts identify both level slices,
   the exact value suffix passed to the codec or borrowed as raw bytes,
-  and the total uncompressed size. For GZIP and Snappy, the proof shows that the decode
+  and the total uncompressed size. The level contracts establish the exact
+  hybrid decoding or implicit zeros, the count and schema bounds, and each
+  refusal condition. For GZIP and Snappy, the proof shows that the decode
   specification recovers the original bytes. For LZ4 blocks, LZ4 frames
   and Zstandard frames, it establishes the corresponding `IsBlock` or
   `IsFrame` relation to the input. Runtime tests check full round trips

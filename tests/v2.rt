@@ -1,5 +1,4 @@
-use dataframe_codecs::hybrid;
-use pages::{Descriptor, Error, Format, ReadError, Reader, V2Descriptor};
+use pages::{decode_levels, Descriptor, Error, Format, ReadError, Reader, V2Descriptor};
 
 // PyArrow 27, one list<int32> column, data_page_version="2.0", compression="snappy",
 // use_dictionary=False, write_statistics=False, column_encoding="PLAIN".
@@ -14,8 +13,10 @@ fn repeated_values() {
     let Ok(body) = reader.read_v2(page) else { panic!(); };
     assert_eq!(body.repetition, &[5, 50, 1]);
     assert_eq!(body.definition, &[5, 207, 222, 3, 0]);
-    assert_eq!(hybrid::decode(body.repetition, 9, 1).unwrap(), &[0, 1, 0, 0, 1, 1, 0, 0, 1]);
-    assert_eq!(hybrid::decode(body.definition, 9, 2).unwrap(), &[3, 3, 0, 3, 2, 3, 1, 3, 3]);
+    let Ok(rep) = decode_levels(body.repetition, 1, 9, 16) else { panic!(); };
+    let Ok(def) = decode_levels(body.definition, 3, 9, 16) else { panic!(); };
+    assert_eq!(rep, &[0, 1, 0, 0, 1, 1, 0, 0, 1]);
+    assert_eq!(def, &[3, 3, 0, 3, 2, 3, 1, 3, 3]);
     assert_eq!(body.values().len(), 24);
     for word in body.values().as_chunks::<4>().0 {
         assert_eq!(i32::from_le_bytes(*word), 7);
@@ -42,8 +43,12 @@ fn uncompressed_values() {
     assert_eq!(reader.remaining(), 0);
     let Ok(()) = reader.finish() else { panic!(); };
     assert_eq!(last.definition, &[38, 0]);
+    let Ok(all_null) = decode_levels(last.definition, 1, 19, 19) else { panic!(); };
+    assert_eq!(all_null, &[0; 19]);
     assert!(last.values().is_empty());
     assert!(first.repetition.is_empty());
+    let Ok(rep) = decode_levels(first.repetition, 0, 2, 2) else { panic!(); };
+    assert_eq!(rep, &[0, 0]);
     assert_eq!(first.definition, &[3, 2]);
     assert_eq!(first.values(), &(-17i32).to_le_bytes());
 }

@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.pages.crate.given {𝓁} as goal
+use Rattle.pages.specs as specs
+from std.Path use ◌≡◌
+
+abbrev pub in_range : goal.in_range-given {0}
+in_range = record {
+  loop-rest = λ now. specs.in_range now.max_level now.levels.now ≡ specs.in_range now.max_level now.rest.now;
+}

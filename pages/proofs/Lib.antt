@@ -1,6 +1,22 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 
+from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.pages.crate.needs use decode_levels-returns-then-max_level-eq0-clause-exact-goal
+from Rattle.pages.specs use in_range
+from native.List use replicate
+from std.Bool use true
+from std.Path use refl, ◌≡◌
 
 pub ruleset default_tactic = (auto)
+
+-- The absent stream yields only zero levels for any declared count.
+zeros-in-range : (count : ℕ) → in_range 0 (replicate count 0) ≡ true
+unfolding replicate
+zeros-in-range zero = refl
+zeros-in-range (suc count) = zeros-in-range count
+
+pub decode_levels-returns-then-max_level-eq0-clause-exact : decode_levels-returns-then-max_level-eq0-clause-exact-goal {𝓁}
+decode_levels-returns-then-max_level-eq0-clause-exact known =
+  let bounded = zeros-in-range known.args.count in grind auto

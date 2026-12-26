@@ -1,5 +1,4 @@
-use dataframe_codecs::hybrid;
-use pages::{Format, Reader, V2Descriptor};
+use pages::{decode_levels, Format, Reader, V2Descriptor};
 
 fn main() {
     // PyArrow 27, one optional INT32 column with eight rows, encoded as PLAIN.
@@ -13,7 +12,8 @@ fn main() {
     let Ok(body) = reader.read_v2(page) else { panic!(); };
     let Ok(()) = reader.finish() else { panic!(); };
 
-    let levels = hybrid::decode(body.definition, 8, 1).unwrap();
+    // The schema permits levels 0 and 1. The page declares eight values.
+    let Ok(levels) = decode_levels(body.definition, 1, 8, 64) else { panic!(); };
     let (words, tail) = body.values().as_chunks::<4>();
     assert!(tail.is_empty());
     let mut values = words.iter();

@@ -1,0 +1,38 @@
+use pages::{decode_levels, Format, Reader, V2Descriptor};
+
+fn main() {
+    // PyArrow 27, one nullable list column with nullable INT32 elements.
+    // Five rows have nine level pairs but just six stored values.
+    let input = [5, 50, 1, 5, 207, 222, 3, 0, 24, 12, 7, 0, 0, 0, 78, 4, 0];
+    let page = V2Descriptor {
+        format: Some(Format::Snappy), compressed_size: 17, size: 32,
+        repetition_size: 3, definition_size: 5,
+    };
+    let mut reader = Reader::new(&input, 64, 256);
+    let Ok(body) = reader.read_v2(page) else { panic!(); };
+    let Ok(()) = reader.finish() else { panic!(); };
+    let Ok(rep) = decode_levels(body.repetition, 1, 9, 16) else { panic!(); };
+    let Ok(def) = decode_levels(body.definition, 3, 9, 16) else { panic!(); };
+
+    let (words, tail) = body.values().as_chunks::<4>();
+    assert!(tail.is_empty());
+    let mut values = words.iter();
+    let mut rows = Vec::new();
+    for i in 0..rep.len() {
+        // Repetition zero starts a row. Definition zero means a null list,
+        // one an empty list, two a null element and three a PLAIN value.
+        if rep[i] == 0 {
+            rows.push(if def[i] == 0 { None } else { Some(Vec::new()) });
+        }
+        if def[i] >= 2 {
+            let Some(Some(list)) = rows.last_mut() else { panic!(); };
+            list.push(if def[i] == 3 { Some(i32::from_le_bytes(*values.next().unwrap())) } else { None });
+        }
+    }
+    assert!(values.next().is_none());
+    assert_eq!(rows, vec![
+        Some(vec![Some(7), Some(7)]), None, Some(vec![Some(7), None, Some(7)]),
+        Some(vec![]), Some(vec![Some(7), Some(7)]),
+    ]);
+    println!("{} rows, {} level pairs, {} stored values", rows.len(), rep.len(), words.len());
+}
