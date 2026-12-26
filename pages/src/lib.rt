@@ -78,6 +78,21 @@ impl Decoder {
         self.remaining
     }
 
+    /// Compute the budget to commit only after the payload is valid.
+    fn after_page(&self, size: usize) -> Result<Self, Error>
+        ensures exact {
+            elim result [
+                Ok next ↦ specs.Advanced self.now next size
+              | Err error ↦ (outcome : _) → specs.Failure self.now size outcome error
+            ]
+        }
+    {
+        if size > self.max_page { return Err(Error::PageLimit(self.position)); }
+        if size > self.remaining { return Err(Error::TotalLimit(self.position)); }
+        if self.position == usize::MAX { return Err(Error::PageCountLimit(self.position)); }
+        Ok(Self { max_page: self.max_page, remaining: self.remaining - size, position: self.position + 1 })
+    }
+
     /// Check the declared size before decoding. A rejected page consumes
     /// neither a position nor any bytes, so a caller can retry it.
     pub fn decode(&mut self, format: Format, input: &[u8], expected: usize) -> Result<Vec<u8>, Error>
@@ -89,12 +104,9 @@ impl Decoder {
             ]
         }
     {
-        if expected > self.max_page { return Err(Error::PageLimit(self.position)); }
-        if expected > self.remaining { return Err(Error::TotalLimit(self.position)); }
-        if self.position == usize::MAX { return Err(Error::PageCountLimit(self.position)); }
+        let next = self.after_page(expected)?;
         let Some(bytes) = read(format, input, expected) else { return Err(Error::InvalidPage(self.position)); };
-        self.remaining -= expected;
-        self.position += 1;
+        *self = next;
         Ok(bytes)
     }
 
@@ -140,6 +152,47 @@ impl Page {
         ensures decoded { result.size ≡ self.now.size }
     {
         Descriptor { format: self.format, compressed_size: self.bytes.len(), size: self.size }
+    }
+}
+
+/// Sizes from a Parquet V2 data page header. Both totals include the levels.
+#[derive(Clone, Copy)]
+pub struct V2Descriptor {
+    /// Effective codec of the values. Use None for uncompressed values.
+    pub format: Option<Format>,
+    /// Bytes on the wire, excluding the header.
+    pub compressed_size: usize,
+    /// Total bytes after decompressing the values.
+    pub size: usize,
+    /// Bytes of repetition levels before the definition levels.
+    pub repetition_size: usize,
+    /// Bytes of definition levels before the values.
+    pub definition_size: usize,
+}
+
+#[derive(Drop)]
+enum Values<'a> {
+    Raw(&'a [u8]),
+    Decoded(Vec<u8>),
+}
+
+/// The level streams stay in the input. Only compressed values need storage.
+#[derive(Drop)]
+pub struct V2Payload<'a> {
+    pub repetition: &'a [u8],
+    pub definition: &'a [u8],
+    values: Values<'a>,
+}
+
+impl<'a> V2Payload<'a> {
+    /// Uncompressed bytes in the column's value encoding.
+    pub fn values(&self) -> &[u8]
+        ensures { result.now ≡ specs.values self.now.values }
+    {
+        match &self.values {
+            Values::Raw(bytes) => bytes,
+            Values::Decoded(bytes) => bytes.as_slice(),
+        }
     }
 }
 
@@ -205,6 +258,49 @@ impl<'a> Reader<'a> {
     {
         let left = self.rest.len();
         if left == 0 { Ok(()) } else { Err(ReadError::TrailingBytes(left)) }
+    }
+
+    /// Read a Parquet V2 data page body starting immediately after its header.
+    /// Charge both level streams and the uncompressed values as a single page.
+    /// Invalid level lengths and rejected values return Decode(InvalidPage).
+    pub fn read_v2(&mut self, page: V2Descriptor) -> Result<V2Payload<'a>, ReadError>
+        ensures limit { self.new.decoder.max_page ≡ self.old.decoder.max_page }
+        ensures exact {
+            elim result [
+                Ok body ↦ specs.V2Consumed self.old self.new page body
+              | Err error ↦ (self.new ≡ self.old) × specs.V2Unread self.old page error
+            ]
+        }
+    {
+        let i = self.decoder.position();
+        if page.compressed_size > self.rest.len() { return Err(ReadError::Truncated(i)); }
+        let next = match self.decoder.after_page(page.size) {
+            Ok(next) => next,
+            Err(error) => return Err(ReadError::Decode(error)),
+        };
+
+        let invalid = ReadError::Decode(Error::InvalidPage(i));
+        let (input, rest) = self.rest.split_at(page.compressed_size);
+        if page.repetition_size > input.len() { return Err(invalid); }
+        let (repetition, tail) = input.split_at(page.repetition_size);
+        if page.definition_size > tail.len() { return Err(invalid); }
+        let (definition, data) = tail.split_at(page.definition_size);
+        let levels = page.repetition_size + page.definition_size;
+        if levels > page.size { return Err(invalid); }
+        let expected = page.size - levels;
+        let values = match page.format {
+            None => {
+                if data.len() != expected { return Err(invalid); }
+                Values::Raw(data)
+            }
+            Some(format) => {
+                let Some(bytes) = read(format, data, expected) else { return Err(invalid); };
+                Values::Decoded(bytes)
+            }
+        };
+        self.rest = rest;
+        self.decoder = next;
+        Ok(V2Payload { repetition, definition, values })
     }
 
     /// Check the payload extent before decoding. Only a successful decode

@@ -5,6 +5,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#bounded-pages">Bounded pages</a> ·
   <a href="#reading-a-column-chunk">Reading a column chunk</a> ·
+  <a href="#parquet-v2-data-pages">Parquet V2 data pages</a> ·
   <a href="#formats-and-limits">Formats and limits</a> ·
   <a href="#bazel">Bazel</a> ·
   <a href="#verification">Verification</a> ·
@@ -157,9 +158,8 @@ Pass a `Descriptor` from your directory for each page, in order.
 `compressed_size` counts bytes on the wire and `size` counts decoded bytes.
 If you use `Encoder`, add `page.descriptor()` to your directory and append
 only `page.bytes` to the buffer. Your file reader must parse container
-headers and supply the payloads. If Parquet headers or uncompressed
-levels separate the payloads, pass each compressed section and its
-decoded size to `Decoder::decode` as you parse the file.
+headers and supply the payloads. Use [`read_v2`](#parquet-v2-data-pages)
+for Parquet data pages with separate level streams.
 
 Each call to `read` checks the compressed length against the unread slice
 before splitting it, so even `usize::MAX` cannot wrap an offset. A short
@@ -179,6 +179,57 @@ is exhausted, including an empty chunk with no pages. Extra input returns
 `remainder()` to borrow those bytes if a footer follows the payloads.
 The caller supplies the page count and boundaries. A codec that accepts
 concatenated frames can decode several frames in one declared page.
+
+## Parquet V2 data pages
+
+Run `./run examples/parquet_v2.rt` to [rebuild eight nullable INT32 rows](examples/parquet_v2.rt)
+from definition levels and Snappy-compressed PLAIN values.
+
+```rust
+use pages::{Format, Reader, V2Descriptor};
+
+fn main() {
+    let input = [3, 0xad, 20, 12, 7, 0, 0, 0, 62, 4, 0];
+    let page = V2Descriptor {
+        format: Some(Format::Snappy), compressed_size: 11, size: 22,
+        repetition_size: 0, definition_size: 2,
+    };
+    let mut reader = Reader::new(&input, 64, 256);
+    let Ok(body) = reader.read_v2(page) else { panic!(); };
+    assert_eq!(body.definition, &[3, 0xad]);
+    assert_eq!(body.values().len(), 20);
+    assert_eq!(reader.remaining(), 234);
+}
+```
+
+Start the input just after the page header. Supply the following fields
+after checking the header for negative lengths.
+
+| `V2Descriptor` field | Source |
+| --- | --- |
+| `compressed_size` | `PageHeader.compressed_page_size`, including both level streams |
+| `size` | `PageHeader.uncompressed_page_size`, also including both streams |
+| `repetition_size` | `DataPageHeaderV2.repetition_levels_byte_length` |
+| `definition_size` | `DataPageHeaderV2.definition_levels_byte_length` |
+| `format` | `None` if the column is uncompressed or `is_compressed` is false. Otherwise use `Some(format)` for the column codec, including when the flag is absent. |
+
+Use `Format::Snappy`, `Gzip`, `Zstd` or `Lz4Block` for SNAPPY, GZIP,
+ZSTD or LZ4_RAW respectively. Reject unsupported compressed codecs
+when reading the header. Reserve `None` for raw values.
+
+`V2Payload` borrows `repetition` and `definition` in wire order.
+`values()` returns a slice of the uncompressed value bytes. Raw values
+borrow the input too. The payload owns any decompressed values.
+Use `dataframe_codecs::hybrid::decode` with the page's value count
+and each stream's bit width to interpret the levels. The caller handles the schema,
+header parsing, page checksums and value encoding.
+
+`read_v2` and `read` share one position and output budget. Both check
+truncation before limits. A level prefix that exceeds either total,
+a raw length mismatch or a codec failure returns
+`ReadError::Decode(Error::InvalidPage(i))`. All errors leave the input,
+position and budget unchanged. A successful V2 page consumes exactly
+`compressed_size` input bytes and charges `size` bytes.
 
 ## Formats and limits
 
@@ -232,7 +283,9 @@ each crate in their dependency graph.
   [retries across codecs](tests/pages.rt). [Page encoding tests](tests/encode.rt)
   compare all five formats with the raw encoders and exercise size limits
   through `check`. [Reader tests](tests/reader.rt) check page boundaries,
-  truncation, retries and trailing input. Runtime builds use `--unproved`.
+  truncation, retries and trailing input. [V2 tests](tests/v2.rt) cover
+  raw and compressed values, a nested PyArrow 27 page with both level
+  streams, all-null pages, oversized lengths and retries. Runtime builds use `--unproved`.
 - `./run interop` checks GZIP, LZ4 frames and Zstandard in both directions
   with a 131,400-byte CSV payload. It also reads all three external frames
   from one buffer using their separate descriptors. This optional
@@ -246,7 +299,9 @@ each crate in their dependency graph.
   uncompressed size, exact refusal conditions, and budget and position
   changes. They also establish which prefix the reader decodes, the
   exact suffix it leaves, the unchanged state on errors and the final
-  count of trailing bytes. For GZIP and Snappy, the proof shows that the decode
+  count of trailing bytes. For V2 the contracts identify both level slices,
+  the exact value suffix passed to the codec or borrowed as raw bytes,
+  and the total uncompressed size. For GZIP and Snappy, the proof shows that the decode
   specification recovers the original bytes. For LZ4 blocks, LZ4 frames
   and Zstandard frames, it establishes the corresponding `IsBlock` or
   `IsFrame` relation to the input. Runtime tests check full round trips

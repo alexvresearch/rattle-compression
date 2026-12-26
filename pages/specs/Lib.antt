@@ -1,7 +1,7 @@
 from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.dataframe_codecs.specs use gzip_out, snappy_out
 from Rattle.lz4.specs use block_out, frame_out, on_some
-from Rattle.pages.types use Decoder, Descriptor, Encoder, Error, Format, Page, ReadError, Reader
+from Rattle.pages.types use Decoder, Descriptor, Encoder, Error, Format, Page, ReadError, Reader, V2Descriptor, V2Payload, Values
 from Rattle.zstd.specs use decoded
 use Rattle.lz4.specs as lz4
 use Rattle.zstd.specs as zstd
@@ -24,21 +24,29 @@ read Format.Lz4Block input size = cond (ltb (255 * length input) size) none
 abbrev pub Fits : Decoder → ℕ → Type 0
 Fits old size = (size ≤ old.max_page) × (size ≤ old.remaining)
 
+-- Both reader operations commit the same budget transition.
+abbrev pub Advanced : Decoder → Decoder → ℕ → Type 0
+Advanced old new size = Fits old size × (old.position + 1 < 2 ^ 64)
+  × (new.max_page ≡ old.max_page) × (new.remaining + size ≡ old.remaining)
+  × (new.position ≡ old.position + 1)
+
 -- An accepted page has exactly the declared size. Its actual output plus
 -- the new balance equals the old balance, even at the machine word limit.
 abbrev pub Accepted : Decoder → Decoder → Format → List ℕ → ℕ → List ℕ → Type 0
-Accepted old new format input size bytes = Fits old size
+Accepted old new format input size bytes = Advanced old new (length bytes)
   × (read format input size ≡ some bytes) × (length bytes ≡ size)
-  × (new.remaining + length bytes ≡ old.remaining) × (new.position ≡ old.position + 1)
 
 -- Check the page budget first, then the total, then the position counter.
 -- A payload error is possible only if all three checks succeeded.
+abbrev pub Failure : Decoder → ℕ → Option (List ℕ) → Error → Type 0
+Failure old size _ (Error.PageLimit i) = (i ≡ old.position) × (old.max_page < size)
+Failure old size _ (Error.TotalLimit i) = (i ≡ old.position) × (size ≤ old.max_page) × (old.remaining < size)
+Failure old size _ (Error.PageCountLimit i) = (i ≡ old.position) × Fits old size × (old.position + 1 ≡ 2 ^ 64)
+Failure old size outcome (Error.InvalidPage i) = (i ≡ old.position) × Fits old size × (old.position + 1 < 2 ^ 64)
+  × (outcome ≡ none)
+
 abbrev pub Rejected : Decoder → Format → List ℕ → ℕ → Error → Type 0
-Rejected old _ _ size (Error.PageLimit i) = (i ≡ old.position) × (old.max_page < size)
-Rejected old _ _ size (Error.TotalLimit i) = (i ≡ old.position) × (size ≤ old.max_page) × (old.remaining < size)
-Rejected old _ _ size (Error.PageCountLimit i) = (i ≡ old.position) × Fits old size × (old.position + 1 ≡ 2 ^ 64)
-Rejected old format input size (Error.InvalidPage i) = (i ≡ old.position) × Fits old size × (old.position + 1 < 2 ^ 64)
-  × (read format input size ≡ none)
+Rejected old format input size error = Failure old size (read format input size) error
 
 -- Only the declared prefix enters the codec. The exact suffix remains.
 abbrev pub Consumed : Reader → Reader → Descriptor → List ℕ → Type 0
@@ -55,6 +63,43 @@ Unread _ _ (ReadError.TrailingBytes _) = ⊥
 
 abbrev pub Trailing : Reader → ReadError → Type 0
 Trailing reader error = (0 < length reader.rest.now) × (error ≡ ReadError.TrailingBytes (length reader.rest.now))
+
+-- V2 exposes both uncompressed level streams and exactly the value bytes.
+abbrev pub values : Values → List ℕ
+values (Values.Raw bytes) = bytes.now
+values (Values.Decoded bytes) = bytes
+
+abbrev pub unpack : Option Format → List ℕ → ℕ → Option (List ℕ)
+unpack none input size = cond (eqb (length input) size) (some input) none
+unpack (some format) input size = read format input size
+
+-- Arithmetic here is unbounded. The combined prefix must fit both totals.
+abbrev pub v2_values : V2Descriptor → List ℕ → Option (List ℕ)
+v2_values page input =
+  let levels = page.repetition_size + page.definition_size in
+  cond (ltb page.compressed_size levels) none
+    (cond (ltb page.size levels) none
+      (unpack page.format (drop page.definition_size (drop page.repetition_size input)) (page.size - levels)))
+
+abbrev pub V2Consumed : Reader → Reader → V2Descriptor → V2Payload → Type 0
+V2Consumed old new page body =
+  let input = take page.compressed_size old.rest.now in
+  (page.compressed_size ≤ length old.rest.now)
+  × (new.rest.now ≡ drop page.compressed_size old.rest.now)
+  × (length new.rest.now + page.compressed_size ≡ length old.rest.now)
+  × (body.repetition.now ≡ take page.repetition_size input)
+  × (body.definition.now ≡ take page.definition_size (drop page.repetition_size input))
+  × (length body.repetition.now ≡ page.repetition_size)
+  × (length body.definition.now ≡ page.definition_size)
+  × (v2_values page input ≡ some (values body.values))
+  × (page.repetition_size + page.definition_size + length (values body.values) ≡ page.size)
+  × Advanced old.decoder new.decoder page.size
+
+abbrev pub V2Unread : Reader → V2Descriptor → ReadError → Type 0
+V2Unread old page (ReadError.Truncated i) = (i ≡ old.decoder.position) × (length old.rest.now < page.compressed_size)
+V2Unread old page (ReadError.Decode error) = (page.compressed_size ≤ length old.rest.now)
+  × Failure old.decoder page.size (v2_values page (take page.compressed_size old.rest.now)) error
+V2Unread _ _ (ReadError.TrailingBytes _) = ⊥
 
 -- Snappy stores a 32-bit length. The Zstandard reader caps decoded output.
 abbrev pub max_size : Format → ℕ
