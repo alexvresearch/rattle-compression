@@ -217,7 +217,7 @@ pub enum PlainError {
     Limit,
     /// Header counts exceed INT32 or disagree with each other or the schema.
     InvalidCount,
-    /// The value bytes do not hold exactly one INT32 per non-null row.
+    /// The value bytes do not hold exactly one valid value per non-null row.
     InvalidValues,
     /// Unexpected levels, invalid definition stream or wrong number of nulls.
     InvalidLevels,
@@ -285,7 +285,78 @@ fn optional_i32(input: &[u8], levels: &[u32]) -> Vec<Option<i32>>
     rows
 }
 
+fn next_bytes(input: &[u8]) -> Option<(&[u8], &[u8])>
+    ensures { result ≡ specs.next_bytes input.now }
+{
+    let (prefix, tail) = input.split_first_chunk::<4>()?;
+    let size = u32::from_le_bytes(*prefix) as usize;
+    if size > i32::MAX as usize || size > tail.len() { return None; }
+    Some(tail.split_at(size))
+}
+
+// Required columns omit the flag stream. Each optional row has one flag.
+fn byte_rows<'a>(input: &'a [u8], levels: &[u32], count: usize) -> Option<Vec<Option<&'a [u8]>>>
+    requires { length levels.now ≤ count }
+    ensures exact { result ≡ specs.byte_rows count levels.now input.now [] }
+    ensures size {
+        (rows : _) → result ≡ Some rows → (length rows ≡ count)
+        × (specs.null_count rows + specs.present levels.now ≡ length levels.now)
+    }
+{
+    let mut rows = Vec::new();
+    let mut bytes = input;
+    let mut rest = levels;
+    let mut left = count;
+    while left > 0 {
+        left -= 1;
+        if let Some((level, tail)) = rest.split_first() {
+            rest = tail;
+            if *level == 0 {
+                rows.push(None);
+                continue;
+            }
+        }
+        let (value, suffix) = next_bytes(bytes)?;
+        rows.push(Some(value));
+        bytes = suffix;
+    }
+    if !bytes.is_empty() { return None; }
+    Some(rows)
+}
+
 impl<'a> V2Payload<'a> {
+    /// Read a flat PLAIN BYTE_ARRAY column with a separate limit on output rows.
+    /// Check the schema and encoding first. Present values borrow raw bytes
+    /// from this payload, including empty values. No UTF-8 check is performed.
+    pub fn plain_bytes(&self, column: FlatColumn, limit: usize) -> Result<Vec<Option<&[u8]>>, PlainError>
+        ensures exact { result ≡ specs.flat_bytes self.now column limit }
+        ensures size {
+            (rows : _) → result ≡ Ok rows → (length rows ≡ column.num_rows)
+            × (specs.null_count rows ≡ column.num_nulls)
+        }
+    {
+        if column.num_rows > limit { return Err(PlainError::Limit); }
+        if column.num_rows > i32::MAX as usize || column.num_values != column.num_rows
+            || column.num_nulls > column.num_rows || (!column.optional && column.num_nulls != 0) {
+            return Err(PlainError::InvalidCount);
+        }
+        if !self.repetition.is_empty() { return Err(PlainError::InvalidLevels); }
+        let levels = if column.optional {
+            let Ok(flags) = decode_levels(self.definition, 1, column.num_rows, limit) else {
+                return Err(PlainError::InvalidLevels);
+            };
+            if present(&flags) != column.num_rows - column.num_nulls { return Err(PlainError::InvalidLevels); }
+            flags
+        } else {
+            if !self.definition.is_empty() { return Err(PlainError::InvalidLevels); }
+            Vec::new()
+        };
+        let Some(rows) = byte_rows(self.values(), &levels, column.num_rows) else {
+            return Err(PlainError::InvalidValues);
+        };
+        Ok(rows)
+    }
+
     /// Read a flat PLAIN INT32 column with a separate limit on output rows.
     /// Check the physical type, PLAIN encoding and flat schema before calling.
     pub fn plain_i32(&self, column: FlatColumn, limit: usize) -> Result<Vec<Option<i32>>, PlainError>

@@ -34,3 +34,12 @@ optional_i32 = record {
     × (length now.bytes.now ≡ 4 * specs.present now.rest.now)
     × (specs.optional_i32 now.levels.now now.input.now [] ≡ specs.optional_i32 now.rest.now now.bytes.now now.rows);
 }
+
+abbrev pub byte_rows : goal.byte_rows-given {0}
+byte_rows = record {
+  loop-left = λ now. (length now.rows + now.left ≡ now.count)
+    × (length now.rest.now ≤ now.left)
+    × (specs.null_count now.rows + length now.rest.now + specs.present now.levels.now
+      ≡ length now.levels.now + specs.present now.rest.now)
+    × (specs.byte_rows now.count now.levels.now now.input.now [] ≡ specs.byte_rows now.left now.rest.now now.bytes.now now.rows);
+}

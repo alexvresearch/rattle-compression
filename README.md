@@ -253,6 +253,28 @@ An error leaves the payload available for another call. The successful
 | `PlainError::InvalidValues` | The value length differs from `4 * (num_rows - num_nulls)`. |
 | `PlainError::InvalidLevels` | Repetition bytes are present, a required column has definition bytes, or optional definitions fail to encode exactly the declared rows and nulls. |
 
+### Flat PLAIN BYTE_ARRAY columns
+
+On main, call `body.plain_bytes(column, limit)` for a flat BYTE_ARRAY leaf
+with PLAIN encoding. Use the same `FlatColumn` counts and trusted row
+limit as for INT32. Run `./run examples/parquet_binary.rt` to
+[count attachments and sum their sizes](examples/parquet_binary.rt).
+
+The result is a `Vec<Option<&[u8]>>` in row order. Each present value
+borrows a slice from `body.values()`, so keep the payload alive while
+using the rows. An empty attachment consumes a four-byte zero length
+and returns `Some(&[])`. A null consumes no bytes and returns `None`.
+The method accepts arbitrary binary data without checking UTF-8.
+
+The checks run in this order.
+
+1. `Limit` and `InvalidCount` have the same conditions as for INT32.
+2. `InvalidLevels` rejects unexpected repetition or definition bytes,
+   malformed flags and a mismatch between flags and header counts.
+3. `InvalidValues` rejects a missing or partial four-byte little-endian
+   length, a length above `i32::MAX`, a truncated value or trailing bytes.
+   Lengths are checked against the remaining bytes before taking a slice.
+
 Use the level streams directly for nested columns. Dictionary indices
 need a separate decoder and dictionary. The payload alone cannot identify
 the schema or value encoding.
@@ -345,7 +367,9 @@ each crate in their dependency graph.
   cover count limits, schema bounds, mixed runs, padding, empty streams,
   malformed headers and trailing bytes. [Flat INT32 tests](tests/plain_i32.rt)
   check signed endpoints, every one-byte packed group and padding length,
-  metadata and byte extents.
+  metadata and byte extents. [BYTE_ARRAY tests](tests/plain_bytes.rt)
+  check nulls and empty slices, non-UTF-8 bytes, compressed values, all
+  truncations of a two-value page, oversized lengths and error precedence.
   Runtime builds use `--unproved`.
 - `./run interop` checks GZIP, LZ4 frames and Zstandard in both directions
   with a 131,400-byte CSV payload. It also reads all three external frames
@@ -367,6 +391,8 @@ each crate in their dependency graph.
   refusal condition. The flat INT32 contracts tie each nullable row to
   the definition stream and signed little-endian words. They establish
   row and null counts and specify each metadata, extent and level error.
+  The BYTE_ARRAY contracts give the exact borrowed slices, row and null
+  counts and each refusal, including incomplete and leftover value bytes.
   For GZIP and Snappy, the proof shows that the decode specification
   recovers the original bytes. For LZ4 blocks, LZ4 frames
   and Zstandard frames, it establishes the corresponding `IsBlock` or

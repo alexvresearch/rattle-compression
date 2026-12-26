@@ -5,7 +5,6 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.pages.crate.needs use decode_levels-returns-then-max_level-eq0-clause-exact-goal
 from Rattle.pages.specs use in_range, null_count
-from RattleIntegers.Integer use ℤ
 from native.List use replicate
 from std.Bool use true
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -13,7 +12,7 @@ from std.Option use Option, none, some
 from std.Path use refl, ◌≡◌
 
 -- Appending rows preserves the previous nulls and counts only the new ones.
-pub nulls-append : (xs ys : List (Option ℤ)) → null_count (xs ++ ys) ≡ null_count xs + null_count ys
+pub nulls-append : {A : Type 0} → (xs ys : List (Option A)) → null_count (xs ++ ys) ≡ null_count xs + null_count ys
 nulls-append [] ys = grind auto
 nulls-append (none ∷ xs) ys = let prior = nulls-append xs ys in grind auto
 nulls-append (some _ ∷ xs) ys = nulls-append xs ys
