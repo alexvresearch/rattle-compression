@@ -326,7 +326,7 @@ Parquet, column types and I/O belong to the caller.
 
 ## Bazel
 
-This is an unreleased local module. To use a sibling checkout, add the
+This module has no release yet. To use a sibling checkout, add the
 following entries to your application's `MODULE.bazel`.
 
 ```python
