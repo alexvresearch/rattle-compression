@@ -186,7 +186,7 @@ Run `./run examples/parquet_v2.rt` to [rebuild eight nullable INT32 rows](exampl
 from definition levels and Snappy-compressed PLAIN values.
 
 ```rust
-use pages::{Format, Reader, V2Descriptor};
+use pages::{FlatColumn, Format, Reader, V2Descriptor};
 
 fn main() {
     let input = [3, 0xad, 20, 12, 7, 0, 0, 0, 62, 4, 0];
@@ -196,9 +196,9 @@ fn main() {
     };
     let mut reader = Reader::new(&input, 64, 256);
     let Ok(body) = reader.read_v2(page) else { panic!(); };
-    let Ok(levels) = pages::decode_levels(body.definition, 1, 8, 64) else { panic!(); };
-    assert_eq!(levels, &[1, 0, 1, 1, 0, 1, 0, 1]);
-    assert_eq!(body.values().len(), 20);
+    let column = FlatColumn { optional: true, num_rows: 8, num_values: 8, num_nulls: 3 };
+    let Ok(rows) = body.plain_i32(column, 16) else { panic!(); };
+    assert_eq!(rows, vec![Some(7), None, Some(7), Some(7), None, Some(7), None, Some(7)]);
     assert_eq!(reader.remaining(), 234);
 }
 ```
@@ -221,8 +221,8 @@ when reading the header. Reserve `None` for raw values.
 `V2Payload` borrows `repetition` and `definition` in wire order.
 `values()` returns a slice of the uncompressed value bytes. Raw values
 borrow the input too. The payload owns any decompressed values.
-The caller handles the schema, header parsing, page checksums and value
-encoding.
+The caller handles the schema, header parsing, page checksums and
+selection of the value decoder.
 
 `read_v2` and `read` share one position and output budget. Both check
 truncation before limits. A level prefix that exceeds either total,
@@ -230,6 +230,32 @@ a raw length mismatch or a codec failure returns
 `ReadError::Decode(Error::InvalidPage(i))`. All errors leave the input,
 position and budget unchanged. A successful V2 page consumes exactly
 `compressed_size` input bytes and charges `size` bytes.
+
+### Flat PLAIN INT32 columns
+
+On main, call `body.plain_i32(column, limit)` after checking for a flat
+INT32 leaf and PLAIN encoding. Set `FlatColumn.optional` from the schema
+and copy `num_rows`, `num_values` and `num_nulls` from `DataPageHeaderV2`
+after checking for negative counts. The result is a `Vec<Option<i32>>` in
+row order. Each present row consumes one signed little-endian word.
+Nulls consume no value bytes.
+
+Set a trusted row limit independently of the reader's byte budget.
+The method borrows the value bytes and allocates the output rows.
+Optional columns also use a temporary `Vec<u32>` of definition levels.
+An error leaves the payload available for another call. The successful
+`read_v2` has already advanced the reader and charged the page.
+
+| Error in check order | Cause |
+| --- | --- |
+| `PlainError::Limit` | `num_rows` exceeds `limit`. |
+| `PlainError::InvalidCount` | The row count exceeds `i32::MAX`, the value count differs from the row count, nulls exceed rows or a required column declares nulls. |
+| `PlainError::InvalidValues` | The value length differs from `4 * (num_rows - num_nulls)`. |
+| `PlainError::InvalidLevels` | Repetition bytes are present, a required column has definition bytes, or optional definitions fail to encode exactly the declared rows and nulls. |
+
+Use the level streams directly for nested columns. Dictionary indices
+need a separate decoder and dictionary. The payload alone cannot identify
+the schema or value encoding.
 
 ### Repetition and definition levels
 
@@ -317,7 +343,10 @@ each crate in their dependency graph.
   raw and compressed values, a nested PyArrow 27 page with both level
   streams, all-null pages, oversized lengths and retries. [Level tests](tests/levels.rt)
   cover count limits, schema bounds, mixed runs, padding, empty streams,
-  malformed headers and trailing bytes. Runtime builds use `--unproved`.
+  malformed headers and trailing bytes. [Flat INT32 tests](tests/plain_i32.rt)
+  check signed endpoints, every one-byte packed group and padding length,
+  metadata and byte extents.
+  Runtime builds use `--unproved`.
 - `./run interop` checks GZIP, LZ4 frames and Zstandard in both directions
   with a 131,400-byte CSV payload. It also reads all three external frames
   from one buffer using their separate descriptors. This optional
@@ -335,8 +364,11 @@ each crate in their dependency graph.
   the exact value suffix passed to the codec or borrowed as raw bytes,
   and the total uncompressed size. The level contracts establish the exact
   hybrid decoding or implicit zeros, the count and schema bounds, and each
-  refusal condition. For GZIP and Snappy, the proof shows that the decode
-  specification recovers the original bytes. For LZ4 blocks, LZ4 frames
+  refusal condition. The flat INT32 contracts tie each nullable row to
+  the definition stream and signed little-endian words. They establish
+  row and null counts and specify each metadata, extent and level error.
+  For GZIP and Snappy, the proof shows that the decode specification
+  recovers the original bytes. For LZ4 blocks, LZ4 frames
   and Zstandard frames, it establishes the corresponding `IsBlock` or
   `IsFrame` relation to the input. Runtime tests check full round trips
   for all five formats. Tests and examples are outside these proofs.

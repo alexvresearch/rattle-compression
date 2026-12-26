@@ -1,0 +1,142 @@
+use pages::{FlatColumn, Format, PlainError, Reader, V2Descriptor, V2Payload};
+
+fn flat(optional: bool, count: usize, nulls: usize) -> FlatColumn {
+    FlatColumn { optional, num_rows: count, num_values: count, num_nulls: nulls }
+}
+
+fn raw(input: &[u8], repetition_size: usize, definition_size: usize) -> V2Payload<'_> {
+    let mut reader = Reader::new(input, input.len(), input.len());
+    let page = V2Descriptor {
+        format: None, compressed_size: input.len(), size: input.len(),
+        repetition_size, definition_size,
+    };
+    let Ok(body) = reader.read_v2(page) else { panic!(); };
+    body
+}
+
+fn compressed() {
+    // PyArrow 27, optional INT32, one PLAIN page with Snappy-compressed values.
+    let input = [3, 0xad, 20, 12, 7, 0, 0, 0, 62, 4, 0];
+    let page = V2Descriptor {
+        format: Some(Format::Snappy), compressed_size: input.len(), size: 22,
+        repetition_size: 0, definition_size: 2,
+    };
+    let mut reader = Reader::new(&input, 22, 22);
+    let Ok(body) = reader.read_v2(page) else { panic!(); };
+    let column = flat(true, 8, 3);
+    let Err(PlainError::Limit) = body.plain_i32(column, 7) else { panic!(); };
+    let Ok(rows) = body.plain_i32(column, 8) else { panic!(); };
+    assert_eq!(rows, vec![Some(7), None, Some(7), Some(7), None, Some(7), None, Some(7)]);
+    assert_eq!(reader.position(), 1);
+    assert_eq!(reader.remaining(), 0);
+    let Ok(()) = reader.finish() else { panic!(); };
+}
+
+fn signed_words() {
+    // Two absent flags, then six packed flags. The high two bits are padding.
+    let data = [
+        4, 0, 3, 0xed,
+        0, 0, 0, 128, 255, 255, 255, 127, 255, 255, 255, 255, 4, 3, 2, 1,
+    ];
+    let body = raw(&data, 0, 4);
+    let Ok(rows) = body.plain_i32(flat(true, 8, 4), 8) else { panic!(); };
+    assert_eq!(rows, vec![None, None, Some(i32::MIN), None, Some(i32::MAX), Some(-1), None, Some(0x01020304)]);
+    let body = raw(&data[4..], 0, 0);
+    let Ok(rows) = body.plain_i32(flat(false, 4, 0), 4) else { panic!(); };
+    assert_eq!(rows, vec![Some(i32::MIN), Some(i32::MAX), Some(-1), Some(0x01020304)]);
+}
+
+// Check every one-byte packed group, including every final padding length.
+fn packed_groups() {
+    for bits in 0..256usize {
+        for count in 1..9usize {
+            let mut data = vec![3, bits as u8];
+            let mut expected = Vec::new();
+            let mut nulls = 0;
+            for i in 0..count {
+                if bits & (1 << i) == 0 {
+                    expected.push(None);
+                    nulls += 1;
+                } else {
+                    let value = i as i32 - 4;
+                    expected.push(Some(value));
+                    data.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+            let body = raw(&data, 0, 2);
+            let Ok(rows) = body.plain_i32(flat(true, count, nulls), count) else { panic!(); };
+            assert_eq!(rows, expected);
+        }
+    }
+}
+
+fn boundaries() {
+    for optional in [false, true] {
+        let Ok(rows) = raw(&[], 0, 0).plain_i32(flat(optional, 0, 0), 0) else { panic!(); };
+        assert!(rows.is_empty());
+    }
+    // PyArrow 27 stored these values raw even in a Snappy column.
+    let Ok(rows) = raw(&[38, 0], 0, 2).plain_i32(flat(true, 19, 19), 19) else { panic!(); };
+    assert_eq!(rows, vec![None; 19]);
+    let Ok(rows) = raw(&[3, 2, 239, 255, 255, 255], 0, 2).plain_i32(flat(true, 2, 1), 2) else { panic!(); };
+    assert_eq!(rows, vec![None, Some(-17)]);
+    let Ok(rows) = raw(&[2, 1, 0, 0, 0, 0], 0, 2).plain_i32(flat(true, 1, 0), 1) else { panic!(); };
+    assert_eq!(rows, vec![Some(0)]);
+}
+
+fn counts() {
+    let empty = raw(&[], 0, 0);
+    for count in [0x8000_0000, usize::MAX] {
+        let column = flat(true, count, count);
+        let Err(PlainError::Limit) = empty.plain_i32(column, 8) else { panic!(); };
+        let Err(PlainError::InvalidCount) = empty.plain_i32(column, usize::MAX) else { panic!(); };
+    }
+    let mut wrong = flat(true, 2, 2);
+    wrong.num_values = usize::MAX;
+    for column in [wrong, flat(false, 1, 1), flat(true, 2, 3), flat(true, 1, usize::MAX)] {
+        let Err(PlainError::InvalidCount) = empty.plain_i32(column, 2) else { panic!(); };
+    }
+    let end = i32::MAX as usize;
+    let Err(PlainError::InvalidValues) = empty.plain_i32(flat(false, end, 0), end) else { panic!(); };
+    let Err(PlainError::InvalidLevels) = empty.plain_i32(flat(true, end, end), end) else { panic!(); };
+}
+
+fn bad_levels() {
+    let one = flat(true, 1, 1);
+    for stream in [&[][..], &[0], &[2], &[2, 2], &[2, 0, 0], &[4, 0], &[3], &[5, 0, 0]] {
+        let body = raw(stream, 0, stream.len());
+        let Err(PlainError::InvalidLevels) = body.plain_i32(one, 1) else { panic!(); };
+    }
+    // Counts and value extent agree. Each stream disagrees on the number of nulls.
+    for flag in [0, 1] {
+        let data = [4, flag, 42, 0, 0, 0];
+        let Err(PlainError::InvalidLevels) = raw(&data, 0, 2).plain_i32(flat(true, 2, 1), 2) else { panic!(); };
+    }
+    let required = flat(false, 1, 0);
+    let bytes = [2, 1, 1, 0, 0, 0];
+    for (rep, def) in [(2, 0), (0, 2)] {
+        let Err(PlainError::InvalidLevels) = raw(&bytes, rep, def).plain_i32(required, 1) else { panic!(); };
+    }
+    let Err(PlainError::InvalidLevels) = raw(&[2, 0, 2, 0], 2, 2).plain_i32(one, 1) else { panic!(); };
+}
+
+fn wrong_extent() {
+    let bytes = [3, 1, 1, 2, 3, 4, 5, 6, 7, 8];
+    for n in [0, 1, 2, 3, 5, 6, 7, 8] {
+        let required = raw(&bytes[2..2+n], 0, 0);
+        let optional = raw(&bytes[..2+n], 0, 2);
+        let Err(PlainError::InvalidValues) = required.plain_i32(flat(false, 1, 0), 1) else { panic!(); };
+        let Err(PlainError::InvalidValues) = optional.plain_i32(flat(true, 2, 1), 2) else { panic!(); };
+    }
+}
+
+fn main() {
+    compressed();
+    signed_words();
+    packed_groups();
+    boundaries();
+    counts();
+    bad_levels();
+    wrong_extent();
+    println!("ok flat PLAIN INT32 rows, signed values, null counts, bounds and exact extents");
+}

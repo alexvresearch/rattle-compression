@@ -1,4 +1,4 @@
-use pages::{decode_levels, Format, Reader, V2Descriptor};
+use pages::{FlatColumn, Format, Reader, V2Descriptor};
 
 fn main() {
     // PyArrow 27, one optional INT32 column with eight rows, encoded as PLAIN.
@@ -8,20 +8,13 @@ fn main() {
         format: Some(Format::Snappy), compressed_size: 11, size: 22,
         repetition_size: 0, definition_size: 2,
     };
+    let column = FlatColumn { optional: true, num_rows: 8, num_values: 8, num_nulls: 3 };
     let mut reader = Reader::new(&input, 64, 256);
     let Ok(body) = reader.read_v2(page) else { panic!(); };
     let Ok(()) = reader.finish() else { panic!(); };
 
-    // The schema permits levels 0 and 1. The page declares eight values.
-    let Ok(levels) = decode_levels(body.definition, 1, 8, 64) else { panic!(); };
-    let (words, tail) = body.values().as_chunks::<4>();
-    assert!(tail.is_empty());
-    let mut values = words.iter();
-    let mut rows = Vec::new();
-    for level in levels {
-        rows.push(if level == 1 { Some(i32::from_le_bytes(*values.next().unwrap())) } else { None });
-    }
-    assert!(values.next().is_none());
+    // Bound output rows independently of decoded bytes.
+    let Ok(rows) = body.plain_i32(column, 16) else { panic!(); };
     assert_eq!(rows, vec![Some(7), None, Some(7), Some(7), None, Some(7), None, Some(7)]);
-    println!("{} rows, {} present values", rows.len(), words.len());
+    println!("{} rows, {} present values", rows.len(), rows.len() - column.num_nulls);
 }

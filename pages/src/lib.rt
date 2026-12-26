@@ -5,9 +5,10 @@
 
 use dataframe_codecs::{gzip, hybrid, snappy};
 
-ghost { from Prim.Native.Nat use ◌≤◌ };
+ghost { from Prim.Native.Nat use ◌+◌, ◌*◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use Some, Ok, Err };
-ghost { from native.List use length };
+ghost { from native.List use drop, length };
+ghost { from std.List use [] };
 ghost { from std.Path use ◌≡◌ };
 
 /// The encoding of one complete page.
@@ -193,6 +194,126 @@ impl<'a> V2Payload<'a> {
             Values::Raw(bytes) => bytes,
             Values::Decoded(bytes) => bytes.as_slice(),
         }
+    }
+}
+
+/// Schema and DataPageHeaderV2 counts for a flat, non-repeated column.
+#[derive(Clone, Copy)]
+pub struct FlatColumn {
+    /// True for an OPTIONAL leaf, false for REQUIRED.
+    pub optional: bool,
+    /// Rows described by the page header.
+    pub num_rows: usize,
+    /// Includes nulls. Must equal num_rows for a flat column.
+    pub num_values: usize,
+    /// Must be zero for a required column.
+    pub num_nulls: usize,
+}
+
+/// Failure to reconstruct a flat PLAIN column.
+#[derive(Clone, Copy)]
+pub enum PlainError {
+    /// The declared row count exceeds the caller's limit.
+    Limit,
+    /// Header counts exceed INT32 or disagree with each other or the schema.
+    InvalidCount,
+    /// The value bytes do not hold exactly one INT32 per non-null row.
+    InvalidValues,
+    /// Unexpected levels, invalid definition stream or wrong number of nulls.
+    InvalidLevels,
+}
+
+fn present(levels: &[u32]) -> usize
+    ensures { (result ≡ specs.present levels.now) × (result ≤ length levels.now) }
+{
+    let mut rest = levels;
+    let mut n = 0;
+    while let Some((level, tail)) = rest.split_first() {
+        if *level != 0 { n += 1; }
+        rest = tail;
+    }
+    n
+}
+
+fn next_i32(input: &[u8]) -> (i32, &[u8])
+    requires { 4 ≤ length input.now }
+    ensures { (result.0 ≡ specs.head_i32 input.now) × (result.1.now ≡ drop 4 input.now) }
+{
+    let (word, rest) = input.split_first_chunk::<4>().unwrap();
+    (i32::from_le_bytes(*word), rest)
+}
+
+fn required_i32(input: &[u8], count: usize) -> Vec<Option<i32>>
+    requires { length input.now ≡ 4 * count }
+    ensures {
+        (result ≡ specs.required_i32 count input.now [])
+        × (length result ≡ count) × (specs.null_count result ≡ 0)
+    }
+{
+    let mut rows = Vec::with_capacity(count);
+    let mut bytes = input;
+    let mut left = count;
+    while left > 0 {
+        let (value, rest) = next_i32(bytes);
+        rows.push(Some(value));
+        bytes = rest;
+        left -= 1;
+    }
+    rows
+}
+
+fn optional_i32(input: &[u8], levels: &[u32]) -> Vec<Option<i32>>
+    requires { length input.now ≡ 4 * specs.present levels.now }
+    ensures {
+        (result ≡ specs.optional_i32 levels.now input.now []) × (length result ≡ length levels.now)
+        × (specs.null_count result + specs.present levels.now ≡ length result)
+    }
+{
+    let mut rows = Vec::with_capacity(levels.len());
+    let mut bytes = input;
+    let mut rest = levels;
+    while let Some((level, tail)) = rest.split_first() {
+        if *level == 0 {
+            rows.push(None);
+        } else {
+            let (value, suffix) = next_i32(bytes);
+            rows.push(Some(value));
+            bytes = suffix;
+        }
+        rest = tail;
+    }
+    rows
+}
+
+impl<'a> V2Payload<'a> {
+    /// Read a flat PLAIN INT32 column with a separate limit on output rows.
+    /// Check the physical type, PLAIN encoding and flat schema before calling.
+    pub fn plain_i32(&self, column: FlatColumn, limit: usize) -> Result<Vec<Option<i32>>, PlainError>
+        ensures exact {
+            elim result [
+                Ok rows ↦ specs.PlainRows self.now column limit rows
+              | Err error ↦ specs.PlainFailure self.now column limit error
+            ]
+        }
+    {
+        if column.num_rows > limit { return Err(PlainError::Limit); }
+        if column.num_rows > i32::MAX as usize || column.num_values != column.num_rows
+            || column.num_nulls > column.num_rows || (!column.optional && column.num_nulls != 0) {
+            return Err(PlainError::InvalidCount);
+        }
+        let n = column.num_rows - column.num_nulls;
+        let bytes = self.values();
+        if bytes.len() != 4 * n { return Err(PlainError::InvalidValues); }
+        if !self.repetition.is_empty() { return Err(PlainError::InvalidLevels); }
+        if !column.optional {
+            if !self.definition.is_empty() { return Err(PlainError::InvalidLevels); }
+            return Ok(required_i32(bytes, column.num_rows));
+        }
+        let Ok(levels) = decode_levels(self.definition, 1, column.num_rows, limit) else {
+            return Err(PlainError::InvalidLevels);
+        };
+        if present(&levels) != n { return Err(PlainError::InvalidLevels); }
+        Ok(optional_i32(bytes, &levels))
     }
 }
 

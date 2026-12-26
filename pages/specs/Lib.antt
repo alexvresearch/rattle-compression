@@ -1,14 +1,17 @@
-from Prim.Native.Nat use log2, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use log2, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.core.specs.Numbers.Int use signed
+from RattleIntegers.Integer use ℤ
 from Rattle.dataframe_codecs.specs use gzip_out, hybrid_out, snappy_out
 from Rattle.lz4.specs use block_out, frame_out, on_some
-from Rattle.pages.types use Decoder, Descriptor, Encoder, Error, Format, LevelError, Page, ReadError, Reader, V2Descriptor, V2Payload, Values
+from Rattle.pages.types use Decoder, Descriptor, Encoder, Error, FlatColumn, Format, LevelError, Page, PlainError, ReadError, Reader, V2Descriptor, V2Payload, Values
 from Rattle.zstd.specs use decoded
 use Rattle.lz4.specs as lz4
 use Rattle.zstd.specs as zstd
-from native.Bool use eqb, ltb
+from native.Bool use eqb, leb, ltb
 from native.List use drop, length, replicate, take
-from std.Bool use Bool, cond, false, true, ◌&&◌
-from std.List use List, [], ◌∷◌
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -124,6 +127,63 @@ LevelFailure _ _ count limit LevelError.Limit = limit < count
 LevelFailure _ _ count limit LevelError.InvalidCount = (count ≤ limit) × (2 ^ 31 ≤ count)
 LevelFailure input maximum count limit LevelError.InvalidStream =
   (count ≤ limit) × (count < 2 ^ 31) × (level_stream input maximum count ≡ none)
+
+-- Flat PLAIN INT32. Nulls occupy a row but consume no value bytes.
+abbrev pub present : List ℕ → ℕ
+present [] = 0
+present (level ∷ rest) = cond (eqb level 0) (present rest) (1 + present rest)
+
+abbrev pub null_count : List (Option ℤ) → ℕ
+null_count [] = 0
+null_count (none ∷ rest) = 1 + null_count rest
+null_count (some _ ∷ rest) = null_count rest
+
+abbrev pub head_i32 : List ℕ → ℤ
+head_i32 bytes = signed 32 (of_little_endian (take 4 bytes))
+
+abbrev pub required_i32 : ℕ → List ℕ → List (Option ℤ) → List (Option ℤ)
+required_i32 zero _ rows = rows
+required_i32 (suc count) bytes rows =
+  required_i32 count (drop 4 bytes) (rows ++ (some (head_i32 bytes) ∷ []))
+
+abbrev pub optional_i32 : List ℕ → List ℕ → List (Option ℤ) → List (Option ℤ)
+optional_i32 [] _ rows = rows
+optional_i32 (level ∷ rest) bytes rows = cond (eqb level 0)
+  (optional_i32 rest bytes (rows ++ (none ∷ [])))
+  (optional_i32 rest (drop 4 bytes) (rows ++ (some (head_i32 bytes) ∷ [])))
+
+abbrev pub counts_ok : FlatColumn → Bool
+counts_ok c = ltb c.num_rows (2 ^ 31) && eqb c.num_values c.num_rows
+  && leb c.num_nulls c.num_rows && (c.optional || eqb c.num_nulls 0)
+
+abbrev pub extent_ok : V2Payload → FlatColumn → Bool
+extent_ok body c = eqb (length (values body.values)) (4 * (c.num_rows - c.num_nulls))
+
+-- For optional columns the flag stream must have exactly num_values entries
+-- and exactly num_values - num_nulls present flags. Required columns omit it.
+abbrev pub flat_i32 : V2Payload → FlatColumn → Option (List (Option ℤ))
+flat_i32 body c =
+  let bytes = values body.values in
+  cond (eqb (length body.repetition.now) 0)
+    (cond c.optional
+      (on_some (level_stream body.definition.now 1 c.num_rows)
+        (λ levels. cond (eqb (present levels) (c.num_rows - c.num_nulls))
+          (some (optional_i32 levels bytes [])) none))
+      (cond (eqb (length body.definition.now) 0) (some (required_i32 c.num_rows bytes [])) none))
+    none
+
+abbrev pub PlainRows : V2Payload → FlatColumn → ℕ → List (Option ℤ) → Type 0
+PlainRows body c limit rows = (c.num_rows ≤ limit) × (counts_ok c ≡ true)
+  × (extent_ok body c ≡ true) × (flat_i32 body c ≡ some rows)
+  × (length rows ≡ c.num_rows) × (null_count rows ≡ c.num_nulls)
+
+abbrev pub PlainFailure : V2Payload → FlatColumn → ℕ → PlainError → Type 0
+PlainFailure _ c limit PlainError.Limit = limit < c.num_rows
+PlainFailure _ c limit PlainError.InvalidCount = (c.num_rows ≤ limit) × (counts_ok c ≡ false)
+PlainFailure body c limit PlainError.InvalidValues = (c.num_rows ≤ limit) × (counts_ok c ≡ true)
+  × (extent_ok body c ≡ false)
+PlainFailure body c limit PlainError.InvalidLevels = (c.num_rows ≤ limit) × (counts_ok c ≡ true)
+  × (extent_ok body c ≡ true) × (flat_i32 body c ≡ none)
 
 -- Snappy stores a 32-bit length. The Zstandard reader caps decoded output.
 abbrev pub max_size : Format → ℕ
