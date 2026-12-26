@@ -1,12 +1,12 @@
 from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.dataframe_codecs.specs use gzip_out, snappy_out
 from Rattle.lz4.specs use block_out, frame_out, on_some
-from Rattle.pages.types use Decoder, Encoder, Error, Format, Page
+from Rattle.pages.types use Decoder, Descriptor, Encoder, Error, Format, Page, ReadError, Reader
 from Rattle.zstd.specs use decoded
 use Rattle.lz4.specs as lz4
 use Rattle.zstd.specs as zstd
 from native.Bool use eqb, ltb
-from native.List use length
+from native.List use drop, length, take
 from std.Bool use cond
 from std.List use List, []
 from std.Option use Option, none, some
@@ -39,6 +39,22 @@ Rejected old _ _ size (Error.TotalLimit i) = (i ≡ old.position) × (size ≤ o
 Rejected old _ _ size (Error.PageCountLimit i) = (i ≡ old.position) × Fits old size × (old.position + 1 ≡ 2 ^ 64)
 Rejected old format input size (Error.InvalidPage i) = (i ≡ old.position) × Fits old size × (old.position + 1 < 2 ^ 64)
   × (read format input size ≡ none)
+
+-- Only the declared prefix enters the codec. The exact suffix remains.
+abbrev pub Consumed : Reader → Reader → Descriptor → List ℕ → Type 0
+Consumed old new page bytes = (page.compressed_size ≤ length old.rest.now)
+  × (new.rest.now ≡ drop page.compressed_size old.rest.now)
+  × (length new.rest.now + page.compressed_size ≡ length old.rest.now)
+  × Accepted old.decoder new.decoder page.format (take page.compressed_size old.rest.now) page.size bytes
+
+abbrev pub Unread : Reader → Descriptor → ReadError → Type 0
+Unread old page (ReadError.Truncated i) = (i ≡ old.decoder.position) × (length old.rest.now < page.compressed_size)
+Unread old page (ReadError.Decode error) = (page.compressed_size ≤ length old.rest.now)
+  × Rejected old.decoder page.format (take page.compressed_size old.rest.now) page.size error
+Unread _ _ (ReadError.TrailingBytes _) = ⊥
+
+abbrev pub Trailing : Reader → ReadError → Type 0
+Trailing reader error = (0 < length reader.rest.now) × (error ≡ ReadError.TrailingBytes (length reader.rest.now))
 
 -- Snappy stores a 32-bit length. The Zstandard reader caps decoded output.
 abbrev pub max_size : Format → ℕ

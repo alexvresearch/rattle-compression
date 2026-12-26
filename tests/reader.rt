@@ -1,0 +1,102 @@
+use pages::{Descriptor, Error, Format, ReadError, Reader};
+
+fn one_prefix() {
+    // Two raw Snappy blocks, each with one literal.
+    let chunk = [1, 0, 42, 1, 0, 17];
+    let mut reader = Reader::new(&chunk, 1, 2);
+    let page = Descriptor { format: Format::Snappy, compressed_size: 3, size: 1 };
+    let Ok(bytes) = reader.read(page) else { panic!(); };
+    assert_eq!(bytes, &[42]);
+    assert_eq!(reader.position(), 1);
+    assert_eq!(reader.remaining(), 1);
+    assert_eq!(reader.remainder(), &[1, 0, 17]);
+}
+
+fn finish_chunk() {
+    let empty = Reader::new(&[], 0, 0);
+    let Ok(()) = empty.finish() else { panic!(); };
+
+    let chunk = [1, 0, 42, 0];
+    let mut reader = Reader::new(&chunk, 1, 1);
+    let Err(ReadError::TrailingBytes(n)) = reader.finish() else { panic!(); };
+    assert_eq!(n, 4);
+    let data = Descriptor { format: Format::Snappy, compressed_size: 3, size: 1 };
+    let Ok(_) = reader.read(data) else { panic!(); };
+    let Err(ReadError::TrailingBytes(n)) = reader.finish() else { panic!(); };
+    assert_eq!(n, 1);
+    assert_eq!(reader.remainder(), &[0]);
+    // The last block decodes to zero bytes even with no output budget left.
+    let last = Descriptor { format: Format::Lz4Block, compressed_size: 1, size: 0 };
+    let Ok(bytes) = reader.read(last) else { panic!(); };
+    assert!(bytes.is_empty());
+    assert_eq!(reader.position(), 2);
+    assert_eq!(reader.remaining(), 0);
+    let Ok(()) = reader.finish() else { panic!(); };
+}
+
+fn retry_second_page() {
+    let chunk = [1, 0, 42, 0x10, 17];
+    let mut reader = Reader::new(&chunk, 2, 2);
+    let first = Descriptor { format: Format::Snappy, compressed_size: 3, size: 1 };
+    let Ok(_) = reader.read(first) else { panic!(); };
+
+    // Adding the declared length to the three consumed bytes would overflow.
+    // Truncation takes precedence over even an oversized output request.
+    let mut page = Descriptor { format: Format::Lz4Block, compressed_size: usize::MAX, size: usize::MAX };
+    let Err(ReadError::Truncated(i)) = reader.read(page) else { panic!(); };
+    assert_eq!(i, 1);
+    page.compressed_size = 3;
+    page.size = 1;
+    let Err(ReadError::Truncated(i)) = reader.read(page) else { panic!(); };
+    assert_eq!(i, 1);
+
+    page.compressed_size = 2;
+    page.size = 3;
+    let Err(ReadError::Decode(Error::PageLimit(i))) = reader.read(page) else { panic!(); };
+    assert_eq!(i, 1);
+    page.size = 2;
+    let Err(ReadError::Decode(Error::TotalLimit(i))) = reader.read(page) else { panic!(); };
+    assert_eq!(i, 1);
+    page.size = 0;
+    let Err(ReadError::Decode(Error::InvalidPage(i))) = reader.read(page) else { panic!(); };
+    assert_eq!(i, 1);
+
+    // A short declared slice cannot borrow the following byte to complete
+    // the literal, even though that byte is still in the chunk.
+    page.size = 1;
+    page.compressed_size = 1;
+    let Err(ReadError::Decode(Error::InvalidPage(i))) = reader.read(page) else { panic!(); };
+    assert_eq!(i, 1);
+    assert_eq!(reader.position(), 1);
+    assert_eq!(reader.remaining(), 1);
+    assert_eq!(reader.remainder(), &[0x10, 17]);
+    page.compressed_size = 2;
+    let Ok(bytes) = reader.read(page) else { panic!(); };
+    assert_eq!(bytes, &[17]);
+    assert_eq!(reader.remaining(), 0);
+    let Err(ReadError::Truncated(i)) = reader.read(page) else { panic!(); };
+    assert_eq!(i, 2);
+    let Ok(()) = reader.finish() else { panic!(); };
+}
+
+fn corrupt_page() {
+    // Snappy copy with an invalid offset followed by a valid block.
+    let input = [4, 1, 0, 1, 0, 42];
+    let mut reader = Reader::new(&input, 4, 5);
+    for n in [0, 3] {
+        let page = Descriptor { format: Format::Snappy, compressed_size: n, size: 4 };
+        let Err(ReadError::Decode(Error::InvalidPage(i))) = reader.read(page) else { panic!(); };
+        assert_eq!(i, 0);
+        assert_eq!(reader.remaining(), 5);
+        assert_eq!(reader.position(), 0);
+        assert_eq!(reader.remainder(), &input);
+    }
+}
+
+fn main() {
+    one_prefix();
+    finish_chunk();
+    retry_second_page();
+    corrupt_page();
+    println!("ok borrowed page boundaries, budgets, retries and trailing bytes");
+}

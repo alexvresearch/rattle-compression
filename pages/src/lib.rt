@@ -122,6 +122,116 @@ pub struct Page {
     pub bytes: Vec<u8>,
 }
 
+/// Metadata for a payload in a contiguous sequence of encoded pages.
+#[derive(Clone, Copy)]
+pub struct Descriptor {
+    pub format: Format,
+    /// Bytes to read from the input, excluding any container header.
+    pub compressed_size: usize,
+    /// Exact number of bytes expected after decoding.
+    pub size: usize,
+}
+
+impl Page {
+    /// Copy the metadata needed to read this payload from a chunk.
+    pub fn descriptor(&self) -> Descriptor
+        ensures format { result.format ≡ self.now.format }
+        ensures compressed { result.compressed_size ≡ length self.now.bytes }
+        ensures decoded { result.size ≡ self.now.size }
+    {
+        Descriptor { format: self.format, compressed_size: self.bytes.len(), size: self.size }
+    }
+}
+
+/// The reader keeps its place on every error.
+#[derive(Clone, Copy)]
+pub enum ReadError {
+    /// The declared payload at this page index extends past the input.
+    Truncated(usize),
+    /// A complete slice failed the decoder's budget or codec checks.
+    Decode(Error),
+    /// Number of input bytes left when checking for the end of the chunk.
+    TrailingBytes(usize),
+}
+
+/// Borrow consecutive payloads. The caller supplies each page's metadata.
+#[derive(Drop)]
+pub struct Reader<'a> {
+    rest: &'a [u8],
+    decoder: Decoder,
+}
+
+impl<'a> Reader<'a> {
+    /// Set independent limits on decoded bytes per page and across the input.
+    pub fn new(input: &'a [u8], max_page: usize, max_total: usize) -> Self
+        ensures input_bytes { result.rest.now ≡ input.now }
+        ensures page { result.decoder.max_page ≡ max_page }
+        ensures total { result.decoder.remaining ≡ max_total }
+        ensures start { result.decoder.position ≡ 0 }
+    {
+        Self { rest: input, decoder: Decoder::new(max_page, max_total) }
+    }
+
+    /// Zero-based index of the next page.
+    pub fn position(&self) -> usize
+        ensures { result ≡ self.now.decoder.position }
+    {
+        self.decoder.position()
+    }
+
+    /// Unspent output bytes.
+    pub fn remaining(&self) -> usize
+        ensures { result ≡ self.now.decoder.remaining }
+    {
+        self.decoder.remaining()
+    }
+
+    /// Unread input bytes, starting at the next payload.
+    pub fn remainder(&self) -> &'a [u8]
+        ensures { result.now ≡ self.now.rest.now }
+    {
+        self.rest
+    }
+
+    /// Require that the descriptors covered the entire input. A failed
+    /// check leaves any extra bytes available for subsequent reads.
+    pub fn finish(&self) -> Result<(), ReadError>
+        ensures exact {
+            elim result [
+                Ok _ ↦ length self.now.rest.now ≡ 0
+              | Err error ↦ specs.Trailing self.now error
+            ]
+        }
+    {
+        let left = self.rest.len();
+        if left == 0 { Ok(()) } else { Err(ReadError::TrailingBytes(left)) }
+    }
+
+    /// Check the payload extent before decoding. Only a successful decode
+    /// consumes input, one page position and the declared output bytes.
+    pub fn read(&mut self, page: Descriptor) -> Result<Vec<u8>, ReadError>
+        ensures limit { self.new.decoder.max_page ≡ self.old.decoder.max_page }
+        ensures exact {
+            elim result [
+                Ok bytes ↦ specs.Consumed self.old self.new page bytes
+              | Err error ↦ (self.new ≡ self.old) × specs.Unread self.old page error
+            ]
+        }
+    {
+        if page.compressed_size > self.rest.len() {
+            return Err(ReadError::Truncated(self.decoder.position()));
+        }
+        let (input, rest) = self.rest.split_at(page.compressed_size);
+        match self.decoder.decode(page.format, input, page.size) {
+            Ok(bytes) => {
+                self.rest = rest;
+                Ok(bytes)
+            }
+            Err(error) => Err(ReadError::Decode(error)),
+        }
+    }
+}
+
 /// Encode one page at a time. Only the limits and position persist.
 #[derive(Drop)]
 pub struct Encoder {

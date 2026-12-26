@@ -1,5 +1,5 @@
 use dataframe_codecs::{gzip, snappy};
-use pages::{Decoder, Encoder, Error, Format, Page};
+use pages::{Decoder, Encoder, Error, Format, Page, Reader};
 
 // Each encoded page can stand alone, including a zero-byte page. Check
 // the wire bytes independently of the format stored in the returned page.
@@ -27,6 +27,31 @@ fn every_format() {
         round_trip(Format::Lz4Frame, &plain, &lz4::encode_frame(&plain));
         round_trip(Format::Zstd, &plain, &zstd::encode(&plain));
     }
+}
+
+fn chunk_directory() {
+    let mut writer = Encoder::new(4, 20);
+    let mut directory = Vec::new();
+    let mut chunk = Vec::new();
+    for format in [Format::Gzip, Format::Snappy, Format::Lz4Block, Format::Lz4Frame, Format::Zstd] {
+        let Ok(page) = writer.encode(format, b"Oslo") else { panic!(); };
+        let entry = page.descriptor();
+        assert_eq!(entry.compressed_size, page.bytes.len());
+        assert_eq!(entry.size, 4);
+        directory.push(entry);
+        chunk.extend_from_slice(&page.bytes);
+    }
+    let mut reader = Reader::new(&chunk, 4, 20);
+    let mut offset = 0;
+    for entry in directory {
+        let Ok(bytes) = reader.read(entry) else { panic!(); };
+        assert_eq!(bytes, b"Oslo");
+        offset += entry.compressed_size;
+        assert_eq!(reader.remainder(), &chunk[offset..]);
+    }
+    let Ok(()) = reader.finish() else { panic!(); };
+    assert_eq!(reader.position(), 5);
+    assert_eq!(reader.remaining(), 0);
 }
 
 fn retry() {
@@ -96,6 +121,7 @@ fn untrusted_page() {
 
 fn main() {
     every_format();
+    chunk_directory();
     retry();
     untrusted_page();
     preflight();

@@ -24,18 +24,22 @@ def program(frames):
     # The single-file runner reads its source from a tar stream. Embed the
     # reference bytes so this check also works with a remote Docker daemon.
     source = r'''use dataframe_codecs::gzip;
-use pages::{Decoder, Encoder, Format};
+use pages::{Decoder, Descriptor, Encoder, Format, Reader};
 use std::io::{self, Write};
 
 fn main() {
     let mut original = Vec::new();
     for _ in 0..7300 { original.extend_from_slice(b"north,12\nsouth,97\n"); }
     let mut sink = io::stdout();
+    let mut chunk = Vec::new();
+    let mut directory = Vec::new();
 '''
     for name, frame in frames.items():
         suffix = "_frame" if name == "lz4" else ""
         variant = {"gzip": "Gzip", "lz4": "Lz4Frame", "zstd": "Zstd"}[name]
         source += f'''    let reference = {list(frame)};
+    chunk.extend_from_slice(&reference);
+    directory.push(Descriptor {{ format: Format::{variant}, compressed_size: reference.len(), size: original.len() }});
     assert_eq!({name}::decode{suffix}(&reference, original.len()).unwrap(), original);
     let encoded = {name}::encode{suffix}(&original);
     let mut reader = Decoder::new(original.len(), original.len());
@@ -48,7 +52,15 @@ fn main() {
     sink.write_all(&(encoded.len() as u32).to_le_bytes()).unwrap();
     sink.write_all(&encoded).unwrap();
 '''
-    return source + "}\n"
+    return source + '''    let mut reader = Reader::new(&chunk, original.len(), directory.len() * original.len());
+    for page in directory {
+        let Ok(bytes) = reader.read(page) else { panic!(); };
+        assert_eq!(bytes, original);
+    }
+    let Ok(()) = reader.finish() else { panic!(); };
+    assert_eq!(reader.remaining(), 0);
+}
+'''
 
 
 def main():

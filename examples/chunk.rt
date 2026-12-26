@@ -1,0 +1,27 @@
+use pages::{Descriptor, Format, Reader};
+
+fn main() {
+    // A column of hourly temperatures, one byte per sample. Its directory
+    // lives outside the payloads. The Snappy block repeats 24 eight times.
+    let directory = [
+        Descriptor { format: Format::Snappy, compressed_size: 5, size: 8 },
+        Descriptor { format: Format::Lz4Block, compressed_size: 5, size: 4 },
+    ];
+    let chunk = [8, 0, 24, 13, 1, 0x40, 23, 25, 26, 22];
+
+    // Allow up to eight hourly samples per page and one day overall.
+    let mut reader = Reader::new(&chunk, 8, 24);
+    let mut hours = 0;
+    let mut warm = 0;
+    for page in directory {
+        let Ok(values) = reader.read(page) else { panic!(); };
+        hours += values.len();
+        for value in values {
+            if value >= 24 { warm += 1; }
+        }
+    }
+    let Ok(()) = reader.finish() else { panic!(); };
+    assert_eq!(hours, 12);
+    assert_eq!(warm, 10);
+    println!("{} of {} hours at or above 24 C", warm, hours);
+}

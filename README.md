@@ -4,6 +4,7 @@
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#bounded-pages">Bounded pages</a> ·
+  <a href="#reading-a-column-chunk">Reading a column chunk</a> ·
   <a href="#formats-and-limits">Formats and limits</a> ·
   <a href="#bazel">Bazel</a> ·
   <a href="#verification">Verification</a> ·
@@ -123,6 +124,62 @@ successful uncompressed bytes only. Limit encoded payload sizes and decoding
 attempts separately. Temporary codec buffers and spare vector capacity can
 increase memory use beyond the uncompressed size.
 
+## Reading a column chunk
+
+Run `./run examples/chunk.rt` to [count warm hours](examples/chunk.rt)
+in a column of byte-sized temperatures. The example reads a Snappy block
+and a raw LZ4 block from one contiguous buffer, one page at a time.
+
+```rust
+use pages::{Descriptor, Format, Reader};
+
+fn main() {
+    let directory = [
+        Descriptor { format: Format::Snappy, compressed_size: 5, size: 8 },
+        Descriptor { format: Format::Lz4Block, compressed_size: 5, size: 4 },
+    ];
+    let chunk = [8, 0, 24, 13, 1, 0x40, 23, 25, 26, 22];
+    let mut reader = Reader::new(&chunk, 8, 24);
+    let mut warm = 0;
+    for page in directory {
+        let Ok(values) = reader.read(page) else { panic!(); };
+        for value in values {
+            if value >= 24 { warm += 1; }
+        }
+    }
+    let Ok(()) = reader.finish() else { panic!(); };
+    assert_eq!(warm, 10);
+}
+```
+
+`Reader::new(input, max_page, max_total)` borrows the payload bytes.
+Pass a `Descriptor` from your directory for each page, in order.
+`compressed_size` counts bytes on the wire and `size` counts decoded bytes.
+If you use `Encoder`, add `page.descriptor()` to your directory and append
+only `page.bytes` to the buffer. Your file reader must parse container
+headers and supply the payloads. If Parquet headers or uncompressed
+levels separate the payloads, pass each compressed section and its
+decoded size to `Decoder::decode` as you parse the file.
+
+Each call to `read` checks the compressed length against the unread slice
+before splitting it, so even `usize::MAX` cannot wrap an offset. A short
+input returns `ReadError::Truncated(i)`. Otherwise `Decoder` checks the
+borrowed prefix with its usual limits and codec, returning failures in
+`ReadError::Decode(error)`. Both errors preserve the entire unread slice,
+page index and output budget. On success, the result owns the decoded
+bytes. Splitting the compressed input requires no allocation.
+
+Use `position()` for the number of accepted pages and `remaining()`
+for the unspent output budget. To find the next byte offset, subtract
+`reader.remainder().len()` from the original input length.
+
+After the last descriptor, `finish()` succeeds exactly when the input
+is exhausted, including an empty chunk with no pages. Extra input returns
+`ReadError::TrailingBytes(n)`, where `n` counts unread bytes. Use
+`remainder()` to borrow those bytes if a footer follows the payloads.
+The caller supplies the page count and boundaries. A codec that accepts
+concatenated frames can decode several frames in one declared page.
+
 ## Formats and limits
 
 | Crate and functions | Data on the wire |
@@ -174,10 +231,12 @@ each crate in their dependency graph.
   boundaries, mixed definition levels, oversized page metadata and
   [retries across codecs](tests/pages.rt). [Page encoding tests](tests/encode.rt)
   compare all five formats with the raw encoders and exercise size limits
-  through `check`. Runtime builds use `--unproved`.
+  through `check`. [Reader tests](tests/reader.rt) check page boundaries,
+  truncation, retries and trailing input. Runtime builds use `--unproved`.
 - `./run interop` checks GZIP, LZ4 frames and Zstandard in both directions
-  with a 131,400-byte CSV payload, including the page interface. This
-  optional check requires Python 3 and the `lz4` and `zstd` command-line
+  with a 131,400-byte CSV payload. It also reads all three external frames
+  from one buffer using their separate descriptors. This optional
+  check requires Python 3 and the `lz4` and `zstd` command-line
   tools on the host.
 - `./run prove` builds all four Rattle library targets with Bazel. The
   contracts describe the encoders' output and decoder results against
@@ -185,7 +244,9 @@ each crate in their dependency graph.
   [GZIP, Snappy and hybrid](dataframe_codecs/specs/Lib.antt) specifications.
   The [page contracts](pages/specs/Lib.antt) prove the returned format,
   uncompressed size, exact refusal conditions, and budget and position
-  changes. For GZIP and Snappy, the proof shows that the decode
+  changes. They also establish which prefix the reader decodes, the
+  exact suffix it leaves, the unchanged state on errors and the final
+  count of trailing bytes. For GZIP and Snappy, the proof shows that the decode
   specification recovers the original bytes. For LZ4 blocks, LZ4 frames
   and Zstandard frames, it establishes the corresponding `IsBlock` or
   `IsFrame` relation to the input. Runtime tests check full round trips
