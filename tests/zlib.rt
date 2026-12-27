@@ -19,8 +19,27 @@ fn match_choices() {
     assert_eq!(raw::encode_with(dictionary, b"abcdefghi", 6), &[75, 132, 177, 0]);
 }
 
+// Copy from a dictionary on both sides of the short-distance cutoff.
+// A match longer than its distance also copies from its own output.
+fn code_boundaries() {
+    for back in [255usize, 256, 257, 384, 385, 512, 513, 16384, 16385, 32768] {
+        let mut history = vec![0u8; back];
+        history[..4].copy_from_slice(b"abcd");
+        for n in [4usize, 10, 11, 18, 19, 226, 227, 257, 258] {
+            let mut input = Vec::new();
+            while input.len() < n {
+                input.push(history[input.len() % back]);
+            }
+            let stream = raw::encode_with(&history, &input, 6);
+            assert!(stream.len() < 10);
+            assert_eq!(raw::decode_with(&history, &stream, n).as_deref(), Some(&input[..]));
+        }
+    }
+}
+
 fn main() {
     match_choices();
+    code_boundaries();
     assert_eq!(adler32(b""), 1);
     assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);
     // From Python's zlib: the text, and the same with the dictionary "hello ".

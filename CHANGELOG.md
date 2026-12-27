@@ -2,6 +2,10 @@
 
 ## Unreleased on main
 
+- Start each DEFLATE length and distance lookup at a checked estimate.
+  [Gateway log measurements](benches/workload-symbols.md) include both
+  compression and decompression.
+
 - Track the total distance back to a DEFLATE match as the writer follows
   each link. The search window, level settings and match ordering stay the same.
 

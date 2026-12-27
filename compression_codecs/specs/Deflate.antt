@@ -44,6 +44,12 @@ joins _ [] = false
 joins most (step ∷ []) = ltb most (step.0 + 2 ^ step.1)
 joins most (step ∷ (next ∷ steps)) = leb next.0 (step.0 + 2 ^ step.1) && joins most (next ∷ steps)
 
+-- An earlier base never exceeds a later one.
+abbrev pub ordered : Steps → Bool
+ordered [] = true
+ordered (_ ∷ []) = true
+ordered (step ∷ (next ∷ steps)) = leb step.0 next.0 && ordered (next ∷ steps)
+
 -- The writer added these bits.
 abbrev pub Wrote : (old new : deflate-Writer) → (added : List ℕ) → Type 0
 Wrote old new added = (more : List ℕ) × (new.«data» ≡ old.«data» ++ more) × (all_bits more ++ bits_in new.used new.word ≡ bits_in old.used old.word ++ added)

@@ -1,5 +1,7 @@
 # Following DEFLATE match distances
 
+[Latest comparison · Finding DEFLATE length and distance codes](workload-symbols.md)
+
 The writer now adds the distance stored in each link to the distance
 already travelled. It can stop as soon as that sum goes beyond the window
 or the start of the input. This saves a saturating subtraction per link.

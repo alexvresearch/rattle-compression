@@ -1,6 +1,8 @@
 # Archiving gateway logs
 
-[Latest comparison · Following DEFLATE match distances](workload-tuning.md)
+[Latest comparison · Finding DEFLATE length and distance codes](workload-symbols.md)
+
+[Previous comparison · Following DEFLATE match distances](workload-tuning.md)
 
 [Previous comparison · Smaller DEFLATE match chains](workload-followup.md)
 

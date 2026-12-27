@@ -81,8 +81,8 @@ pub deflate-bucket-returns-clause-few : deflate-bucket-returns-clause-few-goal {
 deflate-bucket-returns-clause-few known =
   let step = known.element-steps.value in let least = known.loop-i.invariant.2 step known.element-steps.is in
   let less : known.args.value < step.0 + 2 ^ step.1 = elim known.not-then-i-len.branch [
-      inl way ↦ (let it = (spans known.args.most known.args.steps.now known.loop-i.i step known.requires.joins known.element-steps.is).0 (omega (way.if-i-len.is, known.len.ensures.value)) in omega (it, known.requires.most))
-    | inr way ↦ (let it = (spans known.args.most known.args.steps.now known.loop-i.i step known.requires.joins known.element-steps.is).1 way.element-steps.value way.element-steps.is in omega (it, way.if-steps-value.is))
+      inl way ↦ (let it = (spans known.args.most known.args.steps.now known.loop-i.i step known.requires.joins known.element-steps.is).0 (omega (way.if-i-len.is, known.len-2.ensures.value)) in omega (it, known.requires.most))
+    | inr way ↦ (let it = (spans known.args.most known.args.steps.now known.loop-i.i step known.requires.joins known.element-steps.is).1 way.element-steps.value way.element-steps.is in omega (it, way.if-steps-value-then-i-len.is))
     ] in
   (few-more known.args.steps.now known.loop-i.i step known.requires.small known.element-steps.is, omega (less, least))
 
@@ -90,8 +90,8 @@ pub deflate-bucket-returns-clause-step : deflate-bucket-returns-clause-step-goal
 deflate-bucket-returns-clause-step known rest =
   let step = known.element-steps.value in let least = known.loop-i.invariant.2 step known.element-steps.is in
   let less : known.args.value < step.0 + 2 ^ step.1 = elim known.not-then-i-len.branch [
-      inl way ↦ (let it = (spans known.args.most known.args.steps.now known.loop-i.i step known.requires.joins known.element-steps.is).0 (omega (way.if-i-len.is, known.len.ensures.value)) in omega (it, known.requires.most))
-    | inr way ↦ (let it = (spans known.args.most known.args.steps.now known.loop-i.i step known.requires.joins known.element-steps.is).1 way.element-steps.value way.element-steps.is in omega (it, way.if-steps-value.is))
+      inl way ↦ (let it = (spans known.args.most known.args.steps.now known.loop-i.i step known.requires.joins known.element-steps.is).0 (omega (way.if-i-len.is, known.len-2.ensures.value)) in omega (it, known.requires.most))
+    | inr way ↦ (let it = (spans known.args.most known.args.steps.now known.loop-i.i step known.requires.joins known.element-steps.is).1 way.element-steps.value way.element-steps.is in omega (it, way.if-steps-value-then-i-len.is))
     ] in
   let bits = bits_in step.1 (known.args.value - step.0) ++ rest in
   ap (λ it. on_some it (λ step. on_some (number_bits step.1 bits) (λ more. some (step.0 + more.0, more.1)))) known.element-steps.is

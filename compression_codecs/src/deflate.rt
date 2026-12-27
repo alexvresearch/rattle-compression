@@ -32,10 +32,53 @@ pub(crate) struct Token {
     ghost good: { specs.good_token size back ≡ true },
 }
 
+// The writer searches the same two step tables for every match. These
+// hints give the last base at or below each length and short distance.
+// Each power of two above four adds two distance symbols, so shifting
+// a long distance by seven places moves its symbol back by fourteen.
+const LENGTH_HINT: [u8; 256] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 9, 9, 10, 10, 11, 11,
+    12, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14, 14, 15, 15, 15, 15,
+    16, 16, 16, 16, 16, 16, 16, 16, 17, 17, 17, 17, 17, 17, 17, 17,
+    18, 18, 18, 18, 18, 18, 18, 18, 19, 19, 19, 19, 19, 19, 19, 19,
+    20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20,
+    21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21,
+    22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
+    23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23,
+    24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24,
+    24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24,
+    25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25,
+    25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25,
+    26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26,
+    26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26,
+    27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27,
+    27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 28,
+];
+const DISTANCE_HINT: [u8; 256] = [
+    0, 1, 2, 3, 4, 4, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7,
+    8, 8, 8, 8, 8, 8, 8, 8, 9, 9, 9, 9, 9, 9, 9, 9,
+    10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10,
+    11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11,
+    12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12,
+    12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12,
+    13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13,
+    13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13,
+    14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14,
+    14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14,
+    14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14,
+    14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14,
+    15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
+    15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
+    15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
+    15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
+];
+
 /// The last step that is not above this value, what is left over, and how
 /// many bits hold that.
+#[inline(always)]
 fn bucket(steps: &[(usize, usize)], value: usize, most: usize) -> (usize, u32, u32)
     requires joins { specs.joins most steps.now ≡ true }
+    requires ordered { specs.ordered steps.now ≡ true }
     requires small { specs.small_steps steps.now ≡ true }
     requires first { (step : _) → get_elem? steps.now 0 ≡ Some step → step.0 ≤ value }
     requires most { (value ≤ most) × (most ≤ 32768) }
@@ -44,7 +87,15 @@ fn bucket(steps: &[(usize, usize)], value: usize, most: usize) -> (usize, u32, u
     ensures place { (result.0, result.2) ≡ specs.step_of steps.now value 0 }
     ensures step { (rest : List _) → specs.step_in steps.now result.0 (specs.bits_in result.2 result.1 ++ rest) ≡ Some (value, rest) }
 {
-    let mut i = 0;
+    let guess = if most == 258 {
+        LENGTH_HINT[value.saturating_sub(3) % 256] as usize
+    } else {
+        let back = value.saturating_sub(1);
+        if back < 256 { DISTANCE_HINT[back] as usize }
+        else { 14 + DISTANCE_HINT[(back / 128) % 256] as usize }
+    };
+    // Validate the starting point. Even a bad hint can only cost a scan.
+    let mut i = if guess < steps.len() && steps[guess].0 <= value { guess } else { 0 };
     while i + 1 < steps.len() && steps[i + 1].0 <= value { i += 1; }
     let (base, extra) = steps[i];
     (i, (value - base) as u32, extra as u32)
