@@ -199,16 +199,15 @@ fn block(kind: usize, bits: &mut Bits<'_>, out: &mut Vec<u8>, start: usize, limi
     symbols(&literals, &distances, bits, out, start, limit)
 }
 
-/// All blocks, up to the last.
-pub(crate) fn inflate(bits: &mut Bits<'_>, out: &mut Vec<u8>, limit: usize) -> Option<()>
+/// All blocks, up to the last. No copy reaches further back than `start`.
+pub(crate) fn inflate(bits: &mut Bits<'_>, out: &mut Vec<u8>, start: usize, limit: usize) -> Option<()>
     requires { length out.old ≤ limit }
     ensures out {
         elim result [ Some _ ↦ Some (out.new, specs.ahead bits.new) | None ↦ None ]
-          ≡ specs.blocks_from (length (specs.ahead bits.old)) limit (length out.old) out.old (specs.ahead bits.old)
+          ≡ specs.blocks_from (length (specs.ahead bits.old)) limit start out.old (specs.ahead bits.old)
     }
     ensures room { length out.new ≤ limit }
 {
-    let start = out.len();
     loop {
         let last = bits.number(1)?;
         let kind = bits.number(2)?;

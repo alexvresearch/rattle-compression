@@ -317,6 +317,8 @@ All bytes of that group must be present, including unused bits.
 | [`lz4::encode_frame`, `decode_frame`](lz4/src/decode.rt) | One LZ4 frame. The writer uses independent 64 KiB blocks and a content checksum. The reader also handles linked blocks and verifies supplied checksums. External dictionaries are unsupported. |
 | [`zstd::encode`, `decode`](zstd/src/lib.rt) | The writer emits one dictionary-free frame. The reader accepts concatenated and skippable frames, requires at least one data frame and limits the window and combined output to 512 MiB. |
 | [`codecs::gzip::{encode, encode_at, decode}`](codecs/src/gzip.rt) | The writer emits one GZIP member. `encode_at` takes a level from 0, which only stores, to 9, the slowest and smallest. `encode` uses level 6. The reader handles multiple members and checks the CRC32 and size of each one. |
+| [`codecs::zlib::{encode, encode_at, encode_with, decode, decode_within, decode_with}`](codecs/src/zlib.rt) | A zlib stream with its Adler-32 checksum. The `_with` functions take a dictionary, and `decode_within` takes a limit when the size is not known. |
+| [`codecs::raw`](codecs/src/raw.rt) | The same functions for DEFLATE without a wrapper, as in ZIP files. |
 | [`codecs::snappy::{encode, decode}`](codecs/src/snappy.rt) | Raw Snappy blocks. Input to the encoder must be shorter than 4 GiB. Larger inputs return an empty vector. |
 | [`codecs::crc::crc32`](codecs/src/crc.rt) | CRC32 over a byte slice. |
 | [`codecs::hybrid::{decode, flags}`](codecs/src/hybrid.rt) | Parquet run-length and bit-packed values. `decode` accepts a value count up to 2³¹ and a width up to 32 bits. Use `flags` only for one-bit values and counts from 1 through 2³¹. |

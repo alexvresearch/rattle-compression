@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import subprocess
 import tempfile
+import zlib
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,7 +24,7 @@ def reference_frames():
 def program(frames):
     # The single-file runner reads its source from a tar stream. Embed the
     # reference bytes so this check also works with a remote Docker daemon.
-    source = r'''use codecs::gzip;
+    source = r'''use compression::{gzip, raw, zlib};
 use pages::{Decoder, Descriptor, Encoder, Format, Reader};
 use std::io::{self, Write};
 
@@ -63,6 +64,10 @@ fn main() {
         let encoded = gzip::encode_at(&original, level);
         sink.write_all(&(encoded.len() as u32).to_le_bytes()).unwrap();
         sink.write_all(&encoded).unwrap();
+        for encoded in [zlib::encode_with(b"south,97\nnorth,12\n", &original, level), raw::encode_at(&original, level)] {
+            sink.write_all(&(encoded.len() as u32).to_le_bytes()).unwrap();
+            sink.write_all(&encoded).unwrap();
+        }
     }
 }
 '''
@@ -87,12 +92,19 @@ def main():
         if decoded != DATA:
             raise ValueError(f"{name} changed the original bytes")
         print(f"ok {name} in both directions, {len(DATA)} bytes")
+    readers = {
+        "gzip": lambda: zlib.decompressobj(31),
+        "zlib with a dictionary": lambda: zlib.decompressobj(15, b"south,97\nnorth,12\n"),
+        "plain DEFLATE": lambda: zlib.decompressobj(-15),
+    }
     for level in range(10):
-        size, = struct.unpack("<I", result[:4])
-        frame, result = result[4:4 + size], result[4 + size:]
-        if gzip.decompress(frame) != DATA:
-            raise ValueError(f"GZIP level {level} changed the original bytes")
-    print("ok gzip levels 0 to 9")
+        for name, reader in readers.items():
+            size, = struct.unpack("<I", result[:4])
+            frame, result = result[4:4 + size], result[4 + size:]
+            reader = reader()
+            if reader.decompress(frame) != DATA or not reader.eof or reader.unused_data:
+                raise ValueError(f"{name} level {level} changed the original bytes")
+    print("ok gzip, zlib and plain DEFLATE, levels 0 to 9")
     if result:
         raise ValueError("Unexpected trailing output")
 

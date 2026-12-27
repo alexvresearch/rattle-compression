@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.codecs.crate.given {𝓁} as goal
 use Rattle.codecs.specs as specs
-from Prim.Native.Nat use zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌≤◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌≤◌, ◌%◌, ◌<◌, ◌^◌
 from RattleGenerated.Prelude use Some
 from native.List use drop, get_elem?, length, replicate, set, take
 from std.Option use none
@@ -119,8 +119,8 @@ inflate-widths = record {
 abbrev pub inflate-inflate : goal.inflate-inflate-given {0}
 inflate-inflate = record {
   loop-last = λ now. (length now.out.old ≤ now.limit) × ((steps : ℕ) × (length (specs.ahead now.bits.old) ≤ steps)
-    × (specs.blocks_from (length (specs.ahead now.args.bits.old)) now.limit (length now.args.out.old) now.args.out.old (specs.ahead now.args.bits.old)
-        ≡ specs.blocks_from steps now.limit (length now.args.out.old) now.out.old (specs.ahead now.bits.old)));
+    × (specs.blocks_from (length (specs.ahead now.args.bits.old)) now.limit now.start now.args.out.old (specs.ahead now.args.bits.old)
+        ≡ specs.blocks_from steps now.limit now.start now.out.old (specs.ahead now.bits.old)));
 }
 
 abbrev pub gzip-after_zero : goal.gzip-after_zero-given {0}
@@ -128,10 +128,10 @@ gzip-after_zero = record {
   loop-cursor = λ now. specs.after_zero now.args.cursor.old.rest.now ≡ specs.after_zero now.cursor.old.rest.now;
 }
 
-abbrev pub gzip-decode : goal.gzip-decode-given {0}
-gzip-decode = record {
-  loop-cursor = λ now. (length now.out ≤ now.expected) × ((steps : ℕ) × (length now.cursor.rest.now ≤ steps)
-    × (specs.members_from (length now.input.now) now.expected [] now.input.now ≡ specs.members_from steps now.expected now.out now.cursor.rest.now));
+abbrev pub gzip-decode_within : goal.gzip-decode_within-given {0}
+gzip-decode_within = record {
+  loop-cursor = λ now. (length now.out ≤ now.limit) × ((steps : ℕ) × (length now.cursor.rest.now ≤ steps)
+    × (specs.members_from (length now.input.now) now.limit [] now.input.now ≡ specs.members_from steps now.limit now.out now.cursor.rest.now));
 }
 
 abbrev pub deflate-bucket : goal.deflate-bucket-given {0}
@@ -258,4 +258,15 @@ abbrev pub hybrid-decode : goal.hybrid-decode-given {0}
 hybrid-decode = record {
   loop-values = λ now. (length now.values ≤ now.count) × ((steps : ℕ) × (length now.src.rest.now ≤ steps)
     × (specs.runs_from (length now.input.now) now.count now.width [] now.input.now ≡ specs.runs_from steps now.count now.width now.values now.src.rest.now));
+}
+
+abbrev pub adler-part : goal.adler-part-given {0}
+adler-part = record {
+  loop-i = λ now. (now.i ≤ length now.bytes.now) × (now.a < 65521 + 256 * now.i) × (now.b < 65521 + 1038321 * now.i)
+    × (specs.adler_on (now.a % 65521) (now.b % 65521) (drop now.i now.bytes.now) ≡ specs.adler_on now.first now.second now.bytes.now);
+}
+
+abbrev pub adler-adler32 : goal.adler-adler32-given {0}
+adler-adler32 = record {
+  loop-rest = λ now. (now.a < 65521) × (now.b < 65521) × (specs.adler_on now.a now.b now.rest.now ≡ specs.adler_on 1 0 now.bytes.now);
 }

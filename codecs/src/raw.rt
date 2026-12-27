@@ -1,0 +1,95 @@
+//! DEFLATE without a wrapper or a checksum (RFC 1951), as ZIP files use it.
+
+use crate::bits::Bits;
+use crate::deflate::packed;
+use crate::inflate::inflate;
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.List use length };
+ghost { from std.List use [] };
+ghost { from std.Path use ◌≡◌ };
+
+/// At most `limit` bytes, and what follows the last block.
+pub(crate) fn unpack<'a>(dictionary: &[u8], input: &'a [u8], limit: usize) -> Option<(Vec<u8>, &'a [u8])>
+    requires { length dictionary.now + limit ≤ 18446744073709551615 }
+    ensures { elim result [ Some it ↦ Some (it.0, it.1.now) | None ↦ None ] ≡ specs.plain_step dictionary.now limit input.now }
+{
+    let mut out = dictionary.to_vec();
+    let mut bits = Bits::new(input);
+    inflate(&mut bits, &mut out, 0, dictionary.len() + limit)?;
+    let rest = bits.bytes();
+    if dictionary.is_empty() { return Some((out, rest)); }
+    let from = dictionary.len().min(out.len());
+    Some((out[from..].to_vec(), rest))
+}
+
+/// How much output fits in memory behind the dictionary.
+pub(crate) fn room(dictionary: &[u8], limit: usize) -> usize
+    ensures { result ≡ specs.room dictionary.now limit }
+{
+    limit.min(usize::MAX - dictionary.len())
+}
+
+fn whole(dictionary: &[u8], input: &[u8], limit: usize) -> Option<Vec<u8>>
+    requires { length dictionary.now + limit ≤ 18446744073709551615 }
+    ensures { result ≡ specs.plain_out dictionary.now limit input.now }
+{
+    let (out, rest) = unpack(dictionary, input, limit)?;
+    if rest.is_empty() { Some(out) } else { None }
+}
+
+/// The bytes, if there are exactly `expected` and nothing follows them.
+pub fn decode(input: &[u8], expected: usize) -> Option<Vec<u8>>
+    ensures { result ≡ specs.exactly expected (specs.plain_out [] expected input.now) }
+{
+    let out = whole(&[], input, expected)?;
+    if out.len() == expected { Some(out) } else { None }
+}
+
+/// The bytes, if there are at most `limit` and nothing follows them.
+pub fn decode_within(input: &[u8], limit: usize) -> Option<Vec<u8>>
+    ensures { result ≡ specs.plain_out [] limit input.now }
+{
+    whole(&[], input, limit)
+}
+
+/// The same for bytes that were written with a dictionary.
+pub fn decode_with(dictionary: &[u8], input: &[u8], limit: usize) -> Option<Vec<u8>>
+    ensures { result ≡ specs.plain_out dictionary.now (specs.room dictionary.now limit) input.now }
+{
+    whole(dictionary, input, room(dictionary, limit))
+}
+
+/// Both, one after the other.
+pub(crate) fn joined(dictionary: &[u8], input: &[u8]) -> Vec<u8>
+    ensures { result ≡ dictionary.now ++ input.now }
+{
+    let mut whole = Vec::with_capacity(dictionary.len().saturating_add(input.len()));
+    whole.extend_from_slice(dictionary);
+    whole.extend_from_slice(input);
+    whole
+}
+
+/// The level goes from 0, which only stores, to 9, which is the slowest and
+/// the smallest.
+pub fn encode_at(input: &[u8], level: u32) -> Vec<u8>
+    ensures { specs.plain_out [] (length input.now) result ≡ Some input.now }
+{
+    packed(input, 0, Vec::new(), level)
+}
+
+/// Level 6.
+pub fn encode(input: &[u8]) -> Vec<u8>
+    ensures { specs.plain_out [] (length input.now) result ≡ Some input.now }
+{
+    encode_at(input, 6)
+}
+
+/// Copies can reach into the dictionary, which the reader has to have too.
+/// Only its last 32 KiB are of use.
+pub fn encode_with(dictionary: &[u8], input: &[u8], level: u32) -> Vec<u8>
+    ensures { specs.plain_out dictionary.now (length input.now) result ≡ Some input.now }
+{
+    packed(&joined(dictionary, input), dictionary.len(), Vec::new(), level)
+}

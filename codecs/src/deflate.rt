@@ -1,7 +1,7 @@
 //! Blocks with codes made for their bytes, fixed codes, or none.
 
 use crate::inflate::{DISTANCES, LENGTHS, ORDER};
-use crate::matches::{Match, Places};
+use crate::matches::{Match, Places, REACH};
 use crate::widths::{widths, Table};
 
 ghost { from Prim.Native.Nat use ◌+◌, ◌%◌, ◌≤◌, ◌<◌, ◌^◌ };
@@ -455,14 +455,24 @@ pub(crate) fn deflate(writer: &mut Writer, input: &[u8], from: usize, places: &m
     }
 }
 
-/// One stream of blocks, after `out`.
-pub(crate) fn packed(input: &[u8], out: Vec<u8>, level: u32) -> Vec<u8>
+/// One stream of blocks for the input from a place on, after `out`. Copies can
+/// reach into what is before that place.
+pub(crate) fn packed(input: &[u8], from: usize, out: Vec<u8>, level: u32) -> Vec<u8>
+    requires { from ≤ length input.now }
     ensures {
-        (more pad : List _) × (result ≡ out ++ more) × (length pad < 8) × ((after : List _) → specs.blocks_from (length (specs.all_bits more ++ specs.all_bits after)) (length input.now) 0 [] (specs.all_bits more ++ specs.all_bits after) ≡ Some (input.now, pad ++ specs.all_bits after))
+        (more pad : List _) × (result ≡ out ++ more) × (length pad < 8)
+          × ((after : List _) → specs.blocks_from (length (specs.all_bits more ++ specs.all_bits after)) (length input.now) 0 (take from input.now) (specs.all_bits more ++ specs.all_bits after)
+              ≡ Some (input.now, pad ++ specs.all_bits after))
     }
 {
+    let mut places = Places::new();
+    let mut i = from.saturating_sub(REACH);
+    while i < from {
+        places.add(input, i);
+        i += 1;
+    }
     let mut writer = Writer::new(out);
-    deflate(&mut writer, input, 0, &mut Places::new(), level, true);
+    deflate(&mut writer, input, from, &mut places, level, true);
     writer.fill();
     writer.data
 }

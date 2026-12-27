@@ -1,0 +1,39 @@
+//! The checksum of zlib streams.
+
+ghost { from Prim.Native.Nat use ◌≤◌, ◌<◌ };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+/// Few enough bytes that the sums stay below 2³² without a remainder.
+const MANY: usize = 3800;
+
+fn part(bytes: &[u8], first: u32, second: u32) -> (u32, u32)
+    requires { (length bytes.now ≤ 3800) × (first < 65521) × (second < 65521) }
+    ensures sums { result ≡ specs.adler_on first second bytes.now }
+    ensures small { (result.0 < 65521) × (result.1 < 65521) }
+{
+    let mut a = first;
+    let mut b = second;
+    let mut i = 0;
+    while i < bytes.len() {
+        a += bytes[i] as u32;
+        b += a;
+        i += 1;
+    }
+    (a % 65521, b % 65521)
+}
+
+/// The checksum that zlib uses.
+pub fn adler32(bytes: &[u8]) -> u32
+    ensures { result ≡ specs.adler32 bytes.now }
+{
+    let mut rest = bytes;
+    let mut a = 1;
+    let mut b = 0;
+    while !rest.is_empty() {
+        let (first, after) = rest.split_at(rest.len().min(MANY));
+        (a, b) = part(first, a, b);
+        rest = after;
+    }
+    b * 65536 + a
+}

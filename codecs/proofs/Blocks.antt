@@ -1,19 +1,20 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Blocks {𝓁} ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
-from Rattle.codecs.crate.needs use inflate-symbols-returns-then-symbol-eq256-clause-out-goal, inflate-symbols-returns-then-limit-len-clause-out-goal, inflate-symbols-returns-in_err-len-clause-out-goal, inflate-symbols-returns-then-len-limit-clause-out-goal, inflate-symbols-loop-symbol-preserved-goal
-from Rattle.codecs.crate.needs use inflate-widths-loop-made-preserved-goal, inflate-inflate-returns-in_err-last-clause-out-goal, inflate-inflate-returns-in_err-block-clause-out-goal, inflate-inflate-returns-then-last-ne0-clause-out-goal, inflate-inflate-loop-last-preserved-goal
+use Rattle.codecs.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.codecs.crate.proofs.Copies {𝓁} use copied-long
 from Rattle.codecs.crate.proofs.Huffman {𝓁} use symbol-less
-from Rattle.codecs.crate.proofs.Reading {𝓁} use bits-less, eight-each, packed-less
 from Rattle.codecs.crate.proofs.Lists {𝓁} use long-drop
+from Rattle.codecs.crate.proofs.Reading {𝓁} use bits-less, eight-each, packed-less
 from Rattle.codecs.crate.proofs.Snappy {𝓁} use held, never, number-less, taken-less
-from Rattle.codecs.specs use Pair, Read, Rows, Steps, ahead, all_bits, block_step, blocks_from, bytes_left, code_of, coded_step, copied, distance_steps, distances_now, dynamic_in, dynamic_with, fixed_pair, length_steps, little, number_bits, number_in, on_some, pair_in, pair_of, repeat_step, rows_now, small_widths, step_in, stored_step, symbol_in, symbol_step, symbols_from, taken, width_order, width_run, widths_from
-from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
-from RattleGenerated.Prelude use Some
+from Rattle.codecs.specs.Deflate use added
+from Rattle.codecs.specs.Gzip use Pair, Rows, Steps, ahead, all_bits, block_step, blocks_from, bytes_left, code_of, coded_step, distance_steps, distances_now, dynamic_in, dynamic_with, fixed_pair, length_steps, number_bits, pair_in, pair_of, repeat_step, rows_now, small_widths, step_in, stored_step, symbol_in, symbol_step, symbols_from, width_order, width_run, widths_from
+from Rattle.codecs.specs.Snappy use Read, copied, number_in, on_some, taken
+from Rattle.codecs.specs.Zlib use room
+from Rattle.core.specs.Lemmas.Auto use auto
 from native.Bool use eqb, leb, ltb
-from native.List use drop, get_elem?, get_or, length, length-append, replicate, set, take
+from native.List use drop, get_elem?, length, length-append, replicate, set, take
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
@@ -71,31 +72,31 @@ next-symbol (suc less) limit start literals distances out bits symbol rest short
   ( less, (let it = symbol-less literals 0 bits (symbol, rest) is in omega (it, short))
   , ap (λ it. on_some it (λ it. cond (eqb it.0 256) (some (out, it.1)) (on_some (symbol_step limit start distances out it.0 it.1) (λ it. symbols_from less limit start literals distances it.0 it.1)))) is )
 
-pub inflate-symbols-returns-then-symbol-eq256-clause-out : inflate-symbols-returns-then-symbol-eq256-clause-out-goal {𝓁}
+pub inflate-symbols-returns-then-symbol-eq256-clause-out : needs.inflate-symbols-returns-then-symbol-eq256-clause-out-goal {𝓁}
 inflate-symbols-returns-then-symbol-eq256-clause-out known =
   let (_, (steps, short, same)) = known.loop-symbol.invariant in
   let (less, _, step) = next-symbol steps known.args.limit known.args.start (rows_now known.args.literals.now) (distances_now known.args.distances.now) known.loop-symbol.out (ahead known.loop-symbol.bits) known.in_ok-symbol.field-0 (ahead known.borrow-symbol.new) short (grind auto) in
   grind (auto, same, step)
 
-pub inflate-symbols-returns-then-limit-len-clause-out : inflate-symbols-returns-then-limit-len-clause-out-goal {𝓁}
+pub inflate-symbols-returns-then-limit-len-clause-out : needs.inflate-symbols-returns-then-limit-len-clause-out-goal {𝓁}
 inflate-symbols-returns-then-limit-len-clause-out known =
   let (_, (steps, short, same)) = known.loop-symbol.invariant in
   let (less, _, step) = next-symbol steps known.args.limit known.args.start (rows_now known.args.literals.now) (distances_now known.args.distances.now) known.loop-symbol.out (ahead known.loop-symbol.bits) known.in_ok-symbol.field-0 (ahead known.borrow-symbol.new) short (grind auto) in
   grind (auto, same, step)
 
-pub inflate-symbols-returns-in_err-len-clause-out : inflate-symbols-returns-in_err-len-clause-out-goal {𝓁}
+pub inflate-symbols-returns-in_err-len-clause-out : needs.inflate-symbols-returns-in_err-len-clause-out-goal {𝓁}
 inflate-symbols-returns-in_err-len-clause-out known =
   let (_, (steps, short, same)) = known.loop-symbol.invariant in
   let (less, _, step) = next-symbol steps known.args.limit known.args.start (rows_now known.args.literals.now) (distances_now known.args.distances.now) known.loop-symbol.out (ahead known.loop-symbol.bits) known.in_ok-symbol.field-0 (ahead known.borrow-symbol.new) short (grind auto) in
   grind (auto, same, step)
 
-pub inflate-symbols-returns-then-len-limit-clause-out : inflate-symbols-returns-then-len-limit-clause-out-goal {𝓁}
+pub inflate-symbols-returns-then-len-limit-clause-out : needs.inflate-symbols-returns-then-len-limit-clause-out-goal {𝓁}
 inflate-symbols-returns-then-len-limit-clause-out known =
   let (_, (steps, short, same)) = known.loop-symbol.invariant in
   let (less, _, step) = next-symbol steps known.args.limit known.args.start (rows_now known.args.literals.now) (distances_now known.args.distances.now) known.loop-symbol.out (ahead known.loop-symbol.bits) known.in_ok-symbol.field-0 (ahead known.borrow-symbol.new) short (grind auto) in
   grind (auto, same, step)
 
-pub inflate-symbols-loop-symbol-preserved : inflate-symbols-loop-symbol-preserved-goal {𝓁}
+pub inflate-symbols-loop-symbol-preserved : needs.inflate-symbols-loop-symbol-preserved-goal {𝓁}
 inflate-symbols-loop-symbol-preserved known =
   let (_, (steps, short, same)) = known.loop-symbol.invariant in let limit = known.args.limit in let start = known.args.start in let distances = distances_now known.args.distances.now in
   let symbol = known.in_ok-symbol.field-0 in let rest = ahead known.borrow-symbol.new in let out = known.loop-symbol.out in
@@ -139,7 +140,7 @@ next-width (suc less) total rows made bits symbol rest run short more is goes =
     next : ℕ × List ℕ → Option (List ℕ × List ℕ)
     next symbol = on_some (width_run symbol.0 made symbol.1) (Wider less total rows made)
 
-pub inflate-widths-loop-made-preserved : inflate-widths-loop-made-preserved-goal {𝓁}
+pub inflate-widths-loop-made-preserved : needs.inflate-widths-loop-made-preserved-goal {𝓁}
 unfolding replicate
 inflate-widths-loop-made-preserved known =
   let (_, (steps, short, same)) = known.loop-made.invariant in let made = known.loop-made.made in let run = known.in_ok-width.field-0 in let rest = ahead known.borrow-width_run.new in
@@ -285,34 +286,34 @@ blocks-left (suc steps) limit start out bits it is =
     by later after true is = later after.0 after.1 it is
     by _ after false is = kept after.0 after.1 it omega is
 
-pub inflate-inflate-returns-in_err-last-clause-out : inflate-inflate-returns-in_err-last-clause-out-goal {𝓁}
+pub inflate-inflate-returns-in_err-last-clause-out : needs.inflate-inflate-returns-in_err-last-clause-out-goal {𝓁}
 inflate-inflate-returns-in_err-last-clause-out known =
   let (_, (steps, _, same)) = known.loop-last.invariant in
   let missing : number_bits 1 (ahead known.loop-last.bits) ≡ none = grind auto in
   sym (same ∙ by steps missing)
   where
-    by : (steps : ℕ) → number_bits 1 (ahead known.loop-last.bits) ≡ none → blocks_from steps known.args.limit (length known.args.out.old) known.loop-last.out (ahead known.loop-last.bits) ≡ none
+    by : (steps : ℕ) → number_bits 1 (ahead known.loop-last.bits) ≡ none → blocks_from steps known.args.limit known.args.start known.loop-last.out (ahead known.loop-last.bits) ≡ none
     by zero _ = refl
-    by (suc less) is = ap (λ it. on_some it (λ last. on_some (number_bits 2 last.1) (λ kind. on_some (block_step known.args.limit (length known.args.out.old) known.loop-last.out kind.0 kind.1) (Finish less known.args.limit (length known.args.out.old) last.0)))) is
+    by (suc less) is = ap (λ it. on_some it (λ last. on_some (number_bits 2 last.1) (λ kind. on_some (block_step known.args.limit known.args.start known.loop-last.out kind.0 kind.1) (Finish less known.args.limit known.args.start last.0)))) is
 
-pub inflate-inflate-returns-in_err-block-clause-out : inflate-inflate-returns-in_err-block-clause-out-goal {𝓁}
+pub inflate-inflate-returns-in_err-block-clause-out : needs.inflate-inflate-returns-in_err-block-clause-out-goal {𝓁}
 inflate-inflate-returns-in_err-block-clause-out known =
-  let (_, (steps, short, same)) = known.loop-last.invariant in let start = length known.args.out.old in
+  let (_, (steps, short, same)) = known.loop-last.invariant in let start = known.args.start in
   let (less, _, step) = next-block steps known.args.limit start known.loop-last.out (ahead known.loop-last.bits) known.in_ok-last.field-0 (ahead known.borrow-number.new) known.in_ok-kind.field-0 (ahead known.borrow-number-2.new) short (grind auto) (grind auto) in
   let goes : block_step known.args.limit start known.loop-last.out known.in_ok-kind.field-0 (ahead known.borrow-number-2.new) ≡ none = grind auto in
   sym (same ∙ step ∙ ap (λ it. on_some it (Finish less known.args.limit start known.in_ok-last.field-0)) goes)
 
-pub inflate-inflate-returns-then-last-ne0-clause-out : inflate-inflate-returns-then-last-ne0-clause-out-goal {𝓁}
+pub inflate-inflate-returns-then-last-ne0-clause-out : needs.inflate-inflate-returns-then-last-ne0-clause-out-goal {𝓁}
 inflate-inflate-returns-then-last-ne0-clause-out known =
-  let (_, (steps, short, same)) = known.loop-last.invariant in let start = length known.args.out.old in let last = known.in_ok-last.field-0 in
+  let (_, (steps, short, same)) = known.loop-last.invariant in let start = known.args.start in let last = known.in_ok-last.field-0 in
   let (less, _, step) = next-block steps known.args.limit start known.loop-last.out (ahead known.loop-last.bits) last (ahead known.borrow-number.new) known.in_ok-kind.field-0 (ahead known.borrow-number-2.new) short (grind auto) (grind auto) in
   let goes : block_step known.args.limit start known.loop-last.out known.in_ok-kind.field-0 (ahead known.borrow-number-2.new) ≡ some (known.args.out.new, ahead known.args.bits.new) = grind auto in
   sym (same ∙ step ∙ ap (λ it. on_some it (Finish less known.args.limit start last)) goes
     ∙ ap (λ it. cond it (blocks_from less known.args.limit start known.args.out.new (ahead known.args.bits.new)) (some (known.args.out.new, ahead known.args.bits.new))) (let it : eqb last 0 ≡ false = grind only known.if-last-ne0.is in it))
 
-pub inflate-inflate-loop-last-preserved : inflate-inflate-loop-last-preserved-goal {𝓁}
+pub inflate-inflate-loop-last-preserved : needs.inflate-inflate-loop-last-preserved-goal {𝓁}
 inflate-inflate-loop-last-preserved known =
-  let (_, (steps, short, same)) = known.loop-last.invariant in let start = length known.args.out.old in let last = known.in_ok-last.field-0 in let limit = known.args.limit in
+  let (_, (steps, short, same)) = known.loop-last.invariant in let start = known.args.start in let last = known.in_ok-last.field-0 in let limit = known.args.limit in
   let after : List ℕ × List ℕ = (known.borrow-block.new, ahead known.borrow-block-2.new) in
   let (less, shorter, step) = next-block steps limit start known.loop-last.out (ahead known.loop-last.bits) last (ahead known.borrow-number.new) known.in_ok-kind.field-0 (ahead known.borrow-number-2.new) short (grind auto) (grind auto) in
   let goes : block_step limit start known.loop-last.out known.in_ok-kind.field-0 (ahead known.borrow-number-2.new) ≡ some after = grind auto in

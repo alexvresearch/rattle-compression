@@ -285,7 +285,7 @@ deflate-deflate-loop-ends-preserved known =
 pub deflate-packed-returns : needs.deflate-packed-returns-goal {𝓁}
 unfolding Says
 deflate-packed-returns known =
-  let input = known.args.input.now in let a = known.new-writer.result in let b = known.borrow-deflate.new in
+  let input = known.args.input.now in let before = take known.args.from input in let a = known.new-writer.result in let b = known.borrow-deflate.new in
   let (start, _, empty) = known.new-writer.ensures.value in let (x, (m, data-is, same), reads) = known.deflate.ensures.value in
   let (pad, short, fill) = filled b.used b.word known.ranges-returned-writer.writer-invariant.partial known.ranges-returned-writer.writer-invariant.small in
   let end = cond (eqb b.used 0) [] (b.word ∷ []) in
@@ -296,14 +296,14 @@ deflate-packed-returns known =
       let whole : (b.used + length rest) % 8 ≡ 0 =
             (let one = ap length fill in let two = length-append (bits_in b.used b.word) pad in let three = many-bits b.used b.word in let four = eight-each end in let five = eight-each after in let six = length-append pad (all_bits after) in omega (one, two, three, four, five, six)) in
       let bits : are_bits rest ≡ true = are-both pad (all_bits after) (pad-bits (all_bits end) (bits_in b.used b.word) pad (are-all end) fill) (are-all after) in
-      ap (λ it. blocks_from (length it) (length input) 0 [] it) (ap (λ it. it ++ all_bits after) all ∙ joined x pad (all_bits after)) ∙ reads (length input) rest omega bits whole) )
+      ap (λ it. blocks_from (length it) (length input) 0 before it) (ap (λ it. it ++ all_bits after) all ∙ joined x pad (all_bits after)) ∙ reads (length input) rest omega bits whole) )
   where
     pad-bits : (whole a pad : List ℕ) → are_bits whole ≡ true → whole ≡ a ++ pad → are_bits pad ≡ true
     pad-bits whole a pad good split = (both-true (are_bits a) (are_bits pad) (sym (are-joined a pad) ∙ ap are_bits (sym split) ∙ good)).1
 
 -- ---- The member
 
-four-back : (n : ℕ) (rest : List ℕ) → n < 2 ^ 32 → number_in 4 (little_endian 4 n ++ rest) ≡ some (n, rest)
+pub four-back : (n : ℕ) (rest : List ℕ) → n < 2 ^ 32 → number_in 4 (little_endian 4 n ++ rest) ≡ some (n, rest)
 four-back n rest small = ap (λ it. on_some it (λ it. some (little it.0, it.1))) (taken-front (little_endian 4 n) rest) ∙ ap (λ n. some (n, rest)) (let it : little (little_endian 4 n) ≡ n = omega small in it)
 
 abbrev header : List ℕ

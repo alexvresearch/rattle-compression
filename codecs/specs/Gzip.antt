@@ -263,6 +263,10 @@ abbrev pub members_from : (steps limit : ℕ) → (out text : List ℕ) → Opti
 members_from zero _ _ _ = none
 members_from (suc steps) limit out text = on_some (member_step limit out text) (λ it. cond (eqb (length it.1) 0) (some it.0) (members_from steps limit it.0 it.1))
 
--- One member or more, with this many bytes in all.
+-- One member or more, with at most this many bytes in all.
+abbrev pub gzip_within : (limit : ℕ) → List ℕ → Option (List ℕ)
+gzip_within limit text = members_from (length text) limit [] text
+
+-- The same with exactly this many.
 abbrev pub gzip_out : (expected : ℕ) → List ℕ → Option (List ℕ)
-gzip_out expected text = on_some (members_from (length text) expected [] text) (λ out. cond (eqb (length out) expected) (some out) none)
+gzip_out expected text = on_some (gzip_within expected text) (λ out. cond (eqb (length out) expected) (some out) none)

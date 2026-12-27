@@ -1,0 +1,40 @@
+use compression::{adler::adler32, gzip, raw, zlib};
+
+fn main() {
+    assert_eq!(adler32(b""), 1);
+    assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);
+    // From Python's zlib: the text, and the same with the dictionary "hello ".
+    let made = [0x78, 0x9c, 0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0xc8, 0x40, 0x27, 0x01, 0x68, 0x03, 0x08, 0xb1];
+    let asked = [0x78, 0xbb, 0x08, 0x61, 0x02, 0x35, 0xcb, 0xc0, 0x4e, 0x02, 0x00, 0x68, 0x03, 0x08, 0xb1];
+    assert_eq!(zlib::decode_with(b"hello ", &asked, 100).as_deref(), Some(&b"hello hello hello hello"[..]));
+    assert!(zlib::decode_with(b"hello", &asked, 100).is_none());
+    assert_eq!(zlib::decode_within(&made, 100).as_deref(), Some(&b"hello hello hello hello"[..]));
+    assert!(zlib::decode_within(&made, 22).is_none());
+    assert!(zlib::decode(&made, 24).is_none());
+    assert!(zlib::decode(&made[..made.len() - 1], 23).is_none());
+
+    let text = b"id,city,amount\n1,Oslo,12.50\n2,Lima,8.00\n3,Oslo,7.25\n".repeat(40);
+    let dictionary = b"id,city,amount\n1,Oslo,12.50\n";
+    let big = vec![7u8; 70_000];
+    for level in 0..10u32 {
+        for input in [&b""[..], b"x", &text, &big] {
+            let one = zlib::encode_at(input, level);
+            assert_eq!(zlib::decode(&one, input.len()).as_deref(), Some(input));
+            let one = raw::encode_at(input, level);
+            assert_eq!(raw::decode(&one, input.len()).as_deref(), Some(input));
+            assert_eq!(gzip::decode_within(&gzip::encode_at(input, level), input.len() + 5).as_deref(), Some(input));
+            for dictionary in [&dictionary[..], b"", &big] {
+                let one = zlib::encode_with(dictionary, input, level);
+                assert_eq!(zlib::decode_with(dictionary, &one, usize::MAX).as_deref(), Some(input));
+                if dictionary.len() > 0 { assert!(zlib::decode_within(&one, usize::MAX).is_none()); }
+                let one = raw::encode_with(dictionary, input, level);
+                assert_eq!(raw::decode_with(dictionary, &one, input.len()).as_deref(), Some(input));
+            }
+        }
+    }
+    let short = &text[..28];
+    assert!(raw::encode_with(dictionary, short, 6).len() < 8);
+    let old = zlib::encode_at(&text, 9);
+    assert!(old.len() < text.len() / 10);
+    println!("ok zlib, plain DEFLATE, dictionaries and limits");
+}

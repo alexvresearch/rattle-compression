@@ -4,7 +4,7 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
-pub use codecs::{crc, gzip, hybrid, snappy};
+pub use codecs::{adler, crc, gzip, hybrid, raw, snappy, zlib};
 pub use lz4;
 pub use pages;
 pub use zstd;

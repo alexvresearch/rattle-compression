@@ -57,7 +57,7 @@ fn member(cursor: &mut Cursor<'_>, out: &mut Vec<u8>, limit: usize) -> Option<()
     header(cursor)?;
     let start = out.len();
     let mut bits = Bits::new(cursor.rest);
-    inflate(&mut bits, out, limit)?;
+    inflate(&mut bits, out, start, limit)?;
     cursor.rest = bits.bytes();
     let sum = cursor.number(4)?;
     let size = cursor.number(4)?;
@@ -66,16 +66,23 @@ fn member(cursor: &mut Cursor<'_>, out: &mut Vec<u8>, limit: usize) -> Option<()
     Some(())
 }
 
-/// The bytes of one GZIP member or more, if there are `expected` in all.
-pub fn decode(input: &[u8], expected: usize) -> Option<Vec<u8>>
-    ensures { result ≡ specs.gzip_out expected input.now }
+/// The bytes of one GZIP member or more, if there are at most `limit` in all.
+pub fn decode_within(input: &[u8], limit: usize) -> Option<Vec<u8>>
+    ensures { result ≡ specs.gzip_within limit input.now }
 {
     let mut cursor = Cursor { rest: input };
     let mut out = Vec::new();
     loop {
-        member(&mut cursor, &mut out, expected)?;
-        if cursor.rest.is_empty() { break; }
+        member(&mut cursor, &mut out, limit)?;
+        if cursor.rest.is_empty() { return Some(out); }
     }
+}
+
+/// The same, if there are exactly `expected`.
+pub fn decode(input: &[u8], expected: usize) -> Option<Vec<u8>>
+    ensures { result ≡ specs.gzip_out expected input.now }
+{
+    let out = decode_within(input, expected)?;
     if out.len() == expected { Some(out) } else { None }
 }
 
@@ -84,7 +91,7 @@ pub fn decode(input: &[u8], expected: usize) -> Option<Vec<u8>>
 pub fn encode_at(input: &[u8], level: u32) -> Vec<u8>
     ensures { specs.gzip_out (length input.now) result ≡ Some input.now }
 {
-    let mut out = packed(input, vec![31, 139, 8, 0, 0, 0, 0, 0, 0, 255], level);
+    let mut out = packed(input, 0, vec![31, 139, 8, 0, 0, 0, 0, 0, 0, 255], level);
     out.extend_from_slice(&crc32(input).to_le_bytes());
     out.extend_from_slice(&((input.len() % 0x1_0000_0000) as u32).to_le_bytes());
     out

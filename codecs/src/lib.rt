@@ -1,4 +1,4 @@
-//! Snappy blocks and GZIP members, as Parquet uses them.
+//! Snappy blocks, GZIP members, zlib streams and plain DEFLATE.
 //!
 //! <https://github.com/google/snappy/blob/main/format_description.txt>
 //! <https://www.rfc-editor.org/rfc/rfc1951> and <https://www.rfc-editor.org/rfc/rfc1952>
@@ -6,6 +6,7 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
+pub mod adler;
 mod bits;
 mod copies;
 pub mod crc;
@@ -16,5 +17,7 @@ mod huffman;
 pub mod hybrid;
 mod inflate;
 mod matches;
+pub mod raw;
 pub mod snappy;
 mod widths;
+pub mod zlib;

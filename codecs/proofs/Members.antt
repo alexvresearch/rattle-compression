@@ -1,20 +1,21 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Members {𝓁} ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
-from Rattle.codecs.crate.needs use gzip-decode-returns-in_err-member-goal, gzip-decode-loop-cursor-preserved-goal, gzip-decode-returns-goal
+use Rattle.codecs.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.codecs.crate.proofs.Blocks {𝓁} use blocks-left, bytes-less, kept
 from Rattle.codecs.crate.proofs.Lists {𝓁} use long-drop
 from Rattle.codecs.crate.proofs.Reading {𝓁} use eight-each
 from Rattle.codecs.crate.proofs.Snappy {𝓁} use held, never, number-less, taken-less
-from Rattle.codecs.specs use Read, after_check, after_extra, after_header, after_member, after_zero, all_bits, blocks_from, bytes_left, crc32, gzip_out, if_on, member_step, members_from, number_in, on, on_some, taken
+from Rattle.codecs.crate.proofs.Speaking {𝓁} use enough
+from Rattle.codecs.specs.Gzip use after_check, after_extra, after_header, after_member, after_zero, all_bits, blocks_from, bytes_left, crc32, if_on, member_step, members_from, on, sum
+from Rattle.codecs.specs.Snappy use Read, number_in, on_some, taken
+from Rattle.codecs.specs.Zlib use room
 from Rattle.core.specs.Lemmas.Auto use auto
-from RattleGenerated.Prelude use Some
 from native.Bool use eqb, leb, ltb
 from native.List use drop, get_or, length, take
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌∷◌
-from std.Logic use inl, inr
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -120,26 +121,15 @@ next-member (suc less) limit out text after rest short is = (less, (let it = mem
 abbrev pub Finished : (expected : ℕ) → List ℕ → Option (List ℕ)
 Finished expected out = cond (eqb (length out) expected) (some out) none
 
-pub gzip-decode-returns-in_err-member : gzip-decode-returns-in_err-member-goal {𝓁}
-gzip-decode-returns-in_err-member known =
-  let (_, (steps, _, same)) = known.loop-cursor.invariant in let limit = known.args.expected in
+pub gzip-decode_within-returns-in_err-member : needs.gzip-decode_within-returns-in_err-member-goal {𝓁}
+gzip-decode_within-returns-in_err-member known =
+  let (_, (steps, _, same)) = known.loop-cursor.invariant in let limit = known.args.limit in
   let missing : member_step limit known.loop-cursor.out known.loop-cursor.cursor.rest.now ≡ none = grind auto in
-  sym (ap (λ it. on_some it (Finished limit)) (same ∙ no-member steps limit known.loop-cursor.out known.loop-cursor.cursor.rest.now missing))
+  sym (same ∙ no-member steps limit known.loop-cursor.out known.loop-cursor.cursor.rest.now missing)
 
-pub gzip-decode-loop-cursor-preserved : gzip-decode-loop-cursor-preserved-goal {𝓁}
-gzip-decode-loop-cursor-preserved known =
-  let (_, (steps, short, same)) = known.loop-cursor.invariant in let limit = known.args.expected in let after = known.borrow-member-2.new in let rest = known.borrow-member.new.rest.now in
+pub gzip-decode_within-loop-cursor-preserved : needs.gzip-decode_within-loop-cursor-preserved-goal {𝓁}
+gzip-decode_within-loop-cursor-preserved known =
+  let (_, (steps, short, same)) = known.loop-cursor.invariant in let limit = known.args.limit in let after = known.borrow-member-2.new in let rest = known.borrow-member.new.rest.now in
   let (less, shorter, step) = next-member steps limit known.loop-cursor.out known.loop-cursor.cursor.rest.now after rest short (grind auto) in
   let more : eqb (length rest) 0 ≡ false = sym known.is_empty.ensures.value ∙ known.if-is_empty.is in
   (known.member.ensures.room, (less, shorter, same ∙ step ∙ ap (λ it. cond it (some after) (members_from less limit after rest)) more))
-
-pub gzip-decode-returns : gzip-decode-returns-goal {𝓁}
-gzip-decode-returns known =
-  let (_, (steps, short, same)) = known.loop-cursor.invariant in let limit = known.args.expected in let after = known.borrow-member-2.new in let rest = known.borrow-member.new.rest.now in
-  let (less, _, step) = next-member steps limit known.loop-cursor.out known.loop-cursor.cursor.rest.now after rest short (grind auto) in
-  let ends : eqb (length rest) 0 ≡ true = sym known.is_empty.ensures.value ∙ known.if-is_empty.is in
-  let whole : gzip_out limit known.args.input.now ≡ Finished limit after = ap (λ it. on_some it (Finished limit)) (same ∙ step ∙ ap (λ it. cond it (some after) (members_from less limit after rest)) ends) in
-  sym (whole ∙ elim known.if-len-expected.branch [
-      inl way ↦ ap (λ it. cond it (some after) none) (let it : eqb (length after) limit ≡ true = (let a = way.if-len-expected.is in let b = known.len.ensures.value in grind only (a, b)) in it) ∙ sym way.value-is
-    | inr way ↦ ap (λ it. cond it (some after) none) (let it : eqb (length after) limit ≡ false = (let a = way.if-len-expected.is in let b = known.len.ensures.value in grind only (a, b)) in it) ∙ sym way.value-is
-    ])

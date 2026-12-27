@@ -17,6 +17,7 @@ pub mod Sending
 pub mod Running
 pub mod Telling
 pub mod Finding
+pub mod Zlib
 pub mod Choosing
 pub mod Hybrid
 
