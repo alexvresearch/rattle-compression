@@ -10,8 +10,8 @@ ghost { from std.Path use ◌≡◌ };
 pub(crate) const REACH: usize = 32768;
 
 /// The last place of each hash, and for each place the one before with the
-/// same hash. Heads count from one. Links are backward distances capped
-/// beyond the 32 KiB window, so two bytes suffice even on long inputs.
+/// same hash. Heads count from one. Links store positions modulo 65,536 so the next
+/// link can be read without first computing a distance.
 #[derive(Drop)]
 pub(crate) struct Places {
     last: Vec<usize>,
@@ -71,7 +71,14 @@ impl Places {
         let seen = self.last[slot];
         self.last[slot] = pos + 1;
         let place = pos % REACH;
-        self.before[place] = (pos + 1).saturating_sub(seen).min(65535) as u16;
+        // A missing predecessor points 32 KiB back. A search reaches this
+        // link after 1..32,767 bytes, so it sees a distance of 32,769 to
+        // 65,535, outside the window even after the position wraps.
+        self.before[place] = if seen > pos.saturating_sub(REACH) {
+            ((seen - 1) % 65536) as u16
+        } else {
+            ((pos % 65536 + REACH) % 65536) as u16
+        };
         seen
     }
 
@@ -82,17 +89,21 @@ impl Places {
         ensures { specs.Matches input.now pos end result }
     {
         let mut best = Match { at: 0, size: 0 };
-        if first == 0 || first > pos { return best; }
-        // Accumulate link distances until the chain leaves the window.
-        // A missing link goes past the input start or exceeds REACH if capped.
-        let mut back = pos - (first - 1);
+        // Check the full head before narrowing. An old head could wrap
+        // into the current window, but each subsequent link is local.
+        if first <= pos.saturating_sub(REACH) || first > pos { return best; }
+        let here = (pos % 65536) as u16;
+        let mut link = ((first - 1) % 65536) as u16;
         let mut left = tries;
-        while left > 0 && back <= REACH && back <= pos {
+        while left > 0 {
+            let back = here.wrapping_sub(link) as usize;
+            if back == 0 || back > pos.min(REACH) { break; }
             let at = pos - back;
             let size = same(input, at, pos, end, best.size.max(previous));
             if size > best.size { best = Match { at, size }; }
-            if size == end - pos { break; }
-            back += self.before[at % REACH] as usize;
+            // The ring slot at the far edge now belongs to pos itself.
+            if size == end - pos || back == REACH { break; }
+            link = self.before[link as usize % REACH];
             left -= 1;
         }
         best

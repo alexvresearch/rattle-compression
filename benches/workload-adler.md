@@ -1,5 +1,7 @@
 # Computing the zlib checksum with byte weights
 
+[Latest comparison · Following DEFLATE matches across the 32 KiB window](workload-links.md)
+
 Adler-32 adds each byte to a running sum and accumulates that sum
 in a second total. For a chunk of length *n*, byte *i* contributes
 *n − i* times to the second total, counting from zero. The incoming

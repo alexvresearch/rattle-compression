@@ -188,7 +188,7 @@ matches-same = record {
 
 abbrev pub matches-impl-Places-longest : goal.matches-impl-Places-longest-given {0}
 matches-impl-Places-longest = record {
-  loop-left = λ now. (0 < now.back) × specs.Matches now.input.now now.pos now.end now.best;
+  loop-left = λ now. specs.Matches now.input.now now.pos now.end now.best;
   loop-left-measure = λ now. now.left;
 }
 

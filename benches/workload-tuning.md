@@ -1,6 +1,8 @@
 # Following DEFLATE match distances
 
-[Latest comparison · Computing the zlib checksum with byte weights](workload-adler.md)
+[Latest comparison · Following DEFLATE matches across the 32 KiB window](workload-links.md)
+
+[Previous comparison · Computing the zlib checksum with byte weights](workload-adler.md)
 
 [Previous comparison · Finding DEFLATE length and distance codes](workload-symbols.md)
 

@@ -20,7 +20,13 @@ slot_of input pos = little (take 4 (drop pos input)) * 2654435761 % 4294967296 /
 
 unfoldable pub added : (input : List ℕ) → (pos : ℕ) → matches-Places → ℕ × matches-Places
 added input pos places = cond (ltb (length input - pos) 4) (0, places)
-  (get_or places.last (slot_of input pos) 0, record { last = set places.last (slot_of input pos) (pos + 1); before = set places.before (pos % 32768) (min (pos + 1 - get_or places.last (slot_of input pos) 0) 65535); })
+  (get_or places.last (slot_of input pos) 0, record {
+    last = set places.last (slot_of input pos) (pos + 1);
+    before = set places.before (pos % 32768)
+      (cond (ltb (pos - 32768) (get_or places.last (slot_of input pos) 0))
+        ((get_or places.last (slot_of input pos) 0 - 1) % 65536)
+        ((pos % 65536 + 32768) % 65536));
+  })
 
 -- ---- Tokens
 

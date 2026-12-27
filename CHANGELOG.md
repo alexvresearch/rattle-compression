@@ -2,6 +2,10 @@
 
 ## Unreleased on main
 
+- Keep the previous match position in each two-byte DEFLATE link.
+  The [gateway log comparison](benches/workload-links.md) measures
+  encoding and decoding together.
+
 - Compute both Adler-32 sums independently. This speeds up the
   [zlib round trip](benches/workload-adler.md) on the gateway log.
 

@@ -1,6 +1,8 @@
 # Finding DEFLATE length and distance codes
 
-[Latest comparison · Computing the zlib checksum with byte weights](workload-adler.md)
+[Latest comparison · Following DEFLATE matches across the 32 KiB window](workload-links.md)
+
+[Previous comparison · Computing the zlib checksum with byte weights](workload-adler.md)
 
 For each match, the encoder looks up a length and a backward distance.
 Two 256-byte tables suggest starting positions for those searches. The
