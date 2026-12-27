@@ -1,4 +1,4 @@
-use pages::{decode_levels, Descriptor, Error, Format, ReadError, Reader, V2Descriptor};
+use compression::pages::{decode_levels, Descriptor, Error, Format, ReadError, Reader, V2Descriptor};
 
 // PyArrow 27, one list<int32> column, data_page_version="2.0", compression="snappy",
 // use_dictionary=False, write_statistics=False, column_encoding="PLAIN".

@@ -1,3 +1,5 @@
+use compression::zstd;
+
 fn frames() {
     for len in [0usize, 1, 7, 31, 255, 256, 4096, 65791, 65792, 131071, 131072, 131073, 524321] {
         for period in [1usize, 13, 251] {

@@ -1,5 +1,5 @@
-use codecs::hybrid::{decode, flags, Flags};
-use pages::{decode_levels, LevelError};
+use compression::hybrid::{decode, flags, Flags};
+use compression::pages::{decode_levels, LevelError};
 
 fn hybrid_runs() {
     // First three present, then five packed bits. Ignore padding in the last group.

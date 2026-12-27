@@ -1,0 +1,303 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Framing {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_codecs.crate.needs as needs
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.compression_codecs.crate.proofs.Finding {𝓁} use four-back
+from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use joined, no-more, take-all
+from Rattle.compression_codecs.crate.proofs.Snappy {𝓁} use held, never, number-less, taken-front, taken-less
+from Rattle.compression_codecs.specs.Deflate use added
+from Rattle.compression_codecs.specs.Frames use Chunk, chunk_in, chunk_step, chunks_from, content, masked, named, snappy_frames
+from Rattle.compression_codecs.specs.Gzip use crc32c, sum
+from Rattle.compression_codecs.specs.Snappy use little, number_in, on_some, size_in, snappy_from, snappy_out, taken
+from Rattle.compression_codecs.specs.Zlib use exactly, room
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.Bits use little_endian
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Parts of a chunk
+
+pub snappy_frames-masked-returns : needs.snappy_frames-masked-returns-goal {𝓁}
+unfolding masked
+snappy_frames-masked-returns known = grind auto
+
+pub snappy_frames-named-returns : needs.snappy_frames-named-returns-goal {𝓁}
+unfolding named
+snappy_frames-named-returns known = grind auto
+
+pub snappy_frames-chunk-returns-in_err-kind : needs.snappy_frames-chunk-returns-in_err-kind-goal {𝓁}
+unfolding chunk_in
+snappy_frames-chunk-returns-in_err-kind known = grind auto
+
+pub snappy_frames-chunk-returns-in_err-size : needs.snappy_frames-chunk-returns-in_err-size-goal {𝓁}
+unfolding chunk_in
+snappy_frames-chunk-returns-in_err-size known = grind auto
+
+pub snappy_frames-chunk-returns-in_err-body : needs.snappy_frames-chunk-returns-in_err-body-goal {𝓁}
+unfolding chunk_in
+snappy_frames-chunk-returns-in_err-body known = grind auto
+
+pub snappy_frames-chunk-returns : needs.snappy_frames-chunk-returns-goal {𝓁}
+unfolding chunk_in
+snappy_frames-chunk-returns known = grind auto
+
+pub snappy_frames-content-returns-then-kind-eq1-clause-exact : needs.snappy_frames-content-returns-then-kind-eq1-clause-exact-goal {𝓁}
+unfolding content
+snappy_frames-content-returns-then-kind-eq1-clause-exact known = grind auto
+
+pub snappy_frames-content-returns-in_err-size-clause-exact : needs.snappy_frames-content-returns-in_err-size-clause-exact-goal {𝓁}
+unfolding content
+snappy_frames-content-returns-in_err-size-clause-exact known = grind auto
+
+pub snappy_frames-content-returns-then-size-room-clause-exact : needs.snappy_frames-content-returns-then-size-room-clause-exact-goal {𝓁}
+unfolding content
+snappy_frames-content-returns-then-size-room-clause-exact known = grind auto
+
+pub snappy_frames-content-returns-clause-exact : needs.snappy_frames-content-returns-clause-exact-goal {𝓁}
+unfolding content
+snappy_frames-content-returns-clause-exact known = grind auto
+
+pub snappy_frames-add-returns-then-kind-eq255-clause-exact : needs.snappy_frames-add-returns-then-kind-eq255-clause-exact-goal {𝓁}
+unfolding chunk_step
+snappy_frames-add-returns-then-kind-eq255-clause-exact known = grind auto
+
+pub snappy_frames-add-returns-then-kind-gt127-clause-exact : needs.snappy_frames-add-returns-then-kind-gt127-clause-exact-goal {𝓁}
+unfolding chunk_step
+snappy_frames-add-returns-then-kind-gt127-clause-exact known = grind auto
+
+pub snappy_frames-add-returns-then-kind-gt1-clause-exact : needs.snappy_frames-add-returns-then-kind-gt1-clause-exact-goal {𝓁}
+unfolding chunk_step
+snappy_frames-add-returns-then-kind-gt1-clause-exact known = grind auto
+
+pub snappy_frames-add-returns-in_err-sum-clause-exact : needs.snappy_frames-add-returns-in_err-sum-clause-exact-goal {𝓁}
+unfolding chunk_step
+snappy_frames-add-returns-in_err-sum-clause-exact known = grind auto
+
+pub snappy_frames-add-returns-in_err-bytes-clause-exact : needs.snappy_frames-add-returns-in_err-bytes-clause-exact-goal {𝓁}
+unfolding chunk_step
+snappy_frames-add-returns-in_err-bytes-clause-exact known = grind auto
+
+pub snappy_frames-add-returns-then-masked-sum-clause-exact : needs.snappy_frames-add-returns-then-masked-sum-clause-exact-goal {𝓁}
+unfolding chunk_step
+snappy_frames-add-returns-then-masked-sum-clause-exact known = grind auto
+
+pub snappy_frames-add-returns-clause-exact : needs.snappy_frames-add-returns-clause-exact-goal {𝓁}
+unfolding chunk_step
+snappy_frames-add-returns-clause-exact known = grind auto
+
+pub snappy_frames-decode-returns-in_err-out : needs.snappy_frames-decode-returns-in_err-out-goal {𝓁}
+unfolding exactly
+snappy_frames-decode-returns-in_err-out known = grind auto
+
+pub snappy_frames-decode-returns : needs.snappy_frames-decode-returns-goal {𝓁}
+unfolding exactly
+snappy_frames-decode-returns known = grind auto
+
+-- ---- All chunks
+
+chunk-less : (text : List ℕ) (it : (ℕ × List ℕ) × List ℕ) → chunk_in text ≡ some it → length it.1 < length text
+unfolding chunk_in
+chunk-less [] it is = absurd (never is)
+chunk-less (byte ∷ text) it is =
+  let (size, one, rest) = held (number_in 3 text) (λ size. on_some (taken size.0 size.1) (λ it. some ((byte, it.0), it.1))) is in
+  let (body, two, rest) = held (taken size.0 size.1) (λ it. some ((byte, it.0), it.1)) rest in
+  let a = number-less 3 text size one in let b = taken-less size.0 size.1 body two in
+  let same : body.1 ≡ it.1 = grind only rest in omega (a, b, ap length same)
+
+-- Any number of steps will do, if it is as large as the number of bytes.
+alike : (a b limit : ℕ) (out text : List ℕ) → length text ≤ a → length text ≤ b → chunks_from a limit out text ≡ chunks_from b limit out text
+alike zero zero _ _ _ _ _ = refl
+alike zero (suc _) _ _ [] _ _ = refl
+alike (suc _) zero _ _ [] _ _ = refl
+alike (suc _) (suc _) _ _ [] _ _ = refl
+alike zero (suc _) _ _ (_ ∷ _) short _ = absurd (omega short)
+alike (suc _) zero _ _ (_ ∷ _) _ short = absurd (omega short)
+alike (suc a) (suc b) limit out (byte ∷ text) one two =
+  by (chunk_in (byte ∷ text)) refl (λ out rest less. alike a b limit out rest (omega (less, one)) (omega (less, two)))
+  where
+    Rest : ℕ → (ℕ × List ℕ) × List ℕ → Option (List ℕ)
+    Rest steps it = on_some (chunk_step limit out it.0.0 it.0.1) (λ out. chunks_from steps limit out it.1)
+    by : (it : Option ((ℕ × List ℕ) × List ℕ)) → chunk_in (byte ∷ text) ≡ it → ((out rest : List ℕ) → length rest < length (byte ∷ text) → chunks_from a limit out rest ≡ chunks_from b limit out rest)
+      → on_some it (Rest a) ≡ on_some it (Rest b)
+    by none _ _ = refl
+    by (some it) is less = ap (on_some (chunk_step limit out it.0.0 it.0.1)) (λ i out. less out it.1 (chunk-less (byte ∷ text) it is) i)
+
+pub enough : (steps limit : ℕ) (out text : List ℕ) → length text ≤ steps → chunks_from steps limit out text ≡ chunks_from (length text) limit out text
+enough steps limit out text short = alike steps (length text) limit out text short omega
+
+pub next-chunk : (limit : ℕ) (out text : List ℕ) (kind : ℕ) (body rest : List ℕ) → chunk_in text ≡ some ((kind, body), rest)
+  → chunks_from (length text) limit out text ≡ on_some (chunk_step limit out kind body) (λ out. chunks_from (length rest) limit out rest)
+next-chunk limit out [] kind body rest is = absurd (let less = chunk-less [] ((kind, body), rest) is in omega less)
+next-chunk limit out (byte ∷ text) kind body rest is =
+  let less = chunk-less (byte ∷ text) ((kind, body), rest) is in
+  ap (λ it. on_some it (λ it. on_some (chunk_step limit out it.0.0 it.0.1) (λ out. chunks_from (length text) limit out it.1))) is
+    ∙ ap (on_some (chunk_step limit out kind body)) (λ i out. enough (length text) limit out rest (omega less) i)
+
+no-chunk : (limit : ℕ) (out text : List ℕ) → 0 < length text → chunk_in text ≡ none → chunks_from (length text) limit out text ≡ none
+no-chunk _ _ [] some-it _ = absurd (omega some-it)
+no-chunk limit out (byte ∷ text) _ is = ap (λ it. on_some it (λ it. on_some (chunk_step limit out it.0.0 it.0.1) (λ out. chunks_from (length text) limit out it.1))) is
+
+pub snappy_frames-decode_within-returns-then-input-ne255 : needs.snappy_frames-decode_within-returns-then-input-ne255-goal {𝓁}
+unfolding snappy_frames
+snappy_frames-decode_within-returns-then-input-ne255 known = grind auto
+
+pub snappy_frames-decode_within-returns-in_err-kind : needs.snappy_frames-decode_within-returns-in_err-kind-goal {𝓁}
+unfolding snappy_frames
+snappy_frames-decode_within-returns-in_err-kind known =
+  let (_, (steps, short, same)) = known.loop-cursor.invariant in let text = known.loop-cursor.cursor.rest.now in let limit = known.args.limit in let out = known.loop-cursor.out in
+  let missing : chunk_in text ≡ none = grind auto in let some-it : 0 < length text = grind auto in let start : eqb (get_or known.args.input.now 0 0) 255 ≡ true = grind auto in
+  sym (ap (λ it. cond it (chunks_from (length known.args.input.now) limit [] known.args.input.now) none) start ∙ same ∙ enough steps limit out text short ∙ no-chunk limit out text some-it missing)
+
+pub snappy_frames-decode_within-returns-in_err-add : needs.snappy_frames-decode_within-returns-in_err-add-goal {𝓁}
+unfolding snappy_frames
+snappy_frames-decode_within-returns-in_err-add known =
+  let (_, (steps, short, same)) = known.loop-cursor.invariant in let text = known.loop-cursor.cursor.rest.now in let limit = known.args.limit in let out = known.loop-cursor.out in
+  let rest = known.borrow-chunk.new.rest.now in let kind = known.in_ok-kind.field-0.0 in let body = known.in_ok-kind.field-0.1.now in
+  let there : chunk_in text ≡ some ((kind, body), rest) = grind auto in let bad : chunk_step limit out kind body ≡ none = grind auto in let start : eqb (get_or known.args.input.now 0 0) 255 ≡ true = grind auto in
+  sym (ap (λ it. cond it (chunks_from (length known.args.input.now) limit [] known.args.input.now) none) start ∙ same ∙ enough steps limit out text short ∙ next-chunk limit out text kind body rest there
+    ∙ ap (λ it. on_some it (λ out. chunks_from (length rest) limit out rest)) bad)
+
+pub snappy_frames-decode_within-loop-cursor-preserved : needs.snappy_frames-decode_within-loop-cursor-preserved-goal {𝓁}
+snappy_frames-decode_within-loop-cursor-preserved known =
+  let (_, (steps, short, same)) = known.loop-cursor.invariant in let text = known.loop-cursor.cursor.rest.now in let limit = known.args.limit in let out = known.loop-cursor.out in
+  let rest = known.borrow-chunk.new.rest.now in let kind = known.in_ok-kind.field-0.0 in let body = known.in_ok-kind.field-0.1.now in
+  let there : chunk_in text ≡ some ((kind, body), rest) = grind auto in let good : chunk_step limit out kind body ≡ some known.borrow-add.new = grind auto in
+  ( known.add.ensures.room
+  , ( length rest, omega
+    , same ∙ enough steps limit out text short ∙ next-chunk limit out text kind body rest there ∙ ap (λ it. on_some it (λ out. chunks_from (length rest) limit out rest)) good ) )
+
+pub snappy_frames-decode_within-returns : needs.snappy_frames-decode_within-returns-goal {𝓁}
+unfolding snappy_frames
+snappy_frames-decode_within-returns known =
+  let (_, (steps, short, same)) = known.loop-cursor.invariant in let limit = known.args.limit in let out = known.loop-cursor.out in
+  let ends : known.loop-cursor.cursor.rest.now ≡ [] = grind auto in let start : eqb (get_or known.args.input.now 0 0) 255 ≡ true = grind auto in
+  sym (ap (λ it. cond it (chunks_from (length known.args.input.now) limit [] known.args.input.now) none) start ∙ same ∙ ap (chunks_from steps limit out) ends ∙ enough steps limit out [] omega)
+
+-- ---- Writing
+
+head-back : (kind size : ℕ) (body rest : List ℕ) → length body ≡ size → size < 2 ^ 24 → chunk_in ((kind ∷ (size % 256 ∷ (size / 256 % 256 ∷ (size / 65536 ∷ [])))) ++ (body ++ rest)) ≡ some ((kind, body), rest)
+unfolding chunk_in
+head-back kind size body rest long small =
+  ap (λ it. on_some (on_some it (λ it. some (little it.0, it.1))) Body) (taken-front (size % 256 ∷ (size / 256 % 256 ∷ (size / 65536 ∷ []))) (body ++ rest))
+    ∙ ap (λ n. Body (n, body ++ rest)) (let it : little (size % 256 ∷ (size / 256 % 256 ∷ (size / 65536 ∷ []))) ≡ length body = omega (small, long) in it)
+    ∙ ap (λ it. on_some it (λ it. some ((kind, it.0), it.1))) (taken-front body rest)
+  where
+    Body : ℕ × List ℕ → Option ((ℕ × List ℕ) × List ℕ)
+    Body size = on_some (taken size.0 size.1) (λ it. some ((kind, it.0), it.1))
+
+-- Both kinds of chunk give the bytes back.
+data-step : (limit : ℕ) (out part body : List ℕ) (kind : ℕ) → kind ≤ 1 → masked (crc32c part) < 2 ^ 32 → content kind body (min (limit - length out) 65536) ≡ some part
+  → chunk_step limit out kind (little_endian 4 (masked (crc32c part)) ++ body) ≡ some (out ++ part)
+unfolding chunk_step
+data-step limit out part body kind few small holds =
+  let sum = masked (crc32c part) in
+  (λ i. cond ((let it : eqb kind 255 ≡ false = grind only few in it) i) (cond (named (little_endian 4 sum ++ body)) (some out) none)
+      (cond ((let it : ltb 127 kind ≡ false = grind only few in it) i) (some out) (cond ((let it : ltb 1 kind ≡ false = grind only few in it) i) none
+        (on_some (four-back sum body small i) (λ sum. on_some (content kind sum.1 (min (limit - length out) 65536)) (λ bytes. cond (eqb (masked (crc32c bytes)) sum.0) (some (out ++ bytes)) none))))))
+    ∙ ap (λ it. on_some it (λ bytes. cond (eqb (masked (crc32c bytes)) sum) (some (out ++ bytes)) none)) holds
+    ∙ ap (λ it. cond it (some (out ++ part)) none) (let it : eqb sum sum ≡ true = grind in it)
+
+stored-content : (part : List ℕ) (room : ℕ) → length part ≤ room → content 1 part room ≡ some part
+unfolding content
+stored-content part room fits = ap (λ it. cond it (some part) none) (let it : leb (length part) room ≡ true = grind only fits in it)
+
+packed-content : (part body : List ℕ) (room : ℕ) → length part ≤ room → snappy_out (length part) body ≡ some part → content 0 body room ≡ some part
+unfolding content
+packed-content part body room fits is =
+  let (size, one, rest) = held (size_in body) (λ size. cond (eqb size.0 (length part)) (on_some (snappy_from (length size.1) (length part) [] size.1) (λ out. cond (eqb (length out) (length part)) (some out) none)) none) is in
+  by size one (eqb size.0 (length part)) refl rest
+  where
+    by : (size : ℕ × List ℕ) → size_in body ≡ some size → (same : Bool) → eqb size.0 (length part) ≡ same
+      → cond same (on_some (snappy_from (length size.1) (length part) [] size.1) (λ out. cond (eqb (length out) (length part)) (some out) none)) none ≡ some part
+      → on_some (size_in body) (λ size. cond (ltb room size.0) none (snappy_out size.0 body)) ≡ some part
+    by size one false _ no-it = absurd (never no-it)
+    by size one true same _ =
+      let long : size.0 ≡ length part = grind only same in
+      ap (λ it. on_some it (λ size. cond (ltb room size.0) none (snappy_out size.0 body))) one
+        ∙ (λ i. cond ((let it : ltb room size.0 ≡ false = grind only (long, fits) in it) i) none (snappy_out (long i) body)) ∙ is
+
+chunk-back : (part body added : List ℕ) (kind size : ℕ) → kind ≤ 1 → masked (crc32c part) < 2 ^ 32 → size ≡ length body + 4 → size < 2 ^ 24 → length part ≤ 65536
+  → ((room : ℕ) → length part ≤ room → content kind body room ≡ some part)
+  → added ≡ (kind ∷ (size % 256 ∷ (size / 256 % 256 ∷ (size / 65536 ∷ [])))) ++ (little_endian 4 (masked (crc32c part)) ++ body) → Chunk part added
+unfolding Chunk
+chunk-back part body added kind size few small size-is less short holds is limit out rest room =
+  let sum = little_endian 4 (masked (crc32c part)) in let whole = sum ++ body in let head = kind ∷ (size % 256 ∷ (size / 256 % 256 ∷ (size / 65536 ∷ []))) in
+  let text : added ++ rest ≡ head ++ (whole ++ rest) = ap (λ it. it ++ rest) is ∙ joined head whole rest in
+  let long : length whole ≡ size = length-append sum body ∙ omega size-is in
+  ap (λ it. chunks_from (length it) limit out it) text ∙ next-chunk limit out (head ++ (whole ++ rest)) kind whole rest (head-back kind size whole rest long less)
+    ∙ ap (λ it. on_some it (λ out. chunks_from (length rest) limit out rest)) (data-step limit out part body kind few small (holds (min (limit - length out) 65536) (omega (room, short))))
+
+pub snappy_frames-write-returns : needs.snappy_frames-write-returns-goal {𝓁}
+snappy_frames-write-returns known =
+  let part = known.args.part.now in let body = known.if-less.value.now in let size = known.size.result in let kind = known.if-less-2.value in
+  let head = kind ∷ (size % 256 ∷ (size / 256 % 256 ∷ (size / 65536 ∷ []))) in let old = known.args.out.old in let sum = masked (crc32c part) in
+  let sum-is : known.masked-sum.result ≡ sum = known.masked-sum.ensures.value ∙ ap masked known.crc32c.ensures.value in
+  let one : known.borrow-extend_from_slice.new ≡ old ++ head = grind only (known.extend_from_slice.ensures.value, auto) in
+  let two : known.borrow-extend_from_slice-2.new ≡ known.borrow-extend_from_slice.new ++ known.to_le_bytes.result = grind only (known.extend_from_slice-2.ensures.value, auto) in
+  let three : known.args.out.new ≡ known.borrow-extend_from_slice-2.new ++ body = grind only (known.extend_from_slice-3.ensures.value, auto) in
+  let all : known.args.out.new ≡ old ++ (head ++ (little_endian 4 sum ++ body)) =
+        three ∙ ap (λ it. it ++ body) (two ∙ (λ i. one i ++ (known.to_le_bytes.ensures.value ∙ ap (little_endian 4) sum-is) i)) ∙ ap (λ it. it ++ body) (joined old head (little_endian 4 sum)) ∙ joined old (head ++ little_endian 4 sum) body ∙ ap (λ it. old ++ it) (joined head (little_endian 4 sum) body) in
+  let (few, short, holds) = kinds in
+  ( head ++ (little_endian 4 sum ++ body), all
+  , chunk-back part body (head ++ (little_endian 4 sum ++ body)) kind size few (subst (λ n. n < 2 ^ 32) sum-is known.masked-sum.range) (omega (known.size.is, known.len-3.ensures.value)) (omega (short, known.size.is, known.len-3.ensures.value)) known.requires holds refl )
+  where
+    kinds : (known.if-less-2.value ≤ 1) × (length known.if-less.value.now ≤ 65536) × ((room : ℕ) → length known.args.part.now ≤ room → content known.if-less-2.value known.if-less.value.now room ≡ some known.args.part.now)
+    kinds = elim known.if-less.branch [
+        inl way ↦ elim known.if-less-2.branch [
+            inl too ↦
+              let body-is : known.if-less.value.now ≡ known.encode-small.result = grind (auto, way.value-is, way.deref-body.ensures.value) in
+              let smaller : length known.encode-small.result < length known.args.part.now = grind only (way.if-less.is, known.less.is, known.len.ensures.value, known.len-2.ensures.value) in
+              let back : snappy_out (length known.args.part.now) known.encode-small.result ≡ some known.args.part.now =
+                    (let small : ltb (length known.args.part.now) (2 ^ 32) ≡ true = (let few : length known.args.part.now < 2 ^ 32 = omega known.requires in grind only few) in
+                     subst (λ it. cond it (snappy_out (length known.args.part.now) known.encode-small.result ≡ Some known.args.part.now) (known.encode-small.result ≡ [])) small known.encode-small.ensures.value) in
+              ( omega too.value-is, omega (ap length body-is, smaller, known.requires)
+              , (λ room fits. (λ i. content (too.value-is i) (body-is i) room) ∙ packed-content known.args.part.now known.encode-small.result room fits back) )
+          | inr too ↦ absurd (grind only (way.if-less.is, too.if-less-2.is)) ]
+      | inr way ↦ elim known.if-less-2.branch [
+            inl too ↦ absurd (grind only (way.if-less.is, too.if-less-2.is))
+          | inr too ↦
+              let body-is : known.if-less.value.now ≡ known.args.part.now = ap (λ it. it.now) way.value-is in
+              ( omega too.value-is, omega (ap length body-is, known.requires)
+              , (λ room fits. (λ i. content (too.value-is i) (body-is i) room) ∙ stored-content known.args.part.now room fits) ) ] ]
+
+first-byte : (out added : List ℕ) → get_or out 0 0 ≡ 255 → get_or (out ++ added) 0 0 ≡ 255
+first-byte [] _ is = absurd (omega is)
+first-byte (_ ∷ _) _ is = is
+
+pub snappy_frames-encode-loop-rest-init : needs.snappy_frames-encode-loop-rest-init-goal {𝓁}
+unfolding chunk_step named
+snappy_frames-encode-loop-rest-init known =
+  let start = known.vec!from_array-out.ensures.value in let name = 115 ∷ (78 ∷ (97 ∷ (80 ∷ (112 ∷ (89 ∷ []))))) in
+  ( [], refl, ap (λ it. get_or it 0 0) start
+  , (λ limit rest _. ap (λ it. chunks_from (length (it ++ rest)) limit [] (it ++ rest)) start
+      ∙ next-chunk limit [] (255 ∷ (6 ∷ (0 ∷ (0 ∷ (name ++ rest))))) 255 name rest (head-back 255 6 name rest refl omega)) )
+
+pub snappy_frames-encode-loop-rest-preserved : needs.snappy_frames-encode-loop-rest-preserved-goal {𝓁}
+unfolding Chunk
+snappy_frames-encode-loop-rest-preserved known =
+  let (done, input-is, start, reads) = known.loop-rest.invariant in let (added, out-is, chunk) = known.write.ensures.value in
+  let old = known.loop-rest.out in let all = known.loop-rest.rest.now in let part = known.split_at-part.result.0.now in let after = known.split_at-part.result.1.now in
+  let cut' : part ++ after ≡ all = (λ i. known.split_at-part.ensures.front i ++ known.split_at-part.ensures.rest i) ∙ take-all all known.min.result in
+  let whole : known.args.input.now ≡ (done ++ part) ++ after = input-is ∙ ap (λ it. done ++ it) (sym cut') ∙ sym (joined done part after) in
+  let long : length done + length part ≤ length known.args.input.now = omega (ap length whole, length-append (done ++ part) after, length-append done part) in
+  ( done ++ part, whole, ap (λ it. get_or it 0 0) out-is ∙ first-byte old added start
+  , (λ limit rest fits. ap (λ it. chunks_from (length it) limit [] it) (ap (λ it. it ++ rest) out-is ∙ joined old added rest) ∙ reads limit (added ++ rest) fits ∙ chunk limit done rest (omega (long, fits))) )
+
+pub snappy_frames-encode-returns : needs.snappy_frames-encode-returns-goal {𝓁}
+unfolding snappy_frames
+snappy_frames-encode-returns known =
+  let (done, input-is, start, reads) = known.loop-rest.invariant in let out = known.loop-rest.out in let limit = length known.args.input.now in
+  let ends : known.loop-rest.rest.now ≡ [] = grind auto in
+  let done-is : done ≡ known.args.input.now = sym (input-is ∙ ap (λ it. done ++ it) ends ∙ no-more done) in
+  ap (λ it. cond (eqb it 255) (chunks_from (length out) limit [] out) none) start ∙ ap (λ it. chunks_from (length it) limit [] it) (sym (no-more out)) ∙ reads limit [] omega ∙ ap some done-is
+
+pub snappy_frames-decode_within-loop-cursor-smaller : needs.snappy_frames-decode_within-loop-cursor-smaller-goal {𝓁}
+snappy_frames-decode_within-loop-cursor-smaller known =
+  let less = chunk-less known.loop-cursor.cursor.rest.now ((known.in_ok-kind.field-0.0, known.in_ok-kind.field-0.1.now), known.borrow-chunk.new.rest.now) (grind auto) in omega only less

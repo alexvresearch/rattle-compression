@@ -1,0 +1,143 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Choosing {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_codecs.crate.needs as needs
+use Rattle.compression_codecs.specs as specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use got, long-take, opens
+from Rattle.compression_codecs.specs.Deflate use Matches, added, bumped, capped, cost_from, counted, effort_of, good_token, run_counts_from, slot_of, tally_from, trimmed_by, trimmed_to
+from Rattle.compression_codecs.specs.Snappy use bits_of, little
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb
+from native.List use get_elem?, get_or, length, take
+from std.Bool use cond, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub deflate-bump-returns : needs.deflate-bump-returns-goal {𝓁}
+unfolding bumped
+deflate-bump-returns known =
+  grind (auto, got, opens)
+
+pub deflate-run_counts-loop-i-preserved : needs.deflate-run_counts-loop-i-preserved-goal {𝓁}
+unfolding run_counts_from
+deflate-run_counts-loop-i-preserved known =
+  grind (auto, got, opens)
+
+pub deflate-run_counts-returns : needs.deflate-run_counts-returns-goal {𝓁}
+unfolding run_counts_from
+deflate-run_counts-returns known =
+  grind (auto, got, opens)
+
+pub deflate-effort-returns : needs.deflate-effort-returns-goal {𝓁}
+unfolding effort_of
+deflate-effort-returns known =
+  grind (auto, got, opens)
+
+pub deflate-cost-loop-i-preserved : needs.deflate-cost-loop-i-preserved-goal {𝓁}
+unfolding cost_from
+deflate-cost-loop-i-preserved known =
+  grind (auto, got, opens)
+
+pub deflate-cost-returns : needs.deflate-cost-returns-goal {𝓁}
+unfolding cost_from
+deflate-cost-returns known =
+  grind (auto, got, opens)
+
+trim-one : (least : ℕ) (widths : List ℕ) → least < length widths → get_or widths (length widths - 1) 0 ≡ 0 → trimmed_to least (take (length widths - 1) widths) ≡ trimmed_to least widths
+unfolding trimmed_to trimmed_by
+trim-one least widths more ends =
+  let fewer : length widths - least ≡ suc (length widths - 1 - least) = omega more in let long = long-take widths (length widths - 1) omega in
+  ap (λ n. trimmed_by (n - least) (take (length widths - 1) widths)) long
+    ∙ sym (ap (λ n. trimmed_by n widths) fewer ∙ ap (λ it. cond it (trimmed_by (length widths - 1 - least) (take (length widths - 1) widths)) widths) (let it : eqb (get_or widths (length widths - 1) 0) 0 ≡ true = grind only ends in it))
+
+trim-none : (spare : ℕ) (widths : List ℕ) → (spare ≡ 0) ⊎ ¬ (get_or widths (length widths - 1) 0 ≡ 0) → trimmed_by spare widths ≡ widths
+unfolding trimmed_by
+trim-none zero _ _ = refl
+trim-none (suc _) _ (inl is) = absurd (omega is)
+trim-none (suc spare) widths (inr is) = ap (λ it. cond it (trimmed_by spare (take (length widths - 1) widths)) widths) (let it : eqb (get_or widths (length widths - 1) 0) 0 ≡ false = grind only is in it)
+
+pub deflate-trimmed-loop-widths-preserved : needs.deflate-trimmed-loop-widths-preserved-goal {𝓁}
+deflate-trimmed-loop-widths-preserved known =
+  let widths = known.loop-widths.widths in let least = known.args.least in
+  let last : get_or widths (length widths - 1) 0 ≡ 0 = got widths (length widths - 1) (let it : get_elem? widths (length widths - 1) ≡ Some known.element-value.value = grind auto in it) ∙ known.if-deref-eq0.is in
+  let shorter : known.borrow-pop.new ≡ take (length widths - 1) widths = grind auto in
+  ap (trimmed_to least) shorter ∙ trim-one least widths (omega (known.if-len-least.is, known.len.ensures.value)) last ∙ known.loop-widths.invariant
+
+pub deflate-trimmed-returns : needs.deflate-trimmed-returns-goal {𝓁}
+unfolding trimmed_to
+deflate-trimmed-returns known =
+  let widths = known.loop-widths.widths in let least = known.args.least in
+  sym (trim-none (length widths - least) widths (elim known.not-then-len-least.branch [
+      inl way ↦ inl (omega (way.if-len-least.is, known.len.ensures.value))
+    | inr way ↦ inr (λ zero-there. way.if-deref-eq0.is (sym (got widths (length widths - 1) (let it : get_elem? widths (length widths - 1) ≡ Some way.element-value.value = grind auto in it)) ∙ zero-there))
+    ])) ∙ known.loop-widths.invariant
+
+pub deflate-tally-bucket-symbol-requires-clause-first : needs.deflate-tally-bucket-symbol-requires-clause-first-goal {𝓁}
+unfolding good_token
+deflate-tally-bucket-symbol-requires-clause-first known =
+  grind auto
+
+pub deflate-tally-bucket-symbol-requires-clause-most : needs.deflate-tally-bucket-symbol-requires-clause-most-goal {𝓁}
+unfolding good_token
+deflate-tally-bucket-symbol-requires-clause-most known =
+  grind auto
+
+pub deflate-tally-bucket-symbol-else-back-eq0-requires-clause-most : needs.deflate-tally-bucket-symbol-else-back-eq0-requires-clause-most-goal {𝓁}
+unfolding good_token
+deflate-tally-bucket-symbol-else-back-eq0-requires-clause-most known =
+  grind auto
+
+pub deflate-tally-loop-i-preserved : needs.deflate-tally-loop-i-preserved-goal {𝓁}
+unfolding tally_from counted
+deflate-tally-loop-i-preserved known =
+  grind (auto, opens)
+
+pub deflate-tally-returns : needs.deflate-tally-returns-goal {𝓁}
+unfolding tally_from
+deflate-tally-returns known =
+  grind (auto, got, opens)
+
+pub matches-same-loop-pos-preserved : needs.matches-same-loop-pos-preserved-goal {𝓁}
+unfolding Matches
+matches-same-loop-pos-preserved known =
+  grind (auto, got, opens)
+
+pub matches-impl-Places-add-returns-then-saturating_sub-lt4 : needs.matches-impl-Places-add-returns-then-saturating_sub-lt4-goal {𝓁}
+unfolding added
+matches-impl-Places-add-returns-then-saturating_sub-lt4 known =
+  grind (auto, got, opens)
+
+pub matches-impl-Places-add-returns : needs.matches-impl-Places-add-returns-goal {𝓁}
+unfolding added
+matches-impl-Places-add-returns known =
+  grind (auto, got, opens)
+
+pub matches-impl-Places-longest-loop-left-init : needs.matches-impl-Places-longest-loop-left-init-goal {𝓁}
+unfolding Matches
+matches-impl-Places-longest-loop-left-init known =
+  grind (auto, got, opens)
+
+pub matches-impl-Places-longest-loop-left-preserved : needs.matches-impl-Places-longest-loop-left-preserved-goal {𝓁}
+unfolding Matches
+matches-impl-Places-longest-loop-left-preserved known =
+  grind (auto, got, opens)
+
+pub matches-impl-Places-longest-returns : needs.matches-impl-Places-longest-returns-goal {𝓁}
+unfolding Matches
+matches-impl-Places-longest-returns known =
+  grind (auto, got, opens)
+
+pub deflate-capped-returns : needs.deflate-capped-returns-goal {𝓁}
+unfolding capped
+deflate-capped-returns known =
+  grind auto
+
+pub matches-slot-returns : needs.matches-slot-returns-goal {𝓁}
+unfolding slot_of
+matches-slot-returns known =
+  let word = known.word.result in
+  let read : specs.little (specs.bits_of 4 word) ≡ word = (let small = known.word.range in omega small) in
+  ap (λ n. n / 131072) known.wrapping_mul.ensures.value ∙ ap (λ n. n * 2654435761 % 4294967296 / 131072) (sym read ∙ ap specs.little known.word.ensures.value)

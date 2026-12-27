@@ -1,4 +1,4 @@
-use pages::{Descriptor, Error, Format, ReadError, Reader};
+use compression::pages::{Descriptor, Error, Format, ReadError, Reader};
 
 fn one_prefix() {
     // Two raw Snappy blocks, each with one literal.

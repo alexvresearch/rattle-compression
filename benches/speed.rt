@@ -1,0 +1,53 @@
+//! Sizes and times of every format on four million bytes of made-up readings.
+use compression::{adler::adler32, crc::{crc32, crc32c}, gzip, lz4, raw, snappy, snappy_frames, zlib, zstd};
+use std::time::Instant;
+
+/// Lines like `17,Oslo,804`.
+fn readings() -> Vec<u8> {
+    let words = ["Oslo", "Lima", "Quito", "Bergen", "north", "south", "temperature", "pressure"];
+    let mut out = Vec::new();
+    let mut state = 1u32;
+    let mut i = 0u32;
+    while out.len() < 4_000_000 {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let line = format!("{i},{},{}\n", words[(state / 65536 % 8) as usize], state / 524_288 % 1000);
+        out.extend_from_slice(line.as_bytes());
+        i += 1;
+    }
+    out.truncate(4_000_000);
+    out
+}
+
+fn best<T: Drop>(times: u32, mut run: impl FnMut() -> T + Drop) -> (T, f64) {
+    let start = Instant::now();
+    let mut result = run();
+    let mut least = start.elapsed().as_secs_f64();
+    for _ in 1..times {
+        let start = Instant::now();
+        result = run();
+        least = least.min(start.elapsed().as_secs_f64());
+    }
+    (result, least * 1000.0)
+}
+
+fn both(name: &str, data: &[u8], write: impl Fn(&[u8]) -> Vec<u8> + Drop, read: impl Fn(&[u8], usize) -> Option<Vec<u8>> + Drop) {
+    let (packed, writing) = best(3, || write(data));
+    let (back, reading) = best(5, || read(&packed, data.len()));
+    assert_eq!(back.unwrap(), data);
+    println!("{name:<20} {:>9} bytes  write {writing:8.1} ms  read {reading:6.1} ms", packed.len());
+}
+
+fn main() {
+    let data = readings();
+    println!("{:<20} {:>9} bytes", "input", data.len());
+    for level in [1, 6, 9] { both(&format!("gzip {level}"), &data, |it| gzip::encode_at(it, level), gzip::decode); }
+    both("zlib 6", &data, zlib::encode, zlib::decode);
+    both("plain DEFLATE 6", &data, raw::encode, raw::decode);
+    for level in [1, 3, 6, 9] { both(&format!("zstd {level}"), &data, |it| zstd::encode_at(it, level), zstd::decode); }
+    for level in [1, 3, 9] { both(&format!("lz4 {level}"), &data, |it| lz4::encode_frame_at(it, level), lz4::decode_frame); }
+    both("snappy", &data, snappy::encode, snappy::decode);
+    both("framed snappy", &data, snappy_frames::encode, snappy_frames::decode);
+    println!("crc32    {:6.2} ms  {}", best(9, || crc32(&data)).1, crc32(&data));
+    println!("crc32c   {:6.2} ms  {}", best(9, || crc32c(&data)).1, crc32c(&data));
+    println!("adler32  {:6.2} ms  {}", best(9, || adler32(&data)).1, adler32(&data));
+}

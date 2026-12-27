@@ -1,0 +1,656 @@
+//! Encode and decode independent pages under limits on uncompressed bytes.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+#![total]
+
+use compression_codecs::{gzip, hybrid, snappy};
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌*◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Some, Ok, Err };
+ghost { from native.List use drop, length };
+ghost { from std.List use [] };
+ghost { from std.Path use ◌≡◌ };
+
+/// The encoding of one complete page.
+#[derive(Clone, Copy)]
+pub enum Format {
+    Gzip,
+    Snappy,
+    Lz4Block,
+    Lz4Frame,
+    Zstd,
+}
+
+/// Each error carries the zero-based position of the rejected page.
+#[derive(Clone, Copy)]
+pub enum Error {
+    /// The uncompressed size exceeds the per-page limit.
+    PageLimit(usize),
+    /// The uncompressed size exceeds the remaining budget.
+    TotalLimit(usize),
+    /// The size exceeds the codec limit or the decoder rejected the page.
+    InvalidPage(usize),
+    /// The number of accepted pages has reached `usize::MAX`.
+    PageCountLimit(usize),
+}
+
+/// Decode one page at a time. No compressed input or output is retained.
+#[derive(Drop)]
+pub struct Decoder {
+    max_page: usize,
+    remaining: usize,
+    position: usize,
+}
+
+fn read(format: Format, input: &[u8], expected: usize) -> Option<Vec<u8>>
+    ensures exact { result ≡ specs.read format input.now expected }
+    ensures size { (it : _) → result ≡ Some it → length it ≡ expected }
+{
+    match format {
+        Format::Gzip => gzip::decode(input, expected),
+        Format::Snappy => snappy::decode(input, expected),
+        Format::Lz4Block => compression_lz4::decode_block(input, expected),
+        Format::Lz4Frame => compression_lz4::decode_frame(input, expected),
+        Format::Zstd => compression_zstd::decode(input, expected),
+    }
+}
+
+impl Decoder {
+    /// Set trusted limits on decoded bytes per page and across all pages.
+    pub fn new(max_page: usize, max_total: usize) -> Self
+        ensures page { result.max_page ≡ max_page }
+        ensures total { result.remaining ≡ max_total }
+        ensures start { result.position ≡ 0 }
+    {
+        Self { max_page, remaining: max_total, position: 0 }
+    }
+
+    /// Number of pages successfully decoded so far.
+    pub fn position(&self) -> usize
+        ensures { result ≡ self.now.position }
+    {
+        self.position
+    }
+
+    /// Unspent output bytes, including those available for the next page.
+    pub fn remaining(&self) -> usize
+        ensures { result ≡ self.now.remaining }
+    {
+        self.remaining
+    }
+
+    /// Compute the budget to commit only after the payload is valid.
+    fn after_page(&self, size: usize) -> Result<Self, Error>
+        ensures exact {
+            elim result [
+                Ok next ↦ specs.Advanced self.now next size
+              | Err error ↦ (outcome : _) → specs.Failure self.now size outcome error
+            ]
+        }
+    {
+        if size > self.max_page { return Err(Error::PageLimit(self.position)); }
+        if size > self.remaining { return Err(Error::TotalLimit(self.position)); }
+        if self.position == usize::MAX { return Err(Error::PageCountLimit(self.position)); }
+        Ok(Self { max_page: self.max_page, remaining: self.remaining - size, position: self.position + 1 })
+    }
+
+    /// Check the declared size before decoding. A rejected page consumes
+    /// neither a position nor any bytes, so a caller can retry it.
+    pub fn decode(&mut self, format: Format, input: &[u8], expected: usize) -> Result<Vec<u8>, Error>
+        ensures limit { self.new.max_page ≡ self.old.max_page }
+        ensures exact {
+            elim result [
+                Ok bytes ↦ specs.Accepted self.old self.new format input.now expected bytes
+              | Err error ↦ (self.new ≡ self.old) × specs.Rejected self.old format input.now expected error
+            ]
+        }
+    {
+        let next = self.after_page(expected)?;
+        let Some(bytes) = read(format, input, expected) else { return Err(Error::InvalidPage(self.position)); };
+        *self = next;
+        Ok(bytes)
+    }
+
+    /// Validate and decode a page, using the same limits as `decode`.
+    pub fn decode_page(&mut self, page: &Page) -> Result<Vec<u8>, Error>
+        ensures limit { self.new.max_page ≡ self.old.max_page }
+        ensures exact {
+            elim result [
+                Ok bytes ↦ specs.Accepted self.old self.new page.now.format page.now.bytes page.now.size bytes
+              | Err error ↦ (self.new ≡ self.old) × specs.Rejected self.old page.now.format page.now.bytes page.now.size error
+            ]
+        }
+    {
+        self.decode(page.format, &page.bytes, page.size)
+    }
+}
+
+/// One independent payload with the metadata needed by `Decoder::decode`.
+#[derive(Drop)]
+pub struct Page {
+    pub format: Format,
+    /// Uncompressed byte count.
+    pub size: usize,
+    /// Encoded bytes, without any extra page header.
+    pub bytes: Vec<u8>,
+}
+
+/// Metadata for a payload in a contiguous sequence of encoded pages.
+#[derive(Clone, Copy)]
+pub struct Descriptor {
+    pub format: Format,
+    /// Bytes to read from the input, excluding any container header.
+    pub compressed_size: usize,
+    /// Exact number of bytes expected after decoding.
+    pub size: usize,
+}
+
+impl Page {
+    /// Copy the metadata needed to read this payload from a chunk.
+    pub fn descriptor(&self) -> Descriptor
+        ensures format { result.format ≡ self.now.format }
+        ensures compressed { result.compressed_size ≡ length self.now.bytes }
+        ensures decoded { result.size ≡ self.now.size }
+    {
+        Descriptor { format: self.format, compressed_size: self.bytes.len(), size: self.size }
+    }
+}
+
+/// Sizes from a Parquet V2 data page header. Both totals include the levels.
+#[derive(Clone, Copy)]
+pub struct V2Descriptor {
+    /// Effective codec of the values. Use None for uncompressed values.
+    pub format: Option<Format>,
+    /// Bytes on the wire, excluding the header.
+    pub compressed_size: usize,
+    /// Total bytes after decompressing the values.
+    pub size: usize,
+    /// Bytes of repetition levels before the definition levels.
+    pub repetition_size: usize,
+    /// Bytes of definition levels before the values.
+    pub definition_size: usize,
+}
+
+#[derive(Drop)]
+enum Values<'a> {
+    Raw(&'a [u8]),
+    Decoded(Vec<u8>),
+}
+
+/// The level streams stay in the input. Only compressed values need storage.
+#[derive(Drop)]
+pub struct V2Payload<'a> {
+    pub repetition: &'a [u8],
+    pub definition: &'a [u8],
+    values: Values<'a>,
+}
+
+impl<'a> V2Payload<'a> {
+    /// Uncompressed bytes in the column's value encoding.
+    pub fn values(&self) -> &[u8]
+        ensures { result.now ≡ specs.values self.now.values }
+    {
+        match &self.values {
+            Values::Raw(bytes) => bytes,
+            Values::Decoded(bytes) => bytes.as_slice(),
+        }
+    }
+}
+
+/// Schema and DataPageHeaderV2 counts for a flat, non-repeated column.
+#[derive(Clone, Copy)]
+pub struct FlatColumn {
+    /// True for an OPTIONAL leaf, false for REQUIRED.
+    pub optional: bool,
+    /// Rows described by the page header.
+    pub num_rows: usize,
+    /// Includes nulls. Must equal num_rows for a flat column.
+    pub num_values: usize,
+    /// Must be zero for a required column.
+    pub num_nulls: usize,
+}
+
+/// Failure to reconstruct a flat PLAIN column.
+#[derive(Clone, Copy)]
+pub enum PlainError {
+    /// The declared row count exceeds the caller's limit.
+    Limit,
+    /// Header counts exceed INT32 or disagree with each other or the schema.
+    InvalidCount,
+    /// The value bytes do not hold exactly one valid value per non-null row.
+    InvalidValues,
+    /// Unexpected levels, invalid definition stream or wrong number of nulls.
+    InvalidLevels,
+}
+
+fn present(levels: &[u32]) -> usize
+    ensures { (result ≡ specs.present levels.now) × (result ≤ length levels.now) }
+{
+    let mut rest = levels;
+    let mut n = 0;
+    while let Some((level, tail)) = rest.split_first() {
+        if *level != 0 { n += 1; }
+        rest = tail;
+    }
+    n
+}
+
+fn next_i32(input: &[u8]) -> (i32, &[u8])
+    requires { 4 ≤ length input.now }
+    ensures { (result.0 ≡ specs.head_i32 input.now) × (result.1.now ≡ drop 4 input.now) }
+{
+    let (word, rest) = input.split_first_chunk::<4>().unwrap();
+    (i32::from_le_bytes(*word), rest)
+}
+
+fn required_i32(input: &[u8], count: usize) -> Vec<Option<i32>>
+    requires { length input.now ≡ 4 * count }
+    ensures {
+        (result ≡ specs.required_i32 count input.now [])
+        × (length result ≡ count) × (specs.null_count result ≡ 0)
+    }
+{
+    let mut rows = Vec::with_capacity(count);
+    let mut bytes = input;
+    let mut left = count;
+    while left > 0 {
+        let (value, rest) = next_i32(bytes);
+        rows.push(Some(value));
+        bytes = rest;
+        left -= 1;
+    }
+    rows
+}
+
+fn optional_i32(input: &[u8], levels: &[u32]) -> Vec<Option<i32>>
+    requires { length input.now ≡ 4 * specs.present levels.now }
+    ensures {
+        (result ≡ specs.optional_i32 levels.now input.now []) × (length result ≡ length levels.now)
+        × (specs.null_count result + specs.present levels.now ≡ length result)
+    }
+{
+    let mut rows = Vec::with_capacity(levels.len());
+    let mut bytes = input;
+    let mut rest = levels;
+    while let Some((level, tail)) = rest.split_first() {
+        if *level == 0 {
+            rows.push(None);
+        } else {
+            let (value, suffix) = next_i32(bytes);
+            rows.push(Some(value));
+            bytes = suffix;
+        }
+        rest = tail;
+    }
+    rows
+}
+
+fn next_bytes(input: &[u8]) -> Option<(&[u8], &[u8])>
+    ensures { result ≡ specs.next_bytes input.now }
+{
+    let (prefix, tail) = input.split_first_chunk::<4>()?;
+    let size = u32::from_le_bytes(*prefix) as usize;
+    if size > i32::MAX as usize || size > tail.len() { return None; }
+    Some(tail.split_at(size))
+}
+
+// Required columns omit the flag stream. Each optional row has one flag.
+fn byte_rows<'a>(input: &'a [u8], levels: &[u32], count: usize) -> Option<Vec<Option<&'a [u8]>>>
+    requires { length levels.now ≤ count }
+    ensures exact { result ≡ specs.byte_rows count levels.now input.now [] }
+    ensures size {
+        (rows : _) → result ≡ Some rows → (length rows ≡ count)
+        × (specs.null_count rows + specs.present levels.now ≡ length levels.now)
+    }
+{
+    let mut rows = Vec::new();
+    let mut bytes = input;
+    let mut rest = levels;
+    let mut left = count;
+    while left > 0 {
+        left -= 1;
+        if let Some((level, tail)) = rest.split_first() {
+            rest = tail;
+            if *level == 0 {
+                rows.push(None);
+                continue;
+            }
+        }
+        let (value, suffix) = next_bytes(bytes)?;
+        rows.push(Some(value));
+        bytes = suffix;
+    }
+    if !bytes.is_empty() { return None; }
+    Some(rows)
+}
+
+impl<'a> V2Payload<'a> {
+    /// Read a flat PLAIN BYTE_ARRAY column with a separate limit on output rows.
+    /// Check the schema and encoding first. Present values borrow raw bytes
+    /// from this payload, including empty values. No UTF-8 check is performed.
+    pub fn plain_bytes(&self, column: FlatColumn, limit: usize) -> Result<Vec<Option<&[u8]>>, PlainError>
+        ensures exact { result ≡ specs.flat_bytes self.now column limit }
+        ensures size {
+            (rows : _) → result ≡ Ok rows → (length rows ≡ column.num_rows)
+            × (specs.null_count rows ≡ column.num_nulls)
+        }
+    {
+        if column.num_rows > limit { return Err(PlainError::Limit); }
+        if column.num_rows > i32::MAX as usize || column.num_values != column.num_rows
+            || column.num_nulls > column.num_rows || (!column.optional && column.num_nulls != 0) {
+            return Err(PlainError::InvalidCount);
+        }
+        if !self.repetition.is_empty() { return Err(PlainError::InvalidLevels); }
+        let levels = if column.optional {
+            let Ok(flags) = decode_levels(self.definition, 1, column.num_rows, limit) else {
+                return Err(PlainError::InvalidLevels);
+            };
+            if present(&flags) != column.num_rows - column.num_nulls { return Err(PlainError::InvalidLevels); }
+            flags
+        } else {
+            if !self.definition.is_empty() { return Err(PlainError::InvalidLevels); }
+            Vec::new()
+        };
+        let Some(rows) = byte_rows(self.values(), &levels, column.num_rows) else {
+            return Err(PlainError::InvalidValues);
+        };
+        Ok(rows)
+    }
+
+    /// Read a flat PLAIN INT32 column with a separate limit on output rows.
+    /// Check the physical type, PLAIN encoding and flat schema before calling.
+    pub fn plain_i32(&self, column: FlatColumn, limit: usize) -> Result<Vec<Option<i32>>, PlainError>
+        ensures exact {
+            elim result [
+                Ok rows ↦ specs.PlainRows self.now column limit rows
+              | Err error ↦ specs.PlainFailure self.now column limit error
+            ]
+        }
+    {
+        if column.num_rows > limit { return Err(PlainError::Limit); }
+        if column.num_rows > i32::MAX as usize || column.num_values != column.num_rows
+            || column.num_nulls > column.num_rows || (!column.optional && column.num_nulls != 0) {
+            return Err(PlainError::InvalidCount);
+        }
+        let n = column.num_rows - column.num_nulls;
+        let bytes = self.values();
+        if bytes.len() != 4 * n { return Err(PlainError::InvalidValues); }
+        if !self.repetition.is_empty() { return Err(PlainError::InvalidLevels); }
+        if !column.optional {
+            if !self.definition.is_empty() { return Err(PlainError::InvalidLevels); }
+            return Ok(required_i32(bytes, column.num_rows));
+        }
+        let Ok(levels) = decode_levels(self.definition, 1, column.num_rows, limit) else {
+            return Err(PlainError::InvalidLevels);
+        };
+        if present(&levels) != n { return Err(PlainError::InvalidLevels); }
+        Ok(optional_i32(bytes, &levels))
+    }
+}
+
+/// Failure to decode one Parquet V2 level stream.
+#[derive(Clone, Copy)]
+pub enum LevelError {
+    /// The declared number of levels exceeds the caller's limit.
+    Limit,
+    /// The count does not fit the page header's nonnegative INT32.
+    InvalidCount,
+    /// The input does not encode exactly the requested levels.
+    InvalidStream,
+}
+
+fn in_range(levels: &[u32], max_level: u32) -> bool
+    ensures { result ≡ specs.in_range max_level levels.now }
+{
+    let mut rest = levels;
+    while let Some((level, tail)) = rest.split_first() {
+        if *level > max_level { return false; }
+        rest = tail;
+    }
+    true
+}
+
+/// Decode one V2 repetition or definition stream without a length prefix.
+/// Supply the schema's maximum level and the page's value count, including nulls.
+pub fn decode_levels(input: &[u8], max_level: u32, count: usize, limit: usize) -> Result<Vec<u32>, LevelError>
+    ensures exact {
+        elim result [
+            Ok levels ↦ specs.Levels input.now max_level count limit levels
+          | Err error ↦ specs.LevelFailure input.now max_level count limit error
+        ]
+    }
+{
+    if count > limit { return Err(LevelError::Limit); }
+    if count > i32::MAX as usize { return Err(LevelError::InvalidCount); }
+    if max_level == 0 {
+        if !input.is_empty() { return Err(LevelError::InvalidStream); }
+        return Ok(vec![0; count]);
+    }
+    let width = max_level.bit_width() as usize;
+    let Some(levels) = hybrid::decode(input, count, width) else { return Err(LevelError::InvalidStream); };
+    if levels.len() != count || !in_range(&levels, max_level) { return Err(LevelError::InvalidStream); }
+    Ok(levels)
+}
+
+/// The reader keeps its place on every error.
+#[derive(Clone, Copy)]
+pub enum ReadError {
+    /// The declared payload at this page index extends past the input.
+    Truncated(usize),
+    /// A complete slice failed the decoder's budget or codec checks.
+    Decode(Error),
+    /// Number of input bytes left when checking for the end of the chunk.
+    TrailingBytes(usize),
+}
+
+/// Borrow consecutive payloads. The caller supplies each page's metadata.
+#[derive(Drop)]
+pub struct Reader<'a> {
+    rest: &'a [u8],
+    decoder: Decoder,
+}
+
+impl<'a> Reader<'a> {
+    /// Set independent limits on decoded bytes per page and across the input.
+    pub fn new(input: &'a [u8], max_page: usize, max_total: usize) -> Self
+        ensures input_bytes { result.rest.now ≡ input.now }
+        ensures page { result.decoder.max_page ≡ max_page }
+        ensures total { result.decoder.remaining ≡ max_total }
+        ensures start { result.decoder.position ≡ 0 }
+    {
+        Self { rest: input, decoder: Decoder::new(max_page, max_total) }
+    }
+
+    /// Zero-based index of the next page.
+    pub fn position(&self) -> usize
+        ensures { result ≡ self.now.decoder.position }
+    {
+        self.decoder.position()
+    }
+
+    /// Unspent output bytes.
+    pub fn remaining(&self) -> usize
+        ensures { result ≡ self.now.decoder.remaining }
+    {
+        self.decoder.remaining()
+    }
+
+    /// Unread input bytes, starting at the next payload.
+    pub fn remainder(&self) -> &'a [u8]
+        ensures { result.now ≡ self.now.rest.now }
+    {
+        self.rest
+    }
+
+    /// Require that the descriptors covered the entire input. A failed
+    /// check leaves any extra bytes available for subsequent reads.
+    pub fn finish(&self) -> Result<(), ReadError>
+        ensures exact {
+            elim result [
+                Ok _ ↦ length self.now.rest.now ≡ 0
+              | Err error ↦ specs.Trailing self.now error
+            ]
+        }
+    {
+        let left = self.rest.len();
+        if left == 0 { Ok(()) } else { Err(ReadError::TrailingBytes(left)) }
+    }
+
+    /// Read a Parquet V2 data page body starting immediately after its header.
+    /// Charge both level streams and the uncompressed values as a single page.
+    /// Invalid level lengths and rejected values return Decode(InvalidPage).
+    pub fn read_v2(&mut self, page: V2Descriptor) -> Result<V2Payload<'a>, ReadError>
+        ensures limit { self.new.decoder.max_page ≡ self.old.decoder.max_page }
+        ensures exact {
+            elim result [
+                Ok body ↦ specs.V2Consumed self.old self.new page body
+              | Err error ↦ (self.new ≡ self.old) × specs.V2Unread self.old page error
+            ]
+        }
+    {
+        let i = self.decoder.position();
+        if page.compressed_size > self.rest.len() { return Err(ReadError::Truncated(i)); }
+        let next = match self.decoder.after_page(page.size) {
+            Ok(next) => next,
+            Err(error) => return Err(ReadError::Decode(error)),
+        };
+
+        let invalid = ReadError::Decode(Error::InvalidPage(i));
+        let (input, rest) = self.rest.split_at(page.compressed_size);
+        if page.repetition_size > input.len() { return Err(invalid); }
+        let (repetition, tail) = input.split_at(page.repetition_size);
+        if page.definition_size > tail.len() { return Err(invalid); }
+        let (definition, data) = tail.split_at(page.definition_size);
+        let levels = page.repetition_size + page.definition_size;
+        if levels > page.size { return Err(invalid); }
+        let expected = page.size - levels;
+        let values = match page.format {
+            None => {
+                if data.len() != expected { return Err(invalid); }
+                Values::Raw(data)
+            }
+            Some(format) => {
+                let Some(bytes) = read(format, data, expected) else { return Err(invalid); };
+                Values::Decoded(bytes)
+            }
+        };
+        self.rest = rest;
+        self.decoder = next;
+        Ok(V2Payload { repetition, definition, values })
+    }
+
+    /// Check the payload extent before decoding. Only a successful decode
+    /// consumes input, one page position and the declared output bytes.
+    pub fn read(&mut self, page: Descriptor) -> Result<Vec<u8>, ReadError>
+        ensures limit { self.new.decoder.max_page ≡ self.old.decoder.max_page }
+        ensures exact {
+            elim result [
+                Ok bytes ↦ specs.Consumed self.old self.new page bytes
+              | Err error ↦ (self.new ≡ self.old) × specs.Unread self.old page error
+            ]
+        }
+    {
+        if page.compressed_size > self.rest.len() {
+            return Err(ReadError::Truncated(self.decoder.position()));
+        }
+        let (input, rest) = self.rest.split_at(page.compressed_size);
+        match self.decoder.decode(page.format, input, page.size) {
+            Ok(bytes) => {
+                self.rest = rest;
+                Ok(bytes)
+            }
+            Err(error) => Err(ReadError::Decode(error)),
+        }
+    }
+}
+
+/// Encode one page at a time. Only the limits and position persist.
+#[derive(Drop)]
+pub struct Encoder {
+    max_page: usize,
+    remaining: usize,
+    position: usize,
+}
+
+fn max_size(format: Format) -> usize
+    ensures { result ≡ specs.max_size format }
+{
+    match format {
+        Format::Snappy => u32::MAX as usize,
+        _ => usize::MAX,
+    }
+}
+
+fn write(format: Format, input: &[u8]) -> Vec<u8>
+    requires size { length input.now ≤ specs.max_size format }
+    ensures exact { specs.Encodes format input.now result }
+{
+    match format {
+        Format::Gzip => gzip::encode(input),
+        Format::Snappy => snappy::encode(input),
+        Format::Lz4Block => compression_lz4::encode_block(input),
+        Format::Lz4Frame => compression_lz4::encode_frame(input),
+        Format::Zstd => compression_zstd::encode(input),
+    }
+}
+
+impl Encoder {
+    /// Set limits on uncompressed bytes per page and across all pages.
+    pub fn new(max_page: usize, max_total: usize) -> Self
+        ensures page { result.max_page ≡ max_page }
+        ensures total { result.remaining ≡ max_total }
+        ensures start { result.position ≡ 0 }
+    {
+        Self { max_page, remaining: max_total, position: 0 }
+    }
+
+    /// Number of pages successfully encoded so far.
+    pub fn position(&self) -> usize
+        ensures { result ≡ self.now.position }
+    {
+        self.position
+    }
+
+    /// Unspent input bytes, including those available for the next page.
+    pub fn remaining(&self) -> usize
+        ensures { result ≡ self.now.remaining }
+    {
+        self.remaining
+    }
+
+    /// Check a proposed input size without allocating or reserving a page.
+    /// Snappy requires fewer than 4 GiB.
+    pub fn check(&self, format: Format, size: usize) -> Result<(), Error>
+        ensures exact {
+            elim result [
+                Ok _ ↦ specs.Writable self.now format size
+              | Err error ↦ specs.Refused self.now format size error
+            ]
+        }
+    {
+        if size > self.max_page { return Err(Error::PageLimit(self.position)); }
+        if size > self.remaining { return Err(Error::TotalLimit(self.position)); }
+        if self.position == usize::MAX { return Err(Error::PageCountLimit(self.position)); }
+        if size > max_size(format) { return Err(Error::InvalidPage(self.position)); }
+        Ok(())
+    }
+
+    /// Encode one complete page. A refusal leaves both counters unchanged.
+    pub fn encode(&mut self, format: Format, input: &[u8]) -> Result<Page, Error>
+        ensures limit { self.new.max_page ≡ self.old.max_page }
+        ensures exact {
+            elim result [
+                Ok page ↦ specs.Encoded self.old self.new format input.now page
+              | Err error ↦ (self.new ≡ self.old) × specs.Refused self.old format (length input.now) error
+            ]
+        }
+    {
+        let size = input.len();
+        self.check(format, size)?;
+        let bytes = write(format, input);
+        self.remaining -= size;
+        self.position += 1;
+        Ok(Page { format, size, bytes })
+    }
+}

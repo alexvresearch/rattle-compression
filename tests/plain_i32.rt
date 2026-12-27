@@ -1,4 +1,4 @@
-use pages::{FlatColumn, Format, PlainError, Reader, V2Descriptor, V2Payload};
+use compression::pages::{FlatColumn, Format, PlainError, Reader, V2Descriptor, V2Payload};
 
 fn flat(optional: bool, count: usize, nulls: usize) -> FlatColumn {
     FlatColumn { optional, num_rows: count, num_values: count, num_nulls: nulls }

@@ -1,0 +1,263 @@
+from Prim.Native.Nat use log2, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.core.specs.Numbers.Int use signed
+from RattleIntegers.Integer use ℤ
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleOwnership.References use RefValue
+from Rattle.compression_codecs.specs use gzip_out, hybrid_out, snappy_out
+from Rattle.compression_lz4.specs use block_read, frame_out, on_some
+from Rattle.compression_pages.types use Decoder, Descriptor, Encoder, Error, FlatColumn, Format, LevelError, Page, PlainError, ReadError, Reader, V2Descriptor, V2Payload, Values
+from Rattle.compression_zstd.specs use decoded
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, replicate, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- A complete independent page, using the existing wire specifications.
+abbrev pub read : Format → List ℕ → ℕ → Option (List ℕ)
+read Format.Gzip input size = gzip_out size input
+read Format.Snappy input size = snappy_out size input
+read Format.Lz4Frame input size = frame_out input size
+read Format.Zstd input size = decoded input size
+read Format.Lz4Block input size = block_read size input
+
+abbrev pub Fits : Decoder → ℕ → Type 0
+Fits old size = (size ≤ old.max_page) × (size ≤ old.remaining)
+
+-- Both reader operations commit the same budget transition.
+abbrev pub Advanced : Decoder → Decoder → ℕ → Type 0
+Advanced old new size = Fits old size × (old.position + 1 < 2 ^ 64)
+  × (new.max_page ≡ old.max_page) × (new.remaining + size ≡ old.remaining)
+  × (new.position ≡ old.position + 1)
+
+-- An accepted page has exactly the declared size. Its actual output plus
+-- the new balance equals the old balance, even at the machine word limit.
+abbrev pub Accepted : Decoder → Decoder → Format → List ℕ → ℕ → List ℕ → Type 0
+Accepted old new format input size bytes = Advanced old new (length bytes)
+  × (read format input size ≡ some bytes) × (length bytes ≡ size)
+
+-- Check the page budget first, then the total, then the position counter.
+-- A payload error is possible only if all three checks succeeded.
+abbrev pub Failure : Decoder → ℕ → Option (List ℕ) → Error → Type 0
+Failure old size _ (Error.PageLimit i) = (i ≡ old.position) × (old.max_page < size)
+Failure old size _ (Error.TotalLimit i) = (i ≡ old.position) × (size ≤ old.max_page) × (old.remaining < size)
+Failure old size _ (Error.PageCountLimit i) = (i ≡ old.position) × Fits old size × (old.position + 1 ≡ 2 ^ 64)
+Failure old size outcome (Error.InvalidPage i) = (i ≡ old.position) × Fits old size × (old.position + 1 < 2 ^ 64)
+  × (outcome ≡ none)
+
+abbrev pub Rejected : Decoder → Format → List ℕ → ℕ → Error → Type 0
+Rejected old format input size error = Failure old size (read format input size) error
+
+-- Only the declared prefix enters the codec. The exact suffix remains.
+abbrev pub Consumed : Reader → Reader → Descriptor → List ℕ → Type 0
+Consumed old new page bytes = (page.compressed_size ≤ length old.rest.now)
+  × (new.rest.now ≡ drop page.compressed_size old.rest.now)
+  × (length new.rest.now + page.compressed_size ≡ length old.rest.now)
+  × Accepted old.decoder new.decoder page.format (take page.compressed_size old.rest.now) page.size bytes
+
+abbrev pub Unread : Reader → Descriptor → ReadError → Type 0
+Unread old page (ReadError.Truncated i) = (i ≡ old.decoder.position) × (length old.rest.now < page.compressed_size)
+Unread old page (ReadError.Decode error) = (page.compressed_size ≤ length old.rest.now)
+  × Rejected old.decoder page.format (take page.compressed_size old.rest.now) page.size error
+Unread _ _ (ReadError.TrailingBytes _) = ⊥
+
+abbrev pub Trailing : Reader → ReadError → Type 0
+Trailing reader error = (0 < length reader.rest.now) × (error ≡ ReadError.TrailingBytes (length reader.rest.now))
+
+-- V2 exposes both uncompressed level streams and exactly the value bytes.
+abbrev pub values : Values → List ℕ
+values (Values.Raw bytes) = bytes.now
+values (Values.Decoded bytes) = bytes
+
+abbrev pub unpack : Option Format → List ℕ → ℕ → Option (List ℕ)
+unpack none input size = cond (eqb (length input) size) (some input) none
+unpack (some format) input size = read format input size
+
+-- Arithmetic here is unbounded. The combined prefix must fit both totals.
+abbrev pub v2_values : V2Descriptor → List ℕ → Option (List ℕ)
+v2_values page input =
+  let levels = page.repetition_size + page.definition_size in
+  cond (ltb page.compressed_size levels) none
+    (cond (ltb page.size levels) none
+      (unpack page.format (drop page.definition_size (drop page.repetition_size input)) (page.size - levels)))
+
+abbrev pub V2Consumed : Reader → Reader → V2Descriptor → V2Payload → Type 0
+V2Consumed old new page body =
+  let input = take page.compressed_size old.rest.now in
+  (page.compressed_size ≤ length old.rest.now)
+  × (new.rest.now ≡ drop page.compressed_size old.rest.now)
+  × (length new.rest.now + page.compressed_size ≡ length old.rest.now)
+  × (body.repetition.now ≡ take page.repetition_size input)
+  × (body.definition.now ≡ take page.definition_size (drop page.repetition_size input))
+  × (length body.repetition.now ≡ page.repetition_size)
+  × (length body.definition.now ≡ page.definition_size)
+  × (v2_values page input ≡ some (values body.values))
+  × (page.repetition_size + page.definition_size + length (values body.values) ≡ page.size)
+  × Advanced old.decoder new.decoder page.size
+
+abbrev pub V2Unread : Reader → V2Descriptor → ReadError → Type 0
+V2Unread old page (ReadError.Truncated i) = (i ≡ old.decoder.position) × (length old.rest.now < page.compressed_size)
+V2Unread old page (ReadError.Decode error) = (page.compressed_size ≤ length old.rest.now)
+  × Failure old.decoder page.size (v2_values page (take page.compressed_size old.rest.now)) error
+V2Unread _ _ (ReadError.TrailingBytes _) = ⊥
+
+-- The schema may exclude some values that fit the encoded width.
+abbrev pub in_range : ℕ → List ℕ → Bool
+in_range _ [] = true
+in_range maximum (level ∷ rest) = cond (ltb maximum level) false (in_range maximum rest)
+
+-- A zero maximum omits the stream. Otherwise only the requested levels
+-- participate in the range check, excluding the final group's padding.
+abbrev pub level_stream : List ℕ → ℕ → ℕ → Option (List ℕ)
+level_stream input maximum count = cond (eqb maximum 0)
+  (cond (eqb (length input) 0) (some (replicate count 0)) none)
+  (on_some (hybrid_out count (log2 maximum + 1) input)
+    (λ levels. cond (eqb (length levels) count && in_range maximum levels) (some levels) none))
+
+abbrev pub Levels : List ℕ → ℕ → ℕ → ℕ → List ℕ → Type 0
+Levels input maximum count limit levels = (count ≤ limit) × (count < 2 ^ 31)
+  × (level_stream input maximum count ≡ some levels) × (length levels ≡ count)
+  × (in_range maximum levels ≡ true)
+
+abbrev pub LevelFailure : List ℕ → ℕ → ℕ → ℕ → LevelError → Type 0
+LevelFailure _ _ count limit LevelError.Limit = limit < count
+LevelFailure _ _ count limit LevelError.InvalidCount = (count ≤ limit) × (2 ^ 31 ≤ count)
+LevelFailure input maximum count limit LevelError.InvalidStream =
+  (count ≤ limit) × (count < 2 ^ 31) × (level_stream input maximum count ≡ none)
+
+-- Flat PLAIN. Nulls occupy a row but consume no value bytes.
+abbrev pub present : List ℕ → ℕ
+present [] = 0
+present (level ∷ rest) = cond (eqb level 0) (present rest) (1 + present rest)
+
+abbrev pub null_count : {A : Type 0} → List (Option A) → ℕ
+null_count [] = 0
+null_count (none ∷ rest) = 1 + null_count rest
+null_count (some _ ∷ rest) = null_count rest
+
+abbrev pub head_i32 : List ℕ → ℤ
+head_i32 bytes = signed 32 (of_little_endian (take 4 bytes))
+
+abbrev pub required_i32 : ℕ → List ℕ → List (Option ℤ) → List (Option ℤ)
+required_i32 zero _ rows = rows
+required_i32 (suc count) bytes rows =
+  required_i32 count (drop 4 bytes) (rows ++ (some (head_i32 bytes) ∷ []))
+
+abbrev pub optional_i32 : List ℕ → List ℕ → List (Option ℤ) → List (Option ℤ)
+optional_i32 [] _ rows = rows
+optional_i32 (level ∷ rest) bytes rows = cond (eqb level 0)
+  (optional_i32 rest bytes (rows ++ (none ∷ [])))
+  (optional_i32 rest (drop 4 bytes) (rows ++ (some (head_i32 bytes) ∷ [])))
+
+abbrev pub counts_ok : FlatColumn → Bool
+counts_ok c = ltb c.num_rows (2 ^ 31) && eqb c.num_values c.num_rows
+  && leb c.num_nulls c.num_rows && (c.optional || eqb c.num_nulls 0)
+
+abbrev pub extent_ok : V2Payload → FlatColumn → Bool
+extent_ok body c = eqb (length (values body.values)) (4 * (c.num_rows - c.num_nulls))
+
+-- For optional columns the flag stream must have exactly num_values entries
+-- and exactly num_values - num_nulls present flags. Required columns omit it.
+abbrev pub flat_i32 : V2Payload → FlatColumn → Option (List (Option ℤ))
+flat_i32 body c =
+  let bytes = values body.values in
+  cond (eqb (length body.repetition.now) 0)
+    (cond c.optional
+      (on_some (level_stream body.definition.now 1 c.num_rows)
+        (λ levels. cond (eqb (present levels) (c.num_rows - c.num_nulls))
+          (some (optional_i32 levels bytes [])) none))
+      (cond (eqb (length body.definition.now) 0) (some (required_i32 c.num_rows bytes [])) none))
+    none
+
+abbrev pub PlainRows : V2Payload → FlatColumn → ℕ → List (Option ℤ) → Type 0
+PlainRows body c limit rows = (c.num_rows ≤ limit) × (counts_ok c ≡ true)
+  × (extent_ok body c ≡ true) × (flat_i32 body c ≡ some rows)
+  × (length rows ≡ c.num_rows) × (null_count rows ≡ c.num_nulls)
+
+abbrev pub PlainFailure : V2Payload → FlatColumn → ℕ → PlainError → Type 0
+PlainFailure _ c limit PlainError.Limit = limit < c.num_rows
+PlainFailure _ c limit PlainError.InvalidCount = (c.num_rows ≤ limit) × (counts_ok c ≡ false)
+PlainFailure body c limit PlainError.InvalidValues = (c.num_rows ≤ limit) × (counts_ok c ≡ true)
+  × (extent_ok body c ≡ false)
+PlainFailure body c limit PlainError.InvalidLevels = (c.num_rows ≤ limit) × (counts_ok c ≡ true)
+  × (extent_ok body c ≡ true) × (flat_i32 body c ≡ none)
+
+-- Each BYTE_ARRAY borrows exactly the bytes following its little-endian
+-- length. A set sign bit or an extent past the page is invalid.
+abbrev pub Bytes : Type 0
+Bytes = RefValue (List ℕ)
+
+abbrev pub ByteRows : Type 0
+ByteRows = List (Option Bytes)
+
+abbrev pub next_bytes : List ℕ → Option (Bytes × Bytes)
+next_bytes input =
+  let size = of_little_endian (take 4 input) in
+  let tail = drop 4 input in
+  cond (leb 4 (length input) && ltb size (2 ^ 31) && leb size (length tail))
+    (some (record { now = take size tail }, record { now = drop size tail })) none
+
+abbrev pub absent : List ℕ → Bool
+absent [] = false
+absent (flag ∷ _) = eqb flag 0
+
+abbrev pub byte_rows : ℕ → List ℕ → List ℕ → ByteRows → Option ByteRows
+byte_rows zero _ bytes rows = cond (eqb (length bytes) 0) (some rows) none
+byte_rows (suc count) flags bytes rows = cond (absent flags)
+  (byte_rows count (drop 1 flags) bytes (rows ++ (none ∷ [])))
+  (on_some (next_bytes bytes) (λ it.
+    byte_rows count (drop 1 flags) it.1.now (rows ++ (some it.0 ∷ []))))
+
+-- Required leaves omit both streams. Optional leaves have one flag per row.
+abbrev pub byte_flags : V2Payload → FlatColumn → Option (List ℕ)
+byte_flags body c = cond (eqb (length body.repetition.now) 0)
+  (cond c.optional
+    (on_some (level_stream body.definition.now 1 c.num_rows)
+      (λ levels. cond (eqb (present levels) (c.num_rows - c.num_nulls)) (some levels) none))
+    (cond (eqb (length body.definition.now) 0) (some []) none))
+  none
+
+abbrev pub flat_bytes : V2Payload → FlatColumn → ℕ → Result ByteRows PlainError
+flat_bytes body c limit = cond (ltb limit c.num_rows) (Err PlainError.Limit)
+  (cond (counts_ok c)
+    (elim (byte_flags body c) [
+        none ↦ Err PlainError.InvalidLevels
+      | some flags ↦ elim (byte_rows c.num_rows flags (values body.values) []) [
+          none ↦ Err PlainError.InvalidValues
+        | some rows ↦ Ok rows
+        ]
+      ])
+    (Err PlainError.InvalidCount))
+
+-- Snappy stores a 32-bit length.
+abbrev pub max_size : Format → ℕ
+max_size Format.Snappy = 2 ^ 32 - 1
+max_size Format.Zstd = 2 ^ 64 - 1
+max_size Format.Gzip = 2 ^ 64 - 1
+max_size Format.Lz4Block = 2 ^ 64 - 1
+max_size Format.Lz4Frame = 2 ^ 64 - 1
+
+-- Reading these bytes gives the input back.
+abbrev pub Encodes : Format → (input bytes : List ℕ) → Type 0
+Encodes format input bytes = read format bytes (length input) ≡ some input
+
+abbrev pub Room : Encoder → ℕ → Type 0
+Room old size = (size ≤ old.max_page) × (size ≤ old.remaining)
+
+abbrev pub Writable : Encoder → Format → ℕ → Type 0
+Writable old format size = Room old size × (old.position + 1 < 2 ^ 64) × (size ≤ max_size format)
+
+abbrev pub Encoded : Encoder → Encoder → Format → List ℕ → Page → Type 0
+Encoded old new format input page = Writable old format (length input)
+  × (page.format ≡ format) × (page.size ≡ length input) × Encodes format input page.bytes
+  × (new.remaining + length input ≡ old.remaining) × (new.position ≡ old.position + 1)
+
+-- Preflight and encoding refuse exactly the same sizes, in this order.
+abbrev pub Refused : Encoder → Format → ℕ → Error → Type 0
+Refused old _ size (Error.PageLimit i) = (i ≡ old.position) × (old.max_page < size)
+Refused old _ size (Error.TotalLimit i) = (i ≡ old.position) × (size ≤ old.max_page) × (old.remaining < size)
+Refused old _ size (Error.PageCountLimit i) = (i ≡ old.position) × Room old size × (old.position + 1 ≡ 2 ^ 64)
+Refused old format size (Error.InvalidPage i) = (i ≡ old.position) × Room old size × (old.position + 1 < 2 ^ 64)
+  × (max_size format < size)

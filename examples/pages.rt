@@ -1,5 +1,6 @@
-use codecs::snappy;
-use pages::{Decoder, Error, Format};
+use compression::zstd;
+use compression::snappy;
+use compression::pages::{Decoder, Error, Format};
 
 fn main() {
     // Page lengths come from the file. Both output limits come from us.

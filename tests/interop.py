@@ -120,8 +120,8 @@ def tool_program(data):
 def program(frames):
     # The single-file runner reads its source from a tar stream. Embed the
     # reference bytes so this check also works with a remote Docker daemon.
-    source = r'''use compression::{gzip, raw, snappy_frames, zlib};
-use pages::{Decoder, Descriptor, Encoder, Format, Reader};
+    source = r'''use compression::{gzip, lz4, raw, snappy_frames, zlib, zstd};
+use compression::pages::{Decoder, Descriptor, Encoder, Format, Reader};
 use std::io::{self, Write};
 
 fn main() {

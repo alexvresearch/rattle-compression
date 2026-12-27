@@ -1,4 +1,4 @@
-use zstd::decode;
+use compression::zstd::decode;
 
 fn check(label: &str, ok: bool) {
     if !ok { eprintln!("failed {label}"); std::process::exit(1); }

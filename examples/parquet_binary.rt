@@ -1,4 +1,4 @@
-use pages::{FlatColumn, Reader, V2Descriptor};
+use compression::pages::{FlatColumn, Reader, V2Descriptor};
 
 fn main() {
     // A flat optional BYTE_ARRAY page of attachments. The packed flags mark

@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "compression_pages",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rattle//library/std",
+        "//compression_codecs:compression_codecs",
+        "//compression_lz4:compression_lz4",
+        "//compression_zstd:compression_zstd",
+    ],
+)

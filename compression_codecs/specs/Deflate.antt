@@ -1,0 +1,180 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.compression_codecs.specs.Gzip use Rows, Steps, all_bits, bits_in, blocks_from, code_of, distance_steps, dynamic_in, length_steps, rows_now, symbol_in, symbols_from, widths_from
+from Rattle.compression_codecs.specs.Snappy use SameRun, copied, little, on_some
+from Rattle.compression_codecs.types use deflate-Tally, deflate-Token, deflate-Writer, huffman-Codes, matches-Match, matches-Places, widths-Table
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, replicate, set, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- Matches
+
+-- The bytes from `at` on are the same as those from `pos` on, near enough to copy.
+unfoldable pub Matches : (input : List ℕ) → (pos end : ℕ) → matches-Match → Type 0
+Matches input pos end found = (0 < found.size → (found.at < pos) × (pos ≤ found.at + 32768)) × (pos + found.size ≤ end) × SameRun input found.at pos found.size
+
+unfoldable pub slot_of : (input : List ℕ) → (pos : ℕ) → ℕ
+slot_of input pos = little (take 4 (drop pos input)) * 2654435761 % 4294967296 / 131072
+
+unfoldable pub added : (input : List ℕ) → (pos : ℕ) → matches-Places → ℕ × matches-Places
+added input pos places = cond (ltb (length input - pos) 4) (0, places)
+  (get_or places.last (slot_of input pos) 0, record { last = set places.last (slot_of input pos) (pos + 1); before = set places.before (pos % 32768) (get_or places.last (slot_of input pos) 0); })
+
+-- ---- Tokens
+
+-- A byte, or a length and a distance that the format has.
+unfoldable pub good_token : (size back : ℕ) → Bool
+good_token size back = cond (eqb back 0) (ltb size 256) (leb 3 size && (leb size 258 && leb back 32768))
+
+-- What a token makes of the bytes before it.
+unfoldable pub play : deflate-Token → List ℕ → Option (List ℕ)
+play token out = cond (eqb token.back 0) (some (out ++ (token.size ∷ []))) (cond (leb token.back (length out)) (some (copied token.back token.size out)) none)
+
+unfoldable pub played : List deflate-Token → List ℕ → Option (List ℕ)
+played [] out = some out
+played (token ∷ tokens) out = on_some (play token out) (played tokens)
+
+-- ---- Writing bits
+
+-- Each step begins where the one before can still reach, and the last reaches past `most`.
+abbrev pub joins : (most : ℕ) → Steps → Bool
+joins _ [] = false
+joins most (step ∷ []) = ltb most (step.0 + 2 ^ step.1)
+joins most (step ∷ (next ∷ steps)) = leb next.0 (step.0 + 2 ^ step.1) && joins most (next ∷ steps)
+
+-- The writer added these bits.
+abbrev pub Wrote : (old new : deflate-Writer) → (added : List ℕ) → Type 0
+Wrote old new added = (more : List ℕ) × (new.«data» ≡ old.«data» ++ more) × (all_bits more ++ bits_in new.used new.word ≡ bits_in old.used old.word ++ added)
+
+-- The writer added something.
+unfoldable pub Longer : (old new : deflate-Writer) → Type 0
+Longer old new = (more : List ℕ) × (new.«data» ≡ old.«data» ++ more)
+
+-- ---- Codes
+
+-- Each entry with a width holds the bits that stand for its symbol.
+unfoldable pub Right : Rows → List (ℕ × ℕ) → Type 0
+Right rows entries = (symbol : ℕ) (entry : ℕ × ℕ) → get_elem? entries symbol ≡ some entry → 0 < entry.1
+  → (entry.1 ≤ 15) × (entry.0 < 2 ^ entry.1) × (symbol_in rows (bits_in entry.1 entry.0) ≡ some (symbol, []))
+
+-- The writer added bits that stand for this symbol.
+unfoldable pub Symbol : widths-Table → (symbol : ℕ) → (old new : deflate-Writer) → Type 0
+Symbol table symbol old new = (added : List ℕ) × Wrote old new added × ((rest : List ℕ) → symbol_in (rows_now table.codes) (added ++ rest) ≡ some (symbol, rest))
+
+-- Reading these bits with both codes does what the tokens do.
+unfoldable pub Speaks : (literals distances : Rows) → List deflate-Token → (added : List ℕ) → Type 0
+Speaks literals distances tokens added = (limit : ℕ) (out done rest : List ℕ) → played tokens out ≡ some done → length done ≤ limit
+  → symbols_from (length (added ++ rest)) limit 0 literals (some distances) out (added ++ rest) ≡ symbols_from (length rest) limit 0 literals (some distances) done rest
+
+-- The same up to the end of the block.
+unfoldable pub Ends : (literals distances : Rows) → List deflate-Token → (added : List ℕ) → Type 0
+Ends literals distances tokens added = (limit : ℕ) (out done rest : List ℕ) → played tokens out ≡ some done → length done ≤ limit
+  → symbols_from (length (added ++ rest)) limit 0 literals (some distances) out (added ++ rest) ≡ some (done, rest)
+
+unfoldable pub SpokeTokens : (literals distances : widths-Table) → List deflate-Token → (old new : deflate-Writer) → Type 0
+SpokeTokens literals distances tokens old new = (added : List ℕ) × Wrote old new added × Speaks (rows_now literals.codes) (rows_now distances.codes) tokens added
+
+unfoldable pub SpokeBody : (literals distances : widths-Table) → List deflate-Token → (old new : deflate-Writer) → Type 0
+SpokeBody literals distances tokens old new = (added : List ℕ) × Wrote old new added × Ends (rows_now literals.codes) (rows_now distances.codes) tokens added
+
+-- The widths that pairs of a symbol and its extra bits stand for, after those before.
+unfoldable pub run_out : (made : List ℕ) → (ℕ × ℕ) → List ℕ
+run_out made (symbol, more) = cond (ltb symbol 16) (made ++ (symbol ∷ [])) (cond (eqb symbol 16) (made ++ replicate (more + 3) (get_or made (length made - 1) 0))
+  (cond (eqb symbol 17) (made ++ replicate (more + 3) 0) (made ++ replicate (more + 11) 0)))
+
+unfoldable pub runs_out : (made : List ℕ) → List (ℕ × ℕ) → List ℕ
+runs_out made [] = made
+runs_out made (run ∷ runs) = runs_out (run_out made run) runs
+
+-- The bits after the code of a symbol.
+unfoldable pub extra_bits : ℕ × ℕ → List ℕ
+extra_bits (symbol, more) = cond (eqb symbol 16) (bits_in 2 (more % 4)) (cond (eqb symbol 17) (bits_in 3 (more % 8)) (cond (eqb symbol 18) (bits_in 7 (more % 128)) []))
+
+-- Every pair is one that the format has.
+unfoldable pub good_run : (made : List ℕ) → (ℕ × ℕ) → Bool
+good_run made (symbol, more) = cond (ltb symbol 16) true (cond (eqb symbol 16) (ltb more 4 && ltb 0 (length made)) (cond (eqb symbol 17) (ltb more 8) (eqb symbol 18 && ltb more 128)))
+
+unfoldable pub good_runs : (made : List ℕ) → List (ℕ × ℕ) → Bool
+good_runs _ [] = true
+good_runs made (run ∷ runs) = good_run made run && good_runs (run_out made run) runs
+
+-- Three bits for each width of the code for widths, in this order.
+unfoldable pub small_bits : (order widths : List ℕ) → List ℕ
+small_bits [] _ = []
+small_bits (place ∷ order) widths = bits_in 3 (get_or widths place 0) ++ small_bits order widths
+
+unfoldable pub small_at : (order widths : List ℕ) → Bool
+small_at [] _ = true
+small_at (place ∷ order) widths = ltb (get_or widths place 0) 8 && small_at order widths
+
+-- Reading these bits adds the widths that the pairs stand for.
+unfoldable pub SpokeRuns : widths-Table → List (ℕ × ℕ) → (old new : deflate-Writer) → Type 0
+SpokeRuns table runs old new = (added : List ℕ) × Wrote old new added × ((total : ℕ) (made rest : List ℕ) → good_runs made runs ≡ true → length (runs_out made runs) ≤ total
+  → widths_from (suc (length (added ++ rest))) total (rows_now table.codes) made (added ++ rest) ≡ widths_from (suc (length rest)) total (rows_now table.codes) (runs_out made runs) rest)
+
+unfoldable pub SpokeHeader : (literals distances : widths-Table) → (old new : deflate-Writer) → Type 0
+SpokeHeader literals distances old new = (added : List ℕ) × Wrote old new added
+  × ((rest : List ℕ) → dynamic_in (added ++ rest) ≡ some ((rows_now literals.codes, some (rows_now distances.codes)), rest))
+
+-- ---- Blocks
+
+unfoldable pub are_bits : List ℕ → Bool
+are_bits [] = true
+are_bits (bit ∷ bits) = ltb bit 2 && are_bits bits
+
+-- The writer added blocks that turn `out` into `done`. What follows them fills whole bytes.
+unfoldable pub Says : (last : Bool) → (out done : List ℕ) → (old new : deflate-Writer) → Type 0
+Says last out done old new = (added : List ℕ) × Wrote old new added × ((limit : ℕ) (rest : List ℕ) → length done ≤ limit → are_bits rest ≡ true → (new.used + length rest) % 8 ≡ 0
+  → blocks_from (length (added ++ rest)) limit 0 out (added ++ rest) ≡ cond last (some (done, rest)) (blocks_from (length rest) limit 0 done rest))
+
+unfoldable pub capped : (a b : ℕ) → ℕ
+capped a b = cond (leb (a + b) 18446744073709551615) (a + b) 18446744073709551615
+
+-- The bits that a code takes for symbols that occur this often.
+unfoldable pub cost_from : List ℕ → List ℕ → (sum : ℕ) → ℕ
+cost_from [] _ sum = sum
+cost_from (_ ∷ _) [] sum = sum
+cost_from (count ∷ counts) (width ∷ widths) sum = cost_from counts widths (capped sum (count * width))
+
+-- Counting goes up to the largest number that there is room for.
+unfoldable pub bumped : List ℕ → (place : ℕ) → List ℕ
+bumped counts place = cond (ltb place (length counts)) (set counts place (cond (ltb (get_or counts place 0) 4294967295) (get_or counts place 0 + 1) (get_or counts place 0))) counts
+
+unfoldable pub run_counts_from : List (ℕ × ℕ) → List ℕ → List ℕ
+run_counts_from [] counts = counts
+run_counts_from (run ∷ runs) counts = run_counts_from runs (bumped counts run.0)
+
+unfoldable pub effort_of : (level : ℕ) → ℕ × ℕ
+effort_of level = cond (leb level 1) (2, 0) (cond (eqb level 2) (4, 0) (cond (eqb level 3) (8, 0) (cond (eqb level 4) (8, 8) (cond (eqb level 5) (16, 16)
+  (cond (eqb level 6) (48, 64) (cond (eqb level 7) (128, 128) (cond (eqb level 8) (512, 258) (2048, 258))))))))
+
+-- Without the zeros at the end, but at least so many.
+unfoldable pub trimmed_by : (spare : ℕ) → List ℕ → List ℕ
+trimmed_by zero widths = widths
+trimmed_by (suc spare) widths = cond (eqb (get_or widths (length widths - 1) 0) 0) (trimmed_by spare (take (length widths - 1) widths)) widths
+
+unfoldable pub trimmed_to : (least : ℕ) → List ℕ → List ℕ
+trimmed_to least widths = trimmed_by (length widths - least) widths
+
+-- The place of the last step that is not above the value, and its extra bits.
+unfoldable pub step_of : Steps → (value place : ℕ) → ℕ × ℕ
+step_of [] _ place = (place, 0)
+step_of (step ∷ []) _ place = (place, step.1)
+step_of (step ∷ (next ∷ steps)) value place = cond (leb next.0 value) (step_of (next ∷ steps) value (suc place)) (place, step.1)
+
+abbrev pub Counted : Type 0
+Counted = List ℕ × List ℕ × ℕ
+
+unfoldable pub counted : deflate-Token → Counted → Counted
+counted token (literals, distances, extra) = cond (eqb token.back 0) (bumped literals token.size, distances, extra)
+  (bumped literals ((step_of length_steps token.size 0).0 + 257), bumped distances (step_of distance_steps token.back 0).0
+  , capped extra ((step_of length_steps token.size 0).1 + (step_of distance_steps token.back 0).1))
+
+unfoldable pub tally_from : List deflate-Token → Counted → Counted
+tally_from [] so = so
+tally_from (token ∷ tokens) so = tally_from tokens (counted token so)
+
+abbrev pub tally_now : deflate-Tally → Counted
+tally_now tally = (tally.literals, tally.distances, tally.extra)

@@ -1,4 +1,4 @@
-use pages::{FlatColumn, Format, Reader, V2Descriptor};
+use compression::pages::{FlatColumn, Format, Reader, V2Descriptor};
 
 fn main() {
     // PyArrow 27, one optional INT32 column with eight rows, encoded as PLAIN.

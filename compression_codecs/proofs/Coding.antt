@@ -1,0 +1,136 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Coding {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_codecs.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.compression_codecs.crate.proofs.Checksums {𝓁} use set-other
+from Rattle.compression_codecs.crate.proofs.Huffman {𝓁} use take-before, take-whole
+from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use long-drop, no-more, only-same, opens
+from Rattle.compression_codecs.crate.proofs.Reading {𝓁} use eight-each, many-bits
+from Rattle.compression_codecs.crate.proofs.Snappy {𝓁} use never
+from Rattle.compression_codecs.crate.proofs.Speaking {𝓁} use enough
+from Rattle.compression_codecs.crate.proofs.Writing {𝓁} use bits-join
+from Rattle.compression_codecs.specs.Deflate use Right
+from Rattle.compression_codecs.specs.Gzip use Rows, ahead, all_bits, bits_in, rows_now, sum, symbol_from, symbol_in, turned
+from Rattle.compression_codecs.specs.Snappy use on_some
+from Rattle.compression_codecs.specs.Zlib use room
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from RattleGenerated.Prelude use Some
+from native.Bits use two-pow-le-two-pow
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, length-append, replicate, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The bits that a symbol took are enough to find it.
+symbol-cut : (rows : Rows) (index : ℕ) (bits : List ℕ) (symbol : ℕ) (left : List ℕ) → symbol_from rows index bits ≡ some (symbol, left) → (used : List ℕ) × (bits ≡ used ++ left) × (symbol_from rows index used ≡ some (symbol, []))
+symbol-cut [] _ _ _ _ is = absurd (never is)
+symbol-cut (_ ∷ _) _ [] _ _ is = absurd (never is)
+symbol-cut (row ∷ rows) index (bit ∷ bits) symbol left is = by (ltb (index * 2 + bit) (length row)) refl (symbol-cut rows (index * 2 + bit - length row) bits symbol left) (get_elem? row (index * 2 + bit)) refl is
+  where
+    Whole : List ℕ → Type 0
+    Whole used = symbol_from (row ∷ rows) index (bit ∷ used) ≡ some (symbol, [])
+    by : (inside : Bool) → ltb (index * 2 + bit) (length row) ≡ inside
+      → (symbol_from rows (index * 2 + bit - length row) bits ≡ some (symbol, left) → (used : List ℕ) × (bits ≡ used ++ left) × (symbol_from rows (index * 2 + bit - length row) used ≡ some (symbol, [])))
+      → (found : Option ℕ) → get_elem? row (index * 2 + bit) ≡ found
+      → cond inside (on_some found (λ symbol. some (symbol, bits))) (symbol_from rows (index * 2 + bit - length row) bits) ≡ some (symbol, left)
+      → (used : List ℕ) × (bit ∷ bits ≡ used ++ left) × (symbol_from (row ∷ rows) index used ≡ some (symbol, []))
+    by true _ _ none _ is = absurd (never is)
+    by true inside _ (some it) there is =
+      ( bit ∷ [], ap (λ it. bit ∷ it) (let it : bits ≡ left = grind only is in it)
+      , (λ i. cond (inside i) (on_some (there i) (λ symbol. some (symbol, []))) (symbol_from rows (index * 2 + bit - length row) [])) ∙ ap (λ n. some (n, [])) (let it : it ≡ symbol = grind only is in it) )
+    by false inside later found _ is =
+      let (used, split, small) = later is in
+      ( bit ∷ used, ap (λ it. bit ∷ it) split
+      , ap (λ it. cond it (on_some (get_elem? row (index * 2 + bit)) (λ symbol. some (symbol, used))) (symbol_from rows (index * 2 + bit - length row) used)) inside ∙ small )
+
+first-bits : (few many v : ℕ) → few ≤ many → take few (bits_in many v) ≡ bits_in few v
+first-bits zero _ _ _ = refl
+first-bits (suc _) zero _ less = absurd (omega less)
+first-bits (suc few) (suc many) v less = ap (λ it. v % 2 ∷ it) (first-bits few many (v / 2) (omega less))
+
+two-bytes : (v : ℕ) → v < 65536 → all_bits (v % 256 ∷ (v / 256 % 256 ∷ [])) ≡ bits_in 16 v
+two-bytes v small = ap (λ it. bits_in 8 (v % 256) ++ it) (no-more (bits_in 8 (v / 256 % 256))) ∙ bits-join 8 (v % 256) 8 (v / 256 % 256) omega ∙ ap (bits_in 16) (let it : v % 256 + v / 256 % 256 * 256 ≡ v = omega small in it)
+
+pub stood : (rows : Rows) (value width symbol : ℕ) (left : List ℕ) → value < 65536 → symbol_in rows (bits_in 16 value) ≡ some (symbol, left) → length left + width ≡ 16 → symbol_in rows (bits_in width value) ≡ some (symbol, [])
+stood rows value width symbol left small is long =
+  let (used, split, enough) = symbol-cut rows 0 (bits_in 16 value) symbol left is in
+  let size : length used ≡ width = omega (ap length split, length-append used left, many-bits 16 value, long) in
+  let same : used ≡ bits_in width value = sym (take-whole used width (omega size)) ∙ sym (take-before used left width (omega size)) ∙ ap (take width) (sym split) ∙ first-bits width 16 value (omega long) in
+  subst (λ it. symbol_in rows it ≡ some (symbol, [])) same enough
+
+pub right-none : (rows : Rows) (count : ℕ) → Right rows (replicate count (0, 0))
+unfolding Right
+right-none rows count symbol entry is more = absurd (let it = only-same count symbol (0, 0) entry is in omega (ap (λ it. it.1) it, more))
+
+inside : {A : Type 0} (list : List A) (place : ℕ) (it : A) {found : A} → get_elem? (set list place it) place ≡ some found → place < length list
+inside [] _ _ is = absurd (never is)
+inside (_ ∷ _) zero _ _ = omega
+inside (_ ∷ rest) (suc place) it is = (let less = inside rest place it is in omega less)
+
+set-here : {A : Type 0} (list : List A) (place : ℕ) (it : A) → place < length list → get_elem? (set list place it) place ≡ some it
+set-here [] _ _ less = absurd (omega less)
+set-here (_ ∷ _) zero _ _ = refl
+set-here (_ ∷ rest) (suc place) it less = set-here rest place it (omega less)
+
+pub right-set : (rows : Rows) (entries : List (ℕ × ℕ)) (place bits width : ℕ) → width ≤ 15 → bits < 2 ^ width → symbol_in rows (bits_in width bits) ≡ some (place, []) → Right rows entries → Right rows (set entries place (bits, width))
+unfolding Right
+right-set rows entries place bits width few small stands before symbol entry is more = by (eqb symbol place) refl
+  where
+    by : (same : Bool) → eqb symbol place ≡ same → (entry.1 ≤ 15) × (entry.0 < 2 ^ entry.1) × (symbol_in rows (bits_in entry.1 entry.0) ≡ some (symbol, []))
+    by true same = (let one : place ≡ symbol = grind only same in let two : (bits, width) ≡ entry = (let it : some (bits, width) ≡ some entry = sym (set-here entries place (bits, width) (inside entries place (bits, width) (ap (get_elem? (set entries place (bits, width))) one ∙ is))) ∙ ap (get_elem? (set entries place (bits, width))) one ∙ is in grind only it) in
+      subst (λ it. (it.1 ≤ 15) × (it.0 < 2 ^ it.1) × (symbol_in rows (bits_in it.1 it.0) ≡ some (symbol, []))) two (few, small, subst (λ n. symbol_in rows (bits_in width bits) ≡ some (n, [])) one stands))
+    by false same = (let other : ¬ (symbol ≡ place) = grind only same in before symbol entry (sym (set-other entries place symbol (bits, width) (λ same. other (sym same))) ∙ is) more)
+
+pub widths-stands-returns : needs.widths-stands-returns-goal {𝓁}
+widths-stands-returns known stood-so = elim known.match-symbol.branch [
+    inl way ↦ elim way.after-if-found-symbol.branch [
+        inl good ↦
+          let value = known.args.value in let new = known.borrow-symbol.new in let rows = rows_now known.args.codes.now in
+          let bytes : ahead known.new-bits.result ≡ bits_in 16 value = known.new-bits.ensures.value ∙ ap all_bits known.to_le_bytes-bytes.ensures.value ∙ two-bytes value (omega known.ranges.value) in
+          let found : symbol_in rows (bits_in 16 value) ≡ some (known.args.symbol, ahead new) =
+                ap (symbol_in rows) (sym bytes) ∙ sym known.symbol.ensures.value ∙ ap (λ it. elim it as (λ _. Option (ℕ × List ℕ)) [ some it ↦ some (it, ahead new) | none ↦ none ]) way.in-Some.is ∙ ap (λ n. some (n, ahead new)) good.if-found-symbol.is in
+          let long : length (ahead new) ≡ new.left + 8 * (length new.input.now - new.pos) = length-append (bits_in new.left new.word) (all_bits (drop new.pos new.input.now)) ∙ (λ i. many-bits new.left new.word i + eight-each (drop new.pos new.input.now) i) ∙ ap (λ n. new.left + 8 * n) (long-drop new.input.now new.pos) in
+          ( omega known.if-width-gt15.is
+          , stood rows value known.args.width known.args.symbol (ahead new) (omega known.ranges.value) found (omega (long, good.if-len-eq16.is, good.len-then-len-le2.ensures.value)) )
+      | inr bad ↦ absurd (grind only (stood-so, way.value-is, bad.value-is))
+      ]
+  | inr way ↦ absurd (grind only (stood-so, way.value-is))
+  ]
+
+counts-room : (counts : List ℕ) (i start count total : ℕ) → get_elem? counts i ≡ Some count → start + sum (drop i counts) ≤ total → start + count + sum (drop (suc i) counts) ≤ total
+counts-room counts i start count total is room = omega (ap sum (opens counts i is), room)
+
+pub widths-impl-Table-new-loop-width-init : needs.widths-impl-Table-new-loop-width-init-goal {𝓁}
+widths-impl-Table-new-loop-width-init known =
+  let rows = rows_now known.in_ok-codes.field-0 in
+  ( omega, let all = known.ranges-value-field-0.codes-invariant.full in omega all, omega (known.vec!from_elem-entries.ensures.len, known.vec!len.ensures.value), subst (Right rows) (let it : replicate known.vec!len.result (0, 0) ≡ known.vec!from_elem-entries.result = grind (auto, with_exact_clones) in it) (right-none rows known.vec!len.result) )
+
+pub widths-impl-Table-new-overflow_add-end : needs.widths-impl-Table-new-overflow_add-end-goal {𝓁}
+widths-impl-Table-new-overflow_add-end known =
+  let codes = known.in_ok-codes.field-0 in let (_, room, _, _) = known.loop-width.invariant in
+  let less = counts-room codes.counts known.loop-width.width known.loop-width.place known.element-codes-counts.value (length codes.symbols) known.element-codes-counts.is room in
+  omega (less, known.ranges-value-field-0.codes-invariant.few, known.wide_words.address_space)
+
+pub widths-impl-Table-new-loop-place-init : needs.widths-impl-Table-new-loop-place-init-goal {𝓁}
+widths-impl-Table-new-loop-place-init known =
+  let codes = known.in_ok-codes.field-0 in let (_, room, long, right) = known.loop-width.invariant in
+  let less = counts-room codes.counts known.loop-width.width known.loop-width.place known.element-codes-counts.value (length codes.symbols) known.element-codes-counts.is room in
+  let next : suc known.loop-width.width ≡ known.width.result = omega known.width.is in
+  ( omega known.width.is, omega (known.width.is, known.loop-width-test.is), omega known.end.is
+  , subst (λ n. known.end.result + sum (drop n codes.counts) ≤ length codes.symbols) next (omega (less, known.end.is)), long, right )
+
+pub widths-impl-Table-new-cast-bits-2 : needs.widths-impl-Table-new-cast-bits-2-goal {𝓁}
+widths-impl-Table-new-cast-bits-2 known =
+  let most : 2 ^ known.width.result ≤ 2 ^ 16 = two-pow-le-two-pow known.width.result 16 (omega known.loop-place.invariant.1) in omega only (known.turned.ensures.small, most)
+
+pub widths-impl-Table-new-loop-place-preserved : needs.widths-impl-Table-new-loop-place-preserved-goal {𝓁}
+widths-impl-Table-new-loop-place-preserved known =
+  let (some-width, few, inside, room, long, right) = known.loop-place.invariant in let rows = rows_now known.in_ok-codes.field-0 in
+  let made : set known.loop-place.entries known.symbol.result (known.bits.result, known.width.result) ≡ known.borrow-deref_mut.new = grind auto in
+  let (small-width, stands) = known.stands.ensures.value known.if-not-stands.is in
+  ( some-width, few, omega (known.place.is, known.loop-place-test.is), room, grind (auto, made, long)
+  , subst (Right rows) made (right-set rows known.loop-place.entries known.symbol.result known.bits.result known.width.result few (omega only (known.turned.ensures.small, known.bits.is)) stands right) )

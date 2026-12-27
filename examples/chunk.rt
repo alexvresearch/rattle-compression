@@ -1,4 +1,4 @@
-use pages::{Descriptor, Format, Reader};
+use compression::pages::{Descriptor, Format, Reader};
 
 fn main() {
     // A column of hourly temperatures, one byte per sample. Its directory

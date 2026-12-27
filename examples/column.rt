@@ -1,4 +1,5 @@
-use codecs::hybrid;
+use compression::zstd;
+use compression::hybrid;
 
 fn main() {
     // A nullable column stores only the present values, in row order.

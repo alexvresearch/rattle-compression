@@ -1,0 +1,170 @@
+//! Finding bytes that came before.
+
+use crate::bits::{log2, power};
+use crate::fit::small;
+use crate::sequences::offsets;
+
+ghost { from Prim.Native.Nat use ◌≤◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from std.Path use ◌≡◌ };
+
+/// Literals, and then bytes from an earlier place. The offset is a distance
+/// and three more, or the number of a recent distance.
+#[derive(Drop)]
+pub(crate) struct Step {
+    pub(crate) literals: u32,
+    pub(crate) matched: u32,
+    pub(crate) offset: u32,
+}
+
+/// A match and how much it is worth.
+#[derive(Clone, Copy)]
+struct Match {
+    size: usize,
+    offset: usize,
+    worth: usize,
+}
+
+/// The last place of each hash, and for each place the one before with the
+/// same hash. Both count from one, and zero is none.
+#[derive(Drop)]
+pub(crate) struct Places {
+    last: Vec<u32>,
+    before: Vec<u32>,
+    /// All places below this one are in the lists.
+    next: usize,
+    bits: usize,
+    pub(crate) window: usize,
+    pub(crate) recent: (usize, usize, usize),
+    tries: usize,
+    lazy: bool,
+    ghost few_bits: { (10 ≤ bits) × (bits ≤ 17) },
+    ghost few: { (10 ≤ window) × (window ≤ 23) },
+}
+
+/// How many bytes from both places on are the same, up to `end`.
+#[inline(always)]
+fn same(input: &[u8], at: usize, pos: usize, end: usize) -> usize {
+    if at > pos || end > input.len() { return 0; }
+    let mut n = 0usize;
+    while pos.saturating_add(n) < end && input[at + n] == input[pos + n] { n += 1; }
+    n
+}
+
+/// What a match saves, against what its offset costs.
+#[inline(always)]
+fn worth(size: usize, offset: usize) -> usize { (size.min(0x10_0000) * 4 + 64).saturating_sub(log2(offset.max(1))) }
+
+impl Places {
+    pub(crate) fn new(size: usize, level: u32) -> Places {
+        let most = if level < 3 { 19 } else if level < 7 { 21 } else { 22 };
+        let window = (log2(size.max(1)) + 1).max(10).min(most);
+        let bits = window.min(if level < 3 { 16 } else { 17 });
+        let tries = if level < 2 { 2 } else if level < 4 { 4 } else { power((level.min(9) - 2) as usize) };
+        Places { last: vec![0; power(bits)], before: vec![0; power(window)], next: 0, bits, window, recent: (1, 4, 8), tries, lazy: level > 2 }
+    }
+
+    #[inline(always)]
+    fn slot(&self, input: &[u8], pos: usize) -> usize {
+        let Some(four) = input.get(pos..pos.saturating_add(4)) else { return 0; };
+        if four.len() < 4 { return 0; }
+        let word = u32::from_le_bytes([four[0], four[1], four[2], four[3]]);
+        (word.wrapping_mul(0x9e37_79b1) >> (32 - self.bits) as u32) as usize
+    }
+
+    /// Put all places below this one in the lists.
+    #[inline(always)]
+    fn fill(&mut self, input: &[u8], pos: usize) {
+        while self.next < pos {
+            let slot = self.slot(input, self.next);
+            let place = self.next % power(self.window);
+            if let Some(last) = self.last.get_mut(slot) {
+                if let Some(before) = self.before.get_mut(place) { *before = *last; }
+                *last = small(self.next + 1);
+            }
+            self.next += 1;
+        }
+    }
+
+    #[inline(always)]
+    fn again(&self, input: &[u8], pos: usize, end: usize, distance: usize, number: usize, best: Match) -> Match {
+        if distance == 0 || distance > pos || distance >= power(self.window) { return best; }
+        let size = same(input, pos - distance, pos, end);
+        let worth = worth(size, number);
+        if size >= 3 && worth > best.worth { Match { size, offset: number, worth } } else { best }
+    }
+
+    /// The match that is worth the most from this place on.
+    #[inline(always)]
+    fn best(&mut self, input: &[u8], pos: usize, end: usize, fresh: bool) -> Match {
+        let mut best = Match { size: 0, offset: 1, worth: 0 };
+        self.fill(input, pos);
+        let (a, b, c) = self.recent;
+        if fresh {
+            best = self.again(input, pos, end, b, 1, best);
+            best = self.again(input, pos, end, c, 2, best);
+            best = self.again(input, pos, end, a.saturating_sub(1), 3, best);
+        } else {
+            best = self.again(input, pos, end, a, 1, best);
+            best = self.again(input, pos, end, b, 2, best);
+            best = self.again(input, pos, end, c, 3, best);
+        }
+        let mut next = match self.last.get(self.slot(input, pos)) { Some(it) => *it as usize, None => 0 };
+        let mut left = self.tries;
+        let most = power(self.window);
+        while left > 0 && next != 0 && next <= pos && pos - (next - 1) < most {
+            let at = next - 1;
+            // Only a longer match can be worth more.
+            if pos.saturating_add(best.size) >= end || end > input.len() { break; }
+            if input[at + best.size] == input[pos + best.size] {
+                let size = same(input, at, pos, end);
+                let offset = pos - at + 3;
+                let worth = worth(size, offset);
+                // A short match from far away costs more than its literals.
+                let pays = size.min(100) * 5 > log2(offset) + 8;
+                if size >= 4 && pays && worth > best.worth { best = Match { size, offset, worth }; }
+            }
+            next = match self.before.get(at % most) { Some(it) => *it as usize, None => 0 };
+            left -= 1;
+        }
+        best
+    }
+
+    fn went(&mut self, offset: usize, literals: usize) -> Option<()>
+        ensures { elim result [ Some _ ↦ Some self.new.recent | None ↦ None ] ≡ specs.offsets_after (self.old.recent.0, self.old.recent.1, self.old.recent.2) offset literals }
+    {
+        self.recent = offsets(self.recent, offset, literals)?;
+        Some(())
+    }
+
+    /// The bytes that no match covers, and the matches.
+    pub(crate) fn steps(&mut self, input: &[u8], start: usize, end: usize) -> Option<(Vec<u8>, Vec<Step>)> {
+        if end > input.len() { return None; }
+        let mut literals = Vec::new();
+        let mut steps = Vec::new();
+        let mut anchor = start;
+        let mut pos = start;
+        while pos.saturating_add(4) <= end {
+            let mut found = self.best(input, pos, end, pos == anchor);
+            if found.size < 3 {
+                pos = pos.saturating_add(if self.lazy { 1 } else { pos.saturating_sub(anchor) / 256 + 1 });
+                continue;
+            }
+            // One byte later there may be a better one.
+            while self.lazy && pos.saturating_add(5) <= end {
+                let later = self.best(input, pos.saturating_add(1), end, false);
+                if later.worth <= found.worth.saturating_add(4) { break; }
+                found = later;
+                pos = pos.saturating_add(1);
+            }
+            let plain = input.get(anchor..pos)?;
+            literals.extend_from_slice(plain);
+            steps.push(Step { literals: small(plain.len()), matched: small(found.size), offset: small(found.offset) });
+            self.went(found.offset, plain.len())?;
+            pos = pos.saturating_add(found.size.max(1));
+            anchor = pos;
+        }
+        literals.extend_from_slice(input.get(anchor..end)?);
+        Some((literals, steps))
+    }
+}

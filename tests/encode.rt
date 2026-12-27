@@ -1,5 +1,6 @@
-use codecs::{gzip, snappy};
-use pages::{Decoder, Encoder, Error, Format, Page, Reader};
+use compression::{lz4, zstd};
+use compression::{gzip, snappy};
+use compression::pages::{Decoder, Encoder, Error, Format, Page, Reader};
 
 // Each encoded page can stand alone, including a zero-byte page. Check
 // the wire bytes independently of the format stored in the returned page.
@@ -77,16 +78,13 @@ fn retry() {
 // Exercise both sides of the codec limits without allocating gigabytes.
 fn preflight() {
     let snappy_max = u32::MAX as usize;
-    let zstd_max = 512 * 1024 * 1024;
     let mut writer = Encoder::new(usize::MAX, usize::MAX);
     let Ok(()) = writer.check(Format::Gzip, usize::MAX) else { panic!(); };
     let Ok(()) = writer.check(Format::Lz4Block, usize::MAX) else { panic!(); };
     let Ok(()) = writer.check(Format::Lz4Frame, usize::MAX) else { panic!(); };
     let Ok(()) = writer.check(Format::Snappy, snappy_max) else { panic!(); };
-    let Ok(()) = writer.check(Format::Zstd, zstd_max) else { panic!(); };
+    let Ok(()) = writer.check(Format::Zstd, usize::MAX) else { panic!(); };
     let Err(Error::InvalidPage(i)) = writer.check(Format::Snappy, snappy_max + 1) else { panic!(); };
-    assert_eq!(i, 0);
-    let Err(Error::InvalidPage(i)) = writer.check(Format::Zstd, zstd_max + 1) else { panic!(); };
     assert_eq!(i, 0);
     assert_eq!(writer.remaining(), usize::MAX);
     assert_eq!(writer.position(), 0);

@@ -1,0 +1,403 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.compression_zstd.crate.given {𝓁} as goal
+use Rattle.compression_zstd.specs as specs
+from RattleGenerated.Prelude use ⊤
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌^◌, ◌≤◌, ◌<◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, replicate, take
+from std.Bool use Bool, cond, false
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+abbrev pub bits-number : goal.bits-number-given {0}
+bits-number = record {
+  loop-i = λ now. (now.i ≤ length now.bytes.now) × (now.word < 2 ^ (8 * now.i)) × (now.word ≡ of_little_endian (take now.i now.bytes.now));
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub checksum-rounds : goal.checksum-rounds-given {0}
+checksum-rounds = record {
+  loop-rest = λ now. (steps : ℕ) × (length now.rest.now ≤ steps)
+    × (specs.rounds (length now.bytes.now) specs.lanes now.bytes.now ≡ specs.rounds steps (now.a, now.b, now.c, now.d) now.rest.now);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub checksum-tail : goal.checksum-tail-given {0}
+checksum-tail = record {
+  loop-rest = λ now. (steps : ℕ) × (length now.rest.now ≤ steps)
+    × (specs.tail (length now.bytes.now) now.args.sum now.bytes.now ≡ specs.tail steps now.sum now.rest.now);
+  loop-rest-2 = λ now. specs.tail (length now.bytes.now) now.args.sum now.bytes.now ≡ specs.add_bytes now.sum now.rest.now;
+  loop-rest-measure = λ now. length now.rest;
+  loop-rest-2-measure = λ now. length now.rest;
+}
+
+abbrev pub decode-blocks : goal.decode-blocks-given {0}
+decode-blocks = record {
+  loop-source = λ now. (now.start ≤ length now.out.old) × (length now.out.old ≤ now.end) × (length now.source.old.rest.now ≤ length now.args.source.old.rest.now)
+    × ((steps : ℕ) × (length now.source.old.rest.now ≤ steps)
+      × (specs.chunks_in (length now.args.source.old.rest.now) now.args.source.old.rest.now specs.fresh now.args.out.old now.start now.window now.end
+        ≡ specs.chunks_in steps now.source.old.rest.now (specs.past_now now.history) now.out.old now.start now.window now.end));
+  loop-source-measure = λ now. length now.source.rest.now;
+}
+
+abbrev pub decode-decode_within : goal.decode-decode_within-given {0}
+decode-decode_within = record {
+  loop-source = λ now. (length now.out ≤ now.limit) × ((steps : ℕ) × (length now.source.rest.now ≤ steps)
+    × (specs.frames_in (length now.input.now) now.input.now false [] now.limit ≡ specs.frames_in steps now.source.rest.now now.found now.out now.limit));
+  loop-source-measure = λ now. length now.source.rest.now;
+}
+
+abbrev pub out-impl-Bits-low : goal.out-impl-Bits-low-given {0}
+out-impl-Bits-low = record {
+  loop-left = λ now. (now.all < 2 ^ now.left) × (now.left < 25) × ((more : List ℕ) × (now.out.old ≡ now.args.out.old ++ more)
+    × ((rest : ℕ) → specs.written more now.all now.left rest
+        ≡ now.args.self.old.word + 2 ^ now.args.self.old.used * (now.value % 2 ^ now.width + 2 ^ now.width * rest)));
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub fse-ranks : goal.fse-ranks-given {0}
+fse-ranks = record {
+  loop-rest = λ now. record {
+    total : now.total + specs.total_of now.rest.now ≡ specs.total_of now.codes.now;
+    present : now.present + specs.present_of now.rest.now ≡ specs.present_of now.codes.now;
+    out : now.out ++ map specs.slots_of now.rest.now ≡ map specs.slots_of now.codes.now;
+    fits : (now.total ≤ now.size) × (now.present ≤ now.total);
+  };
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub fse-set_lows : goal.fse-set_lows-given {0}
+fse-set_lows = record {
+  loop-rest = λ now. record {
+    room : (specs.lows_in now.rest.now ≤ now.limit) × (now.limit ≤ length now.table.old);
+    long : length now.table.old ≡ length now.args.table.old;
+    symbols : now.symbol + length now.rest.now ≡ length now.codes.now;
+    same : specs.lows_set now.codes.now 0 (length now.args.table.old) now.args.table.old ≡ specs.lows_set now.rest.now now.symbol now.limit now.table.old;
+  };
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub fse-order : goal.fse-order-given {0}
+fse-order = record {
+  loop-rest = λ now. (now.symbol + length now.rest.now ≡ length now.codes.now)
+    × (now.out ++ specs.order_of now.rest.now now.symbol ≡ specs.order_of now.codes.now 0);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub fse-walk : goal.fse-walk-given {0}
+fse-walk = record {
+  loop-left = λ now. record {
+    inside : now.place < now.size;
+    long : length now.table.old ≡ now.size;
+    same : specs.walked (2 ^ now.log) (2 ^ now.log) now.limit 0 now.order.now now.args.table.old ≡ specs.walked now.left (2 ^ now.log) now.limit now.place now.rest.now now.table.old;
+  };
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub fse-states : goal.fse-states-given {0}
+fse-states = record {
+  loop-rest = λ now. (length now.ranks ≡ length now.args.ranks)
+    × (specs.states_of now.log now.table.now now.args.ranks ≡ specs.on_some (specs.states_of now.log now.rest.now now.ranks) (λ more. some (now.out ++ more)));
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub fse-zeros : goal.fse-zeros-given {0}
+fse-zeros = record {
+  loop-codes = λ now. record {
+    input : now.fields.old.input ≡ now.args.fields.old.input;
+    long : length now.args.codes.old ≤ length now.codes.old;
+    exact : (steps : ℕ) × (now.highest < length now.codes.old + steps)
+      × (specs.zeros_at (now.highest + 1) now.args.fields.old.input.now now.highest now.args.codes.old now.args.fields.old.pos
+        ≡ specs.zeros_at steps now.args.fields.old.input.now now.highest now.codes.old now.fields.old.pos);
+  };
+  loop-codes-measure = λ now. now.highest - length now.codes;
+}
+
+abbrev pub fse-impl-Fse-parse : goal.fse-impl-Fse-parse-given {0}
+fse-impl-Fse-parse = record {
+  loop-left = λ now. record {
+    few : now.left ≤ 512;
+    input : now.fields.input ≡ now.input;
+    exact : (steps : ℕ) × (now.highest < length now.codes + steps)
+      × (specs.table_in now.input.now now.highest now.most ≡ specs.on_some (specs.codes_at steps now.input.now now.highest now.left now.codes now.fields.pos) (λ codes.
+          specs.on_some (specs.table_of codes.0 now.log) (λ table. some (table, (codes.1 + 7) / 8))));
+  };
+  loop-left-measure = λ now. now.highest + 1 - length now.codes;
+}
+
+abbrev pub huffman-weights_with : goal.huffman-weights_with-given {0}
+huffman-weights_with = record {
+  loop-left = λ now. (now.bits.input ≡ now.input)
+    × (specs.weights_with (now.fse.now.log, now.fse.now.states) now.input.now ≡ specs.weights_from now.left now.fse.now.states now.input.now now.current now.other now.bits.end now.weights);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub huffman-nibbles : goal.huffman-nibbles-given {0}
+huffman-nibbles = record {
+  loop-i = λ now. (now.i ≤ now.count) × (now.weights ≡ take now.i (specs.nibbles now.packed.now));
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub huffman-occupied : goal.huffman-occupied-given {0}
+huffman-occupied = record {
+  loop-rest = λ now. (now.sum < 2048) × (now.sum + specs.regions now.rest.now ≡ specs.regions now.weights.now)
+    × (specs.all_low now.rest.now ≡ specs.all_low now.weights.now);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub huffman-fill : goal.huffman-fill-given {0}
+huffman-fill = record {
+  loop-left = λ now. now.codes.old ++ replicate now.left (now.symbol, now.width) ≡ now.args.codes.old ++ replicate now.count (now.symbol, now.width);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub huffman-row : goal.huffman-row-given {0}
+huffman-row = record {
+  loop-rest = λ now. (now.symbol + length now.rest.now ≡ length now.weights.now)
+    × (now.codes.old ++ specs.row_of now.rest.now now.symbol now.rank now.width ≡ now.args.codes.old ++ specs.row_of now.weights.now 0 now.rank now.width);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub huffman-impl-Huffman-with : goal.huffman-impl-Huffman-with-given {0}
+huffman-impl-Huffman-with = record {
+  loop-rank = λ now. (2 ≤ now.rank) × (now.rank ≤ now.depth + 1)
+    × (now.codes ++ specs.rows_of (now.depth + 1 - now.rank) now.weights.now now.rank now.depth
+      ≡ specs.row_of now.weights.now 0 1 now.depth ++ specs.rows_of (now.depth - 1) now.weights.now 2 now.depth)
+    × (2 ≤ length (specs.row_of now.weights.now 0 1 now.depth));
+  loop-rank-measure = λ now. now.depth + 1 - now.rank;
+}
+
+abbrev pub huffman-impl-Huffman-stream : goal.huffman-impl-Huffman-stream-given {0}
+huffman-impl-Huffman-stream = record {
+  loop-left = λ now. (now.left ≤ now.n) × (length now.out.old + now.left ≡ length now.args.out.old + now.n) × (now.bits.input ≡ now.input)
+    × (specs.stream_from (now.self.now.depth, now.self.now.codes) now.input.now now.n now.args.out.old
+      ≡ specs.symbols_from now.left (now.self.now.depth, now.self.now.codes) now.input.now now.bits.end now.out.old);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub huffman-impl-Huffman-decode : goal.huffman-impl-Huffman-decode-given {0}
+huffman-impl-Huffman-decode = record {
+  loop-i = λ now. (now.i ≤ 3) × (now.pos ≤ length now.input.now) × (length now.out ≡ now.i * now.segment)
+    × (specs.streams_from 3 (now.self.now.depth, now.self.now.codes) now.input.now now.segment 0 6 []
+      ≡ specs.streams_from (3 - now.i) (now.self.now.depth, now.self.now.codes) now.input.now now.segment now.i now.pos now.out);
+  loop-i-measure = λ now. 3 - now.i;
+}
+
+abbrev pub sequences-copy : goal.sequences-copy-given {0}
+sequences-copy = record {
+  loop-remaining = λ now. (length now.out.old + now.remaining ≡ length now.args.out.old + now.len) × (now.remaining ≤ now.len)
+    × (now.out.old ≡ take (length now.out.old) (specs.copied now.offset now.len now.args.out.old))
+    × (0 < now.remaining → (rounds : ℕ) × (1 ≤ rounds) × (length now.out.old ≡ now.base + rounds * now.offset));
+  loop-remaining-measure = λ now. now.remaining;
+}
+
+abbrev pub sequences-sequences : goal.sequences-sequences-given {0}
+sequences-sequences = record {
+  loop-left = λ now. (now.bits.input ≡ now.input) × (length now.args.out.old ≤ length now.out.old) × (length now.out.old ≤ now.place.now.limit)
+    × (specs.sequences_in (specs.three_now now.coding.now) now.count now.input.now now.place.now.start now.place.now.window now.place.now.limit now.args.recent now.args.literals.now now.args.out.old
+      ≡ specs.on_some (specs.steps_from now.left (specs.coding_now now.coding.now) now.input.now now.place.now.start now.place.now.window now.place.now.limit
+          now.turn now.recent now.bits.end now.pending.rest.now now.out.old)
+        (λ last. cond (eqb last.1 0) (cond (ltb (now.place.now.limit - length last.3) (length last.2)) none (some (last.0, last.3 ++ last.2))) none));
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub encode-stored : goal.encode-stored-given {0}
+encode-stored = record {
+  loop-rest = λ now. (done : List ℕ) × (body : List ℕ) × (now.input.now ≡ done ++ now.rest.now) × (now.out ≡ specs.stored_start (length now.input.now) ++ body)
+    × ((steps : ℕ) (tail : List ℕ) → length (body ++ tail) ≤ steps → (less : ℕ) × (length tail ≤ less)
+      × (specs.chunks_in steps (body ++ tail) specs.fresh [] 0 131072 (length now.input.now) ≡ specs.chunks_in less tail specs.fresh done 0 131072 (length now.input.now)));
+  loop-rest-measure = λ now. length now.rest;
+}
+
+-- ---- Why the writer ends
+
+abbrev pub encode-number : goal.encode-number-given {0}
+encode-number = record {
+  loop-left = λ now. ⊤;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub encode-counts_of : goal.encode-counts_of-given {0}
+encode-counts_of = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.symbols - now.i;
+}
+
+abbrev pub encode-different : goal.encode-different-given {0}
+encode-different = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.counts - now.i;
+}
+
+abbrev pub encode-coded_literals : goal.encode-coded_literals-given {0}
+encode-coded_literals = record {
+  loop-left = λ now. ⊤;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub encode-cost : goal.encode-cost-given {0}
+encode-cost = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.counts - now.i;
+}
+
+abbrev pub encode-stream_for : goal.encode-stream_for-given {0}
+encode-stream_for = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.counts - now.i;
+}
+
+abbrev pub encode-write_sequences : goal.encode-write_sequences-given {0}
+encode-write_sequences = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.n - now.i;
+  loop-i-2 = λ now. ⊤;
+  loop-i-2-measure = λ now. now.i;
+}
+
+abbrev pub encode-frame : goal.encode-frame-given {0}
+encode-frame = record {
+  loop-end = λ now. ⊤;
+  loop-end-measure = λ now. length now.input - now.start;
+}
+
+abbrev pub encode-packed : goal.encode-packed-given {0}
+encode-packed = record {
+  loop-after = λ now. ⊤;
+  loop-after-measure = λ now. length now.rest;
+}
+
+abbrev pub fit-order : goal.fit-order-given {0}
+fit-order = record {
+  loop-symbol = λ now. ⊤;
+  loop-symbol-measure = λ now. length now.counts - now.symbol;
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub fit-depths : goal.fit-depths-given {0}
+fit-depths = record {
+  loop-rounds = λ now. ⊤;
+  loop-rounds-measure = λ now. now.rounds;
+  loop-picked = λ now. ⊤;
+  loop-picked-measure = λ now. 2 - now.picked;
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub fit-lengths : goal.fit-lengths-given {0}
+fit-lengths = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.order - now.i;
+  loop-i-2 = λ now. ⊤;
+  loop-i-2-measure = λ now. length now.order - now.i;
+  loop-used = λ now. ⊤;
+  loop-used-measure = λ now. length now.order - now.i;
+  loop-used-then-i-len = λ now. ⊤;
+  loop-used-then-i-len-measure = λ now. 11 - now.length;
+  loop-i-3 = λ now. ⊤;
+  loop-i-3-measure = λ now. now.i;
+  loop-length = λ now. ⊤;
+  loop-length-measure = λ now. now.length;
+  loop-i-4 = λ now. ⊤;
+  loop-i-4-measure = λ now. length now.order - now.i;
+}
+
+abbrev pub fit-impl-Codes-new : goal.fit-impl-Codes-new-given {0}
+fit-impl-Codes-new = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.lengths - now.i;
+  loop-i-2 = λ now. ⊤;
+  loop-i-2-measure = λ now. length now.lengths - now.i;
+  loop-rank = λ now. ⊤;
+  loop-rank-measure = λ now. now.depth - now.rank;
+  loop-i-3 = λ now. ⊤;
+  loop-i-3-measure = λ now. length now.weights - now.i;
+}
+
+abbrev pub fit-impl-Codes-stream : goal.fit-impl-Codes-stream-given {0}
+fit-impl-Codes-stream = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub fit-describe : goal.fit-describe-given {0}
+fit-describe = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.weights - now.i;
+}
+
+abbrev pub fit-packed : goal.fit-packed-given {0}
+fit-packed = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.weights - now.i;
+  loop-i-2 = λ now. ⊤;
+  loop-i-2-measure = λ now. now.i;
+}
+
+abbrev pub fit-fitted : goal.fit-fitted-given {0}
+fit-fitted = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.counts - now.i;
+  loop-i-2 = λ now. ⊤;
+  loop-i-2-measure = λ now. length now.counts - now.i;
+  loop-given = λ now. ⊤;
+  loop-given-measure = λ now. now.tries;
+  loop-i-then-tries-gt0 = λ now. ⊤;
+  loop-i-then-tries-gt0-measure = λ now. length now.slots - now.i;
+  loop-i-3 = λ now. ⊤;
+  loop-i-3-measure = λ now. length now.slots - now.i;
+  loop-end = λ now. ⊤;
+  loop-end-measure = λ now. now.end;
+}
+
+abbrev pub fit-impl-Coder-of : goal.fit-impl-Coder-of-given {0}
+fit-impl-Coder-of = record {
+  loop-symbol = λ now. ⊤;
+  loop-symbol-measure = λ now. 256 - now.symbol;
+  loop-state = λ now. ⊤;
+  loop-state-measure = λ now. now.size - now.state;
+}
+
+abbrev pub fit-zeros : goal.fit-zeros-given {0}
+fit-zeros = record {
+  loop-codes = λ now. ⊤;
+  loop-codes-measure = λ now. length now.codes - now.n;
+}
+
+abbrev pub fit-write_counts : goal.fit-write_counts-given {0}
+fit-write_counts = record {
+  loop-left = λ now. ⊤;
+  loop-left-measure = λ now. length now.counts.codes - now.i;
+  loop-run = λ now. ⊤;
+  loop-run-measure = λ now. now.run;
+}
+
+abbrev pub search-same : goal.search-same-given {0}
+search-same = record {
+  loop-pos = λ now. ⊤;
+  loop-pos-measure = λ now. now.end - now.n;
+}
+
+abbrev pub search-impl-Places-fill : goal.search-impl-Places-fill-given {0}
+search-impl-Places-fill = record {
+  loop-self = λ now. ⊤;
+  loop-self-measure = λ now. now.pos - now.self.next;
+}
+
+abbrev pub search-impl-Places-best : goal.search-impl-Places-best-given {0}
+search-impl-Places-best = record {
+  loop-left = λ now. ⊤;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub search-impl-Places-steps : goal.search-impl-Places-steps-given {0}
+search-impl-Places-steps = record {
+  loop-pos = λ now. ⊤;
+  loop-pos-measure = λ now. now.end - now.pos;
+  loop-self = λ now. now.pos-initial ≤ now.pos;
+  loop-self-measure = λ now. now.end - now.pos;
+}

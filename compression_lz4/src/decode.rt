@@ -1,0 +1,256 @@
+use crate::{word, MAGIC, STORED};
+use crate::checksum::checksum;
+
+ghost { from native.List use length, take, drop };
+ghost { from std.Path use ◌≡◌ };
+ghost { from Prim.Native.Nat use ℕ, ◌*◌ };
+ghost { from native.Bool use eqb, ltb };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from std.Bool use Bool, cond, false, true };
+ghost { from std.List use List, [], ◌++◌, ◌∷◌ };
+
+#[derive(Drop)]
+struct Cursor<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Cursor<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]>
+        ensures bytes {
+            elim result [
+              Some part ↦ (n ≤ length self.old.rest.now) ×
+                (length part.now ≡ n) × (part.now ≡ take n self.old.rest.now) ×
+                (self.new.rest.now ≡ drop n self.old.rest.now)
+            | None ↦ (length self.old.rest.now < n) ×
+                (self.new.rest.now ≡ self.old.rest.now)
+            ]
+        }
+        ensures exact { elim result [ Some part ↦ specs.taken n self.old.rest.now ≡ Some (part.now, self.new.rest.now) | None ↦ specs.taken n self.old.rest.now ≡ None ] }
+    {
+        if n > self.rest.len() { return None; }
+        let (data, rest) = self.rest.split_at(n);
+        self.rest = rest;
+        Some(data)
+    }
+
+    fn byte(&mut self) -> Option<u8>
+        ensures shorter { length self.new.rest.now ≤ length self.old.rest.now }
+        ensures read { (it : _) → result ≡ Some it → self.old.rest.now ≡ it ∷ self.new.rest.now }
+        ensures exact { result ≡ None → self.old.rest.now ≡ [] }
+    {
+        Some(self.take(1)?[0])
+    }
+
+    fn number(&mut self) -> Option<u32>
+        ensures shorter { length self.new.rest.now ≤ length self.old.rest.now }
+        ensures read { (it : _) → result ≡ Some it → self.old.rest.now ≡ specs.bits_of 4 it ++ self.new.rest.now }
+        ensures exact { elim result [ Some it ↦ specs.word_in self.old.rest.now ≡ Some (it, self.new.rest.now) | None ↦ specs.word_in self.old.rest.now ≡ None ] }
+    {
+        Some(word(self.take(4)?, 0))
+    }
+
+    /// Bytes to add up. The first that isn't 255 is the last.
+    fn sum(&mut self) -> Option<usize>
+        ensures shorter { length self.new.rest.now ≤ length self.old.rest.now }
+        ensures read { (it : _) → result ≡ Some it → self.old.rest.now ≡ specs.summands it ++ self.new.rest.now }
+        ensures exact {
+            elim result [ Some it ↦ specs.sum_in self.old.rest.now ≡ Some (it, self.new.rest.now) | None ↦ (it : _) → specs.sum_in self.old.rest.now ≡ Some it → 2 ^ usize_bits ≤ it.0 ]
+        }
+    {
+        let mut len = 0usize;
+        loop {
+            let more = self.byte()?;
+            len = len.checked_add(more as usize)?;
+            if more != 255 { return Some(len); }
+        }
+    }
+
+    /// The length that a half of the token begins.
+    fn length(&mut self, field: u8) -> Option<usize>
+        requires field { field ≤ 15 }
+        ensures shorter { length self.new.rest.now ≤ length self.old.rest.now }
+        ensures read { (it : _) → result ≡ Some it → (field ≡ specs.in_token it) × (self.old.rest.now ≡ specs.length_bytes it ++ self.new.rest.now) }
+        ensures exact {
+            elim result [ Some it ↦ specs.length_in field self.old.rest.now ≡ Some (it, self.new.rest.now) | None ↦ (it : _) → specs.length_in field self.old.rest.now ≡ Some it → 2 ^ usize_bits ≤ it.0 ]
+        }
+    {
+        if field < 15 { return Some(field as usize); }
+        self.sum()?.checked_add(15)
+    }
+}
+
+/// Add `len` bytes, each the one that is `offset` before it.
+fn copy(out: &mut Vec<u8>, offset: usize, len: usize)
+    requires offset { (1 ≤ offset) × (offset ≤ length out.old) }
+    ensures { out.new ≡ specs.copied offset len out.old }
+{
+    // Doubling the available prefix also handles overlapping runs.
+    let base = out.len() - offset;
+    let mut remaining = len;
+    while remaining != 0 {
+        let n = remaining.min(out.len() - base);
+        out.extend_from_within(base..base + n);
+        remaining -= n;
+    }
+}
+
+/// Decode one block after what `out` holds. A match may reach back to
+/// `history`. Grow only for bytes actually decoded.
+fn expand(input: &[u8], out: &mut Vec<u8>, history: usize, limit: usize) -> Option<()>
+    requires started { history ≤ length out.old }
+    requires room { length out.old ≤ limit }
+    ensures grown { result ≡ Some tt → (length out.old ≤ length out.new) × (length out.new ≤ limit) }
+    ensures read { result ≡ Some tt → specs.IsBlock history out.old input.now out.new }
+    ensures exact { specs.block_out history limit out.old input.now ≡ elim result [ Some _ ↦ Some out.new | None ↦ None ] }
+{
+    let mut src = Cursor { rest: input };
+    let mut last_match = None;
+    loop {
+        let token = src.byte()?;
+        let literals = src.length(token / 16)?;
+        if literals > limit - out.len() { return None; }
+        let bytes = src.take(literals)?;
+        out.extend_from_slice(bytes);
+        if src.rest.is_empty() {
+            if let Some(start) = last_match {
+                if literals < 5 || out.len() - start < 12 { return None; }
+            }
+            return Some(());
+        }
+        let back = src.take(2)?;
+        let offset = u16::from_le_bytes([back[0], back[1]]) as usize;
+        let more = src.length(token % 16)?;
+        let len = more.checked_add(4)?;
+        if offset == 0 || offset > out.len() - history || len > limit - out.len() {
+            return None;
+        }
+        last_match = Some(out.len());
+        copy(out, offset, len);
+    }
+}
+
+/// Decode a block of known size. Malformed input or another size returns None.
+pub fn decode_block(input: &[u8], expected: usize) -> Option<Vec<u8>>
+    ensures size { (it : _) → result ≡ Some it → length it ≡ expected }
+    ensures read { (it : _) → result ≡ Some it → specs.IsBlock 0 [] input.now it }
+    ensures exact { result ≡ specs.block_read expected input.now }
+{
+    if expected > input.len().saturating_mul(255) { return None; }
+    let mut out = Vec::new();
+    expand(input, &mut out, 0, expected)?;
+    if out.len() == expected { Some(out) } else { None }
+}
+
+fn max_of(code: u8) -> Option<usize>
+    ensures { result ≡ specs.max_of code }
+{
+    match code {
+        0x40 => Some(65536),
+        0x50 => Some(262144),
+        0x60 => Some(1048576),
+        0x70 => Some(4194304),
+        _ => None,
+    }
+}
+
+fn on(flags: u8, bit: u8) -> bool
+    requires bit { 1 ≤ bit }
+    ensures { result ≡ specs.on flags bit }
+{
+    flags / bit % 2 == 1
+}
+
+/// The flags of a frame and the most bytes in a block of it.
+fn header(src: &mut Cursor<'_>, expected: usize) -> Option<(u8, usize)>
+    ensures read {
+        (flags max : _) → result ≡ Some (flags, max) → specs.IsFlags flags
+          × ((code : ℕ) × (specs.max_of code ≡ Some max) × (src.old.rest.now ≡ specs.header_bytes flags code expected ++ src.new.rest.now))
+    }
+    ensures exact { elim result [ Some it ↦ specs.header_in expected src.old.rest.now ≡ Some (it, src.new.rest.now) | None ↦ specs.header_in expected src.old.rest.now ≡ None ] }
+{
+    if src.number()? != MAGIC || src.rest.is_empty() { return None; }
+    let flags = src.rest[0];
+    // Require version 1, zero reserved bits and no external dictionary.
+    if flags / 64 != 1 || flags % 4 != 0 { return None; }
+    let sized = on(flags, 8);
+    let fields = src.take(if sized { 10 } else { 2 })?;
+    if sized && fields[2..] != (expected as u64).to_le_bytes() { return None; }
+    if src.byte()? != (checksum(fields) / 256 % 256) as u8 { return None; }
+    Some((flags, max_of(fields[1])?))
+}
+
+/// Read one block of a frame, or false at the end mark.
+fn chunk(src: &mut Cursor<'_>, out: &mut Vec<u8>, flags: u8, max: usize, expected: usize) -> Option<bool>
+    requires room { length out.old ≤ expected }
+    ensures room { (it : _) → result ≡ Some it → length out.new ≤ expected }
+    ensures more {
+        result ≡ Some true → (stored : Bool) × (body : List ℕ)
+          × (src.old.rest.now ≡ specs.chunk_bytes (specs.on flags 16) (stored, body, out.new) ++ src.new.rest.now)
+          × specs.GoodChunk (specs.on flags 32) max out.old (stored, body, out.new)
+    }
+    ensures done { result ≡ Some false → (src.old.rest.now ≡ specs.bits_of 4 0 ++ src.new.rest.now) × (out.new ≡ out.old) }
+    ensures exact {
+        specs.chunk_in flags max expected out.old src.old.rest.now
+          ≡ elim result [ Some more ↦ Some (cond more (Some out.new) None, src.new.rest.now) | None ↦ None ]
+    }
+{
+    let tag = src.number()?;
+    if tag == 0 { return Some(false); }
+    let size = (tag % STORED) as usize;
+    if size > max { return None; }
+    let block = src.take(size)?;
+    if on(flags, 16) && src.number()? != checksum(block) { return None; }
+    if tag >= STORED {
+        if size > expected - out.len() { return None; }
+        out.extend_from_slice(block);
+    } else {
+        let history = if on(flags, 32) { out.len() } else { 0 };
+        let limit = if max < expected - out.len() { out.len() + max } else { expected };
+        expand(block, out, history, limit)?;
+    }
+    Some(true)
+}
+
+/// Read a whole frame. With `any`, up to `expected` bytes will do.
+fn frame(input: &[u8], expected: usize, any: bool) -> Option<Vec<u8>>
+    ensures size { (it : _) → result ≡ Some it → any ≡ false → length it ≡ expected }
+    ensures read { (it : _) → result ≡ Some it → any ≡ false → specs.IsFrame input.now it }
+    ensures exact { result ≡ specs.frame_by any input.now expected }
+{
+    if expected > input.len().saturating_mul(255) { return None; }
+    let mut src = Cursor { rest: input };
+    let (flags, max) = header(&mut src, expected)?;
+    let mut out = Vec::new();
+    while chunk(&mut src, &mut out, flags, max, expected)? {}
+    if on(flags, 4) && src.number()? != checksum(&out) { return None; }
+    if src.rest.is_empty() && (any || out.len() == expected) { Some(out) } else { None }
+}
+
+/// Decode a frame of known size. Malformed input, a wrong checksum, an
+/// external dictionary or another size returns None.
+pub fn decode_frame(input: &[u8], expected: usize) -> Option<Vec<u8>>
+    ensures size { (it : _) → result ≡ Some it → length it ≡ expected }
+    ensures read { (it : _) → result ≡ Some it → specs.IsFrame input.now it }
+    ensures exact { result ≡ specs.frame_out input.now expected }
+{
+    frame(input, expected, false)
+}
+
+/// The size that a frame's header gives for its content, if it gives one.
+fn declared(input: &[u8]) -> Option<usize>
+    ensures { result ≡ specs.declared input.now }
+{
+    if input.len() < 14 || !on(input[4], 8) { return None; }
+    Some(u64::from_le_bytes([input[6], input[7], input[8], input[9], input[10], input[11], input[12], input[13]]) as usize)
+}
+
+/// Decode a frame with at most `limit` bytes of content. No frame can hold
+/// more than 255 times its own size.
+pub fn decode_frame_within(input: &[u8], limit: usize) -> Option<Vec<u8>>
+    ensures { result ≡ specs.frame_within limit input.now }
+{
+    match declared(input) {
+        Some(size) => if size > limit { None } else { frame(input, size, false) },
+        None => frame(input, limit.min(input.len().saturating_mul(255)), true),
+    }
+}

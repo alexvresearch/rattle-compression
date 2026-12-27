@@ -1,0 +1,152 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Writing {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.compression_codecs.crate.needs use widths-turned-returns-clause-bits-goal, widths-turned-returns-clause-small-goal, deflate-bucket-cast-result-2-goal, deflate-bucket-returns-clause-few-goal, deflate-bucket-returns-clause-step-goal
+from Rattle.compression_codecs.crate.needs use deflate-impl-Writer-low-loop-left-init-goal, deflate-impl-Writer-low-loop-left-preserved-goal
+from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use joined, no-more
+from Rattle.compression_codecs.crate.proofs.Reading {𝓁} use many-bits
+from Rattle.compression_codecs.crate.proofs.Snappy {𝓁} use never
+from Rattle.compression_codecs.specs use Steps, Wrote, all_bits, bits_in, high_bits, joins, number_bits, on_some, small_steps, step_in
+from Rattle.compression_codecs.types use deflate-Writer
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use Some
+from native.Bits use two-pow-le-two-pow, two-pow-pos
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, length, length-append, replicate, take
+from native.Nat use div-div-eq-div-mul, div-lt_iff_lt-mul, mod-eq_of_lt, mul-le-mul_right, pow-add
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Bits
+
+pub bits-join : (a v b w : ℕ) → v < 2 ^ a → bits_in a v ++ bits_in b w ≡ bits_in (a + b) (v + w * 2 ^ a)
+bits-join zero v b w small = (λ i. bits_in ((let it : b ≡ 0 + b = omega in it) i) ((let it : w ≡ v + w * 1 = omega small in it) i))
+bits-join (suc a) v b w small =
+  let part = w * 2 ^ a in let twice : w * 2 ^ suc a ≡ 2 * part = ap (λ n. w * n) (let it : 2 ^ suc a ≡ 2 * 2 ^ a = omega in it) ∙ double w (2 ^ a) in let half : v / 2 < 2 ^ a = omega small in
+  (λ i. (let it : v % 2 ≡ (v + w * 2 ^ suc a) % 2 = omega twice in it) i ∷ (bits-join a (v / 2) b w half ∙ ap (bits_in (a + b)) (let it : v / 2 + part ≡ (v + w * 2 ^ suc a) / 2 = omega twice in it)) i)
+    ∙ ap (λ n. bits_in n (v + w * 2 ^ suc a)) (let it : suc (a + b) ≡ suc a + b = omega in it)
+  where
+    double : (w p : ℕ) → w * (2 * p) ≡ 2 * (w * p)
+    double w p = grind
+
+pub number-back : (count v : ℕ) (rest : List ℕ) → v < 2 ^ count → number_bits count (bits_in count v ++ rest) ≡ some (v, rest)
+number-back zero v rest small = ap (λ n. some (n, rest)) (omega small)
+number-back (suc count) v rest small =
+  ap (λ it. on_some it (λ more. some (v % 2 + 2 * more.0, more.1))) (number-back count (v / 2) rest (omega small)) ∙ ap (λ n. some (n, rest)) (let it : v % 2 + 2 * (v / 2) ≡ v = omega in it)
+
+mirror : (v back : ℕ) → ((place : ℕ) → place < 16 → back / 2 ^ place % 2 ≡ v / 2 ^ (16 - 1 - place) % 2) → (count : ℕ) → count ≤ 16 → bits_in count (back / 2 ^ (16 - count)) ≡ high_bits count v
+mirror _ _ _ zero _ = refl
+mirror v back each (suc count) few =
+  let place = 16 - suc count in
+  let head : back / 2 ^ place % 2 ≡ v / 2 ^ count % 2 = each place (omega few) ∙ ap (λ n. v / 2 ^ n % 2) (let it : 16 - 1 - place ≡ count = omega few in it) in
+  let next : back / 2 ^ place / 2 ≡ back / 2 ^ (16 - count) = div-div-eq-div-mul back (2 ^ place) 2 ∙ ap (λ n. back / n) (sym (pow-add 2 place 1) ∙ ap (λ n. 2 ^ n) (let it : place + 1 ≡ 16 - count = omega few in it)) in
+  (λ i. head i ∷ (ap (bits_in count) next ∙ mirror v back each count (omega few)) i)
+
+pub widths-turned-returns-clause-bits : widths-turned-returns-clause-bits-goal {𝓁}
+widths-turned-returns-clause-bits known = mirror known.args.value known.reverse_bits.result known.reverse_bits.ensures.value known.args.width known.requires.1
+
+pub widths-turned-returns-clause-small : widths-turned-returns-clause-small-goal {𝓁}
+widths-turned-returns-clause-small known =
+  let width = known.args.width in
+  let whole : 2 ^ 16 ≡ 2 ^ width * 2 ^ (16 - width) = ap (λ n. 2 ^ n) (let it : 16 ≡ width + (16 - width) = omega known.requires.1 in it) ∙ pow-add 2 width (16 - width) in
+  below-part known.reverse_bits.result (2 ^ width) (2 ^ (16 - width)) (two-pow-pos (16 - width)) (subst (λ n. known.reverse_bits.result < n) whole known.reverse_bits.range)
+  where
+    below-part : (n p q : ℕ) → 0 < q → n < p * q → n / q < p
+    below-part n p q some-there less = grind (div-lt_iff_lt-mul, some-there, less)
+
+-- ---- Steps
+
+spans : (most : ℕ) (steps : Steps) (i : ℕ) (it : ℕ × ℕ) → joins most steps ≡ true → get_elem? steps i ≡ Some it
+  → (length steps ≤ i + 1 → most < it.0 + 2 ^ it.1) × ((next : ℕ × ℕ) → get_elem? steps (i + 1) ≡ Some next → next.0 ≤ it.0 + 2 ^ it.1)
+spans _ [] _ _ _ is = absurd (never is)
+spans most (step ∷ []) zero it all is = ((λ _. grind only (all, is)), (λ _ none-there. absurd (never none-there)))
+spans most (step ∷ []) (suc _) _ _ is = absurd (never is)
+spans most (step ∷ (next ∷ steps)) zero it all is = ((λ short. absurd (omega short)), (λ after there. grind only (all, is, there)))
+spans most (step ∷ (next ∷ steps)) (suc i) it all is =
+  let (last, more) = spans most (next ∷ steps) i it (grind only all) is in ((λ short. last (omega short)), (λ after there. more after (ap (get_elem? (step ∷ (next ∷ steps))) (let it : suc (i + 1) ≡ suc i + 1 = omega in it) ∙ there)))
+
+few-more : (steps : Steps) (i : ℕ) (it : ℕ × ℕ) → small_steps steps ≡ true → get_elem? steps i ≡ Some it → it.1 ≤ 13
+few-more [] _ _ _ is = absurd (never is)
+few-more (step ∷ steps) zero it all is = grind only (all, is)
+few-more (step ∷ steps) (suc i) it all is = few-more steps i it (grind only all) is
+
+pub deflate-bucket-cast-result-2 : deflate-bucket-cast-result-2-goal {𝓁}
+deflate-bucket-cast-result-2 known = let it = few-more known.args.steps.now known.loop-i.i known.element-steps.value known.requires.small known.element-steps.is in omega it
+
+pub deflate-bucket-returns-clause-few : deflate-bucket-returns-clause-few-goal {𝓁}
+deflate-bucket-returns-clause-few known =
+  let step = known.element-steps.value in let least = known.loop-i.invariant.2 step known.element-steps.is in
+  let less : known.args.value < step.0 + 2 ^ step.1 = elim known.not-then-i-len.branch [
+      inl way ↦ (let it = (spans known.args.most known.args.steps.now known.loop-i.i step known.requires.joins known.element-steps.is).0 (omega (way.if-i-len.is, known.len.ensures.value)) in omega (it, known.requires.most))
+    | inr way ↦ (let it = (spans known.args.most known.args.steps.now known.loop-i.i step known.requires.joins known.element-steps.is).1 way.element-steps.value way.element-steps.is in omega (it, way.if-steps-value.is))
+    ] in
+  (few-more known.args.steps.now known.loop-i.i step known.requires.small known.element-steps.is, omega (less, least))
+
+pub deflate-bucket-returns-clause-step : deflate-bucket-returns-clause-step-goal {𝓁}
+deflate-bucket-returns-clause-step known rest =
+  let step = known.element-steps.value in let least = known.loop-i.invariant.2 step known.element-steps.is in
+  let less : known.args.value < step.0 + 2 ^ step.1 = elim known.not-then-i-len.branch [
+      inl way ↦ (let it = (spans known.args.most known.args.steps.now known.loop-i.i step known.requires.joins known.element-steps.is).0 (omega (way.if-i-len.is, known.len.ensures.value)) in omega (it, known.requires.most))
+    | inr way ↦ (let it = (spans known.args.most known.args.steps.now known.loop-i.i step known.requires.joins known.element-steps.is).1 way.element-steps.value way.element-steps.is in omega (it, way.if-steps-value.is))
+    ] in
+  let bits = bits_in step.1 (known.args.value - step.0) ++ rest in
+  ap (λ it. on_some it (λ step. on_some (number_bits step.1 bits) (λ more. some (step.0 + more.0, more.1)))) known.element-steps.is
+    ∙ ap (λ it. on_some it (λ more. some (step.0 + more.0, more.1))) (number-back step.1 (known.args.value - step.0) rest (omega (less, least)))
+    ∙ ap (λ n. some (n, rest)) (let it : step.0 + (known.args.value - step.0) ≡ known.args.value = omega least in it)
+
+-- ---- The writer
+
+pub below-power : (word low p q : ℕ) → word < p → low < q → word + low * p < p * q
+below-power word low p q one two =
+  let room : (low + 1) * p ≤ q * p = mul-le-mul_right p (let it : low + 1 ≤ q = omega two in it) in
+  let same : (low + 1) * p ≡ low * p + p = grind in
+  let turned : q * p ≡ p * q = grind in
+  omega only (one, room, same, turned)
+
+pub all-joined : (a b : List ℕ) → all_bits (a ++ b) ≡ all_bits a ++ all_bits b
+all-joined [] _ = refl
+all-joined (byte ∷ a) b = ap (λ it. bits_in 8 byte ++ it) (all-joined a b) ∙ sym (joined (bits_in 8 byte) (all_bits a) (all_bits b))
+
+pub deflate-impl-Writer-low-loop-left-init : deflate-impl-Writer-low-loop-left-init-goal {𝓁}
+deflate-impl-Writer-low-loop-left-init known =
+  let word = known.args.self.old.word in let used = known.args.self.old.used in let width = known.args.width in let value = known.args.value in
+  let partial : used < 8 = known.ranges.self-invariant.partial in let small : word < 2 ^ used = known.ranges.self-invariant.small in
+  let whole : 2 ^ (used + width) ≡ 2 ^ used * 2 ^ width = pow-add 2 used width in
+  let under : word + value * 2 ^ used < 2 ^ used * 2 ^ width = below-power word value (2 ^ used) (2 ^ width) small known.requires.1 in
+  let most : 2 ^ (used + width) ≤ 16777216 = two-pow-le-two-pow (used + width) 24 (omega (partial, known.requires.0)) in
+  let shifted : value * 2 ^ used % 4294967296 ≡ value * 2 ^ used = mod-eq_of_lt (omega only (under, whole, most)) in
+  let all-is : known.all.result ≡ word + value * 2 ^ used = known.all.is ∙ ap (λ it. word + it) shifted in
+  let left-is : 2 ^ known.left.result ≡ 2 ^ used * 2 ^ width = ap (λ it. 2 ^ it) known.left.is ∙ whole in
+  ( subst (λ it. known.all.result < it) (sym left-is) (subst (λ it. it < 2 ^ used * 2 ^ width) (sym all-is) under)
+  , omega (known.left.is, partial, known.requires.0)
+  , ([], sym (no-more known.args.self.old.«data»), (λ i. bits_in (known.left.is i) (all-is i)) ∙ sym (bits-join used word width value small)) )
+
+pub deflate-impl-Writer-low-loop-left-preserved : deflate-impl-Writer-low-loop-left-preserved-goal {𝓁}
+deflate-impl-Writer-low-loop-left-preserved known =
+  let (small, few, (more, data-is, same)) = known.loop-left.invariant in let all = known.loop-left.all in let left = known.loop-left.left in let byte = all % 256 in
+  let whole : 2 ^ left ≡ 2 ^ (left - 8) * 256 = ap (λ it. 2 ^ it) (let it : left ≡ left - 8 + 8 = omega (known.loop-left-test.is) in it) ∙ pow-add 2 (left - 8) 8 in
+  let split : bits_in 8 byte ++ bits_in (left - 8) (all / 256) ≡ bits_in left all =
+        bits-join 8 byte (left - 8) (all / 256) omega ∙ (λ i. bits_in ((let it : 8 + (left - 8) ≡ left = omega known.loop-left-test.is in it) i) ((let it : byte + all / 256 * 256 ≡ all = omega in it) i)) in
+  ( subst (λ it. known.all-2.result < 2 ^ it) (sym known.left-2.is) (subst (λ it. it < 2 ^ (left - 8)) (sym known.all-2.is) (let it : all / 256 < 2 ^ (left - 8) = omega (small, whole) in it))
+  , omega (known.left-2.is, few)
+  , ( more ++ [ byte ], known.push.ensures.value ∙ ap (λ it. it ++ [ byte ]) data-is ∙ joined known.args.self.old.«data» more [ byte ]
+    , (λ i. all-joined more [ byte ] i ++ bits_in (known.left-2.is i) (known.all-2.is i)) ∙ joined (all_bits more) (all_bits [ byte ]) (bits_in (left - 8) (all / 256)) ∙ ap (λ it. all_bits more ++ it) split ∙ same ) )
+
+-- What is not a whole byte yet, filled with zeros.
+pub filled : (used word : ℕ) → used < 8 → word < 2 ^ used → (pad : List ℕ) × (length pad < 8) × (all_bits (cond (eqb used 0) [] (word ∷ [])) ≡ bits_in used word ++ pad)
+filled used word partial small = by (eqb used 0) refl
+  where
+    by : (empty : Bool) → eqb used 0 ≡ empty → (pad : List ℕ) × (length pad < 8) × (all_bits (cond empty [] (word ∷ [])) ≡ bits_in used word ++ pad)
+    by true is = ([], omega, (λ i. bits_in ((let it : 0 ≡ used = grind only is in it) i) word ++ []))
+    by false is = (let long = many-bits (8 - used) 0 in
+      (bits_in (8 - used) 0, omega (long, (let it : 0 < used = grind only is in it)), (λ i. bits_in ((let it : 8 ≡ used + (8 - used) = omega partial in it) i) ((let it : word ≡ word + 0 * 2 ^ used = omega in it) i)) ∙ sym (bits-join used word (8 - used) 0 small)))
+
+pub wrote-on : (a b c : deflate-Writer) (x y : List ℕ) → Wrote a b x → Wrote b c y → Wrote a c (x ++ y)
+wrote-on a b c x y (more, data-is, same) (next, next-is, then-same) =
+  ( more ++ next, next-is ∙ ap (λ it. it ++ next) data-is ∙ joined a.«data» more next
+  , ap (λ it. it ++ bits_in c.used c.word) (all-joined more next) ∙ joined (all_bits more) (all_bits next) (bits_in c.used c.word) ∙ ap (λ it. all_bits more ++ it) then-same
+      ∙ sym (joined (all_bits more) (bits_in b.used b.word) y) ∙ ap (λ it. it ++ y) same ∙ joined (bits_in a.used a.word) x y )

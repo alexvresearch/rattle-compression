@@ -1,0 +1,14 @@
+pub mod Snappy
+pub mod Gzip
+pub mod Deflate
+pub mod Zlib
+pub mod Frames
+pub mod Hybrid
+
+pub from Rattle.compression_codecs.specs.Snappy use *
+unfoldable pub from Rattle.compression_codecs.specs.Snappy use Older
+pub from Rattle.compression_codecs.specs.Gzip use *
+pub from Rattle.compression_codecs.specs.Deflate use *
+pub from Rattle.compression_codecs.specs.Zlib use *
+pub from Rattle.compression_codecs.specs.Frames use *
+pub from Rattle.compression_codecs.specs.Hybrid use *

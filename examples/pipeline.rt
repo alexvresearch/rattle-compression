@@ -1,4 +1,4 @@
-use pages::{Decoder, Encoder, Format};
+use compression::pages::{Decoder, Encoder, Format};
 
 fn main() {
     let mut rows = Vec::new();

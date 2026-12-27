@@ -1,5 +1,6 @@
-use codecs::{gzip, snappy};
-use pages::{Decoder, Error, Format};
+use compression::{lz4, zstd};
+use compression::{gzip, snappy};
+use compression::pages::{Decoder, Error, Format};
 
 fn mixed_pages() {
     let mut d = Decoder::new(6, 10);

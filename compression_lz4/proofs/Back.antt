@@ -1,0 +1,411 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Back {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_xor, min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.compression_lz4.crate.needs use encode-encode_block-returns-clause-read-goal, encode-encode_block_at-returns-clause-read-goal, encode-frame-returns-clause-read-goal
+from Rattle.compression_lz4.crate.proofs.Blocks {𝓁} use encode-encode_block-returns-clause-format, encode-encode_block_at-returns-clause-format, joined, no-more
+from Rattle.compression_lz4.crate.proofs.Frames {𝓁} use encode-frame-returns-clause-format
+from Rattle.compression_lz4.crate.proofs.Reading {𝓁} use copied-long
+from Rattle.compression_lz4.crate.proofs.Steps {𝓁} use frame-is, good-copy, larger, with-length, within
+from Rattle.compression_lz4.specs use Again, Chunk, EndsWell, GoodChunk, GoodChunks, IsBlock, IsFrame, Piece, Reaches, after_piece, after_sum, block_after, block_out, block_read, checked_header, chunk_after, chunk_bytes, chunk_in, chunks_after, chunks_bytes, copied, copy_after, descriptor, end_of, ends_well, finished, frame_end, frame_out, header_bytes, header_in, in_token, last_copy, length_bytes, length_in, literal_bytes, literals_after, literals_then, low32, max_of, on, on_some, piece_bytes, pieces_bytes, plus, replayed, same_bytes, sum_in, summands, taken, word_in, xxh32, xxh_finish
+from RattleGenerated.Prelude use Some, ⊤
+from native.Bits use bit_xor-lt-two-pow
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_or, length, length-append, length-replicate, replicate, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What the writer makes, the reader takes.
+
+never : {A : Type 0} {it : A} → none ≡ some it → ⊥
+never is = grind only is
+
+no-such : true ≡ false → ⊥
+no-such is = grind only is
+
+not-same : (a b : ℕ) → (a ≡ b → ⊥) → eqb a b ≡ false
+not-same a b is = grind only is
+
+same-as : (a b : ℕ) → a ≡ b → eqb a b ≡ true
+same-as a b is = grind only is
+
+up-to : (a b : ℕ) → a ≤ b → leb a b ≡ true
+up-to a b is = grind only is
+
+past : (a b : ℕ) → b < a → leb a b ≡ false
+past a b is = grind only is
+
+-- ---- Parts from the front
+
+take-front : (a b : List ℕ) → take (length a) (a ++ b) ≡ a
+take-front [] _ = refl
+take-front (x ∷ a) b = ap (λ it. x ∷ it) (take-front a b)
+
+drop-front : (a b : List ℕ) → drop (length a) (a ++ b) ≡ b
+drop-front [] _ = refl
+drop-front (_ ∷ a) b = drop-front a b
+
+taken-front : (n : ℕ) (a b : List ℕ) → n ≡ length a → taken n (a ++ b) ≡ some (a, b)
+taken-front n a b is =
+  ap (λ n. taken n (a ++ b)) is
+    ∙ ap (λ it. cond it (some (take (length a) (a ++ b), drop (length a) (a ++ b))) none) (up-to (length a) (length (a ++ b)) (let it = length-append a b in omega it))
+    ∙ (λ i. some (take-front a b i, drop-front a b i))
+
+word-back : (n : ℕ) (rest : List ℕ) → n < 4294967296 → word_in (little_endian 4 n ++ rest) ≡ some (n, rest)
+word-back n rest small =
+  ap (λ it. on_some it (λ it. some (of_little_endian it.0, it.1))) (taken-front 4 (little_endian 4 n) rest refl)
+    ∙ ap (λ n. some (n, rest)) (let it : of_little_endian (little_endian 4 n) ≡ n = omega small in it)
+
+tail-short : (a b : List ℕ) → length b ≤ length (a ++ b)
+tail-short a b = let it = length-append a b in omega it
+
+-- ---- Lengths
+
+sum-back : (many last : ℕ) (rest : List ℕ) → last < 255 → sum_in ((replicate many 255 ++ [ last ]) ++ rest) ≡ some (many * 255 + last, rest)
+unfolding replicate
+sum-back zero last rest small = ap (λ it. cond it (plus 255 (sum_in rest)) (some (last, rest))) (not-same last 255 (λ is. omega (is, small))) ∙ ap (λ n. some (n, rest)) (let it : last ≡ 0 * 255 + last = omega in it)
+sum-back (suc many) last rest small = ap (plus 255) (sum-back many last rest small) ∙ ap (λ n. some (n, rest)) (let it : 255 + (many * 255 + last) ≡ suc many * 255 + last = omega in it)
+
+length-back : (n : ℕ) (rest : List ℕ) → length_in (in_token n) (length_bytes n ++ rest) ≡ some (n, rest)
+length-back n rest = by (ltb n 15) refl
+  where
+    by : (few : Bool) → ltb n 15 ≡ few → length_in (cond few n 15) (cond few [] (summands (n - 15)) ++ rest) ≡ some (n, rest)
+    by true is = ap (λ it. cond it (some (n, rest)) (plus 15 (sum_in rest))) is
+    by false is =
+      let many : 15 ≤ n = grind only is in
+      ap (plus 15) (sum-back ((n - 15) / 255) ((n - 15) % 255) rest omega) ∙ ap (λ n. some (n, rest)) (let it : 15 + ((n - 15) / 255 * 255 + (n - 15) % 255) ≡ n = omega many in it)
+
+length-long : (n : ℕ) → n ≤ 14 + 255 * length (length_bytes n)
+length-long n = by (ltb n 15) refl
+  where
+    by : (few : Bool) → ltb n 15 ≡ few → n ≤ 14 + 255 * length (cond few [] (summands (n - 15)))
+    by true is = let few : n < 15 = grind only is in omega few
+    by false is =
+      let ones : List ℕ = replicate ((n - 15) / 255) 255 in
+      let one = length-append ones [ (n - 15) % 255 ] in
+      let two = length-replicate ((n - 15) / 255) (let it : ℕ = 255 in it) in
+      omega (one, two)
+
+token-high : (n low : ℕ) → low < 16 → (in_token n * 16 + low) / 16 ≡ in_token n
+token-high n low small = omega small
+
+token-low : (n low : ℕ) → low < 16 → (in_token n * 16 + low) % 16 ≡ low
+token-low n low small = omega small
+
+token-small : (n : ℕ) → in_token n < 16
+token-small n = by (ltb n 15) refl
+  where
+    by : (few : Bool) → ltb n 15 ≡ few → cond few n 15 < 16
+    by true is = let few : n < 15 = grind only is in omega few
+    by false _ = omega
+
+-- ---- Blocks
+
+literals-back : (again : Again) (history limit low : ℕ) (last : Option ℕ) (out literals text : List ℕ) → low < 16 → length out + length literals ≤ limit
+  → literals_after again history limit (in_token (length literals) * 16 + low) last out (length_bytes (length literals) ++ (literals ++ text))
+    ≡ literals_then again history limit (in_token (length literals) * 16 + low) last out literals text
+literals-back again history limit low last out literals text small fits =
+  let size = length literals in
+  let token = in_token size * 16 + low in
+  with-length again history limit token last out (length_bytes size ++ (literals ++ text)) (literals ++ text) size
+      (ap (λ n. length_in n (length_bytes size ++ (literals ++ text))) (token-high size low small) ∙ length-back size (literals ++ text)) (omega fits)
+    ∙ ap (λ it. on_some it (λ it. literals_then again history limit token last out it.0 it.1)) (taken-front size literals text refl)
+
+copy-back : (again : Again) (history limit token offset more : ℕ) (out text : List ℕ) → token % 16 ≡ in_token more → 1 ≤ offset → offset < 65536 → history + offset ≤ length out → length out + (more + 4) ≤ limit
+  → copy_after again history limit token out (little_endian 2 offset ++ (length_bytes more ++ text)) ≡ again (some (length out)) (copied offset (more + 4) out) text
+copy-back again history limit token offset more out text low one small inside fits =
+  let back = little_endian 2 offset in
+  let is : of_little_endian back ≡ offset = omega small in
+  let fine : (eqb (of_little_endian back) 0 || (ltb (length out - history) (of_little_endian back) || ltb (limit - length out) (more + 4))) ≡ false =
+        ap (λ n. eqb n 0 || (ltb (length out - history) n || ltb (limit - length out) (more + 4))) is
+          ∙ (λ i. not-same offset 0 (λ is. omega (is, one)) i || (within (length out - history) offset (omega inside) i || within (limit - length out) (more + 4) (omega fits) i)) in
+  good-copy again history limit token more out (back ++ (length_bytes more ++ text)) back (length_bytes more ++ text) text (taken-front 2 back (length_bytes more ++ text) refl)
+      (ap (λ n. length_in n (length_bytes more ++ text)) low ∙ length-back more text) fine
+    ∙ ap (λ n. again (some (length out)) (copied n (more + 4) out) text) is
+
+-- The last copy so far, unless there is a later one.
+abbrev pub or-last : Option ℕ → Option ℕ → Option ℕ
+or-last last none = last
+or-last _ (some start) = some start
+
+or-none : (it : Option ℕ) → or-last none it ≡ it
+or-none none = refl
+or-none (some _) = refl
+
+settled : (last : Option ℕ) (a b : ℕ) (it : Option ℕ) → a ≡ b → or-last last (elim it [ none ↦ some a | some start ↦ some start ]) ≡ or-last (some b) it
+settled _ _ _ none is = ap some is
+settled _ _ _ (some _) _ = refl
+
+ends-back : (last : Option ℕ) (literals total : ℕ) → EndsWell last literals total → ends_well last literals total ≡ true
+ends-back none _ _ _ = refl
+ends-back (some start) literals total (five, twelve) = λ i. not (within literals 5 five i) && not (within (total - start) 12 (omega twelve) i)
+
+after-long : (out : List ℕ) (piece : Piece) → length (after_piece out piece) ≡ length out + length piece.0 + (piece.2 + 4)
+after-long out (literals, offset, more) = copied-long offset (more + 4) (out ++ literals) ∙ ap (λ n. n + (more + 4)) (length-append out literals)
+
+grows : (out : List ℕ) (pieces : List Piece) → length out ≤ length (replayed out pieces)
+grows _ [] = omega
+grows out (piece ∷ rest) = let one = after-long out piece in let two = grows (after_piece out piece) rest in omega (one, two)
+
+regroup : (a b c d e f : List ℕ) → (((a ++ b) ++ (c ++ d)) ++ e) ++ f ≡ a ++ (b ++ (c ++ (d ++ (e ++ f))))
+regroup a b c d e f = joined ((a ++ b) ++ (c ++ d)) e f ∙ joined (a ++ b) (c ++ d) (e ++ f) ∙ joined a b ((c ++ d) ++ (e ++ f)) ∙ ap (λ it. a ++ (b ++ it)) (joined c d (e ++ f))
+
+pub pieces-back : (steps history limit : ℕ) (last : Option ℕ) (out : List ℕ) (pieces : List Piece) (literals : List ℕ) (low : ℕ) → low < 16 → Reaches history out pieces
+  → EndsWell (or-last last (last_copy out pieces)) (length literals) (length (replayed out pieces ++ literals)) → length (replayed out pieces ++ literals) ≤ limit
+  → length (pieces_bytes pieces ++ literal_bytes low literals) ≤ steps
+  → block_after steps history limit last out (pieces_bytes pieces ++ literal_bytes low literals) ≡ some (replayed out pieces ++ literals)
+pieces-back zero _ _ _ _ [] _ _ _ _ _ _ short = absurd (omega short)
+pieces-back zero _ _ _ _ (_ ∷ _) _ _ _ _ _ _ short = absurd (omega short)
+pieces-back (suc steps) history limit last out [] literals low small _ ends fits _ =
+  let token = in_token (length literals) * 16 + low in
+  let again = block_after steps history limit in
+  ap (λ it. literals_after again history limit token last out (length_bytes (length literals) ++ it)) (sym (no-more literals))
+    ∙ literals-back again history limit low last out literals [] small (let it = length-append out literals in omega (it, fits))
+    ∙ ap (λ it. cond it (some (out ++ literals)) none) (ends-back last (length literals) (length (out ++ literals)) ends)
+pieces-back (suc steps) history limit last out ((part, offset, more) ∷ rest) literals low small ((one, below, inside), reaches) ends fits short =
+  let piece : Piece = (part, offset, more) in
+  let token = in_token (length part) * 16 + in_token more in
+  let again = block_after steps history limit in
+  let next = pieces_bytes rest ++ literal_bytes low literals in
+  let head = length_bytes (length part) in
+  let back = little_endian 2 offset in
+  let size = length_bytes more in
+  let same = regroup head part back size (pieces_bytes rest) (literal_bytes low literals) in
+  let long = after-long out piece in
+  let grown = grows (after_piece out piece) rest in
+  let total = length-append (replayed (after_piece out piece) rest) literals in
+  let joint = length-append out part in
+  let less : length next ≤ steps =
+        (let a = tail-short size next in let b = tail-short back (size ++ next) in let c = tail-short part (back ++ (size ++ next)) in let d = tail-short head (part ++ (back ++ (size ++ next))) in
+          let all = ap length same in omega (a, b, c, d, all, short)) in
+  ap (literals_after again history limit token last out) same
+    ∙ literals-back again history limit (in_token more) last out part (back ++ (size ++ next)) (token-small more) (omega (long, grown, total, fits))
+    ∙ copy-back again history limit token offset more (out ++ part) next (token-low (length part) (in_token more) (token-small more)) one below (omega (joint, inside)) (omega (joint, long, grown, total, fits))
+    ∙ pieces-back steps history limit (some (length (out ++ part))) (after_piece out piece) rest literals low small reaches
+        (subst (λ it. EndsWell it (length literals) (length (replayed (after_piece out piece) rest ++ literals))) (settled last (length out + length part) (length (out ++ part)) (last_copy (after_piece out piece) rest) (sym joint)) ends)
+        fits less
+
+-- A block stands for at most 255 times as many bytes.
+pieces-room : (out : List ℕ) (pieces : List Piece) → length (replayed out pieces) ≤ length out + 255 * length (pieces_bytes pieces)
+pieces-room _ [] = omega
+pieces-room out ((part, offset, more) ∷ rest) =
+  let piece : Piece = (part, offset, more) in
+  let more-long = length-long more in
+  let head = length_bytes (length part) in
+  let back = little_endian 2 offset in
+  let size = length_bytes more in
+  let one = length-append (literal_bytes (in_token more) part) (back ++ size) in
+  let two = length-append head part in
+  let three = length-append back size in
+  let four = length-append (piece_bytes piece) (pieces_bytes rest) in
+  let after = after-long out piece in
+  let later = pieces-room (after_piece out piece) rest in
+  omega (more-long, one, two, three, four, after, later)
+
+block-room : (history : ℕ) (before block after : List ℕ) → IsBlock history before block after → length after ≤ length before + 255 * length block
+block-room _ before block after (pieces, literals, low, _, block-is, _, after-is, _) =
+  let one = pieces-room before pieces in
+  let two = ap length block-is ∙ length-append (pieces_bytes pieces) (literal_bytes low literals) in
+  let three = length-append (length_bytes (length literals)) literals in
+  let four = ap length after-is ∙ length-append (replayed before pieces) literals in
+  omega (one, two, three, four)
+
+pub block-back : (history limit : ℕ) (before block after : List ℕ) → IsBlock history before block after → length after ≤ limit → block_out history limit before block ≡ some after
+block-back history limit before block after (pieces, literals, low, small, block-is, reaches, after-is, ends) fits =
+  let text = pieces_bytes pieces ++ literal_bytes low literals in
+  let whole = replayed before pieces ++ literals in
+  ap (block_out history limit before) block-is
+    ∙ pieces-back (length text) history limit none before pieces literals low small reaches
+        (subst (λ it. EndsWell it (length literals) (length whole)) (sym (or-none (last_copy before pieces))) (subst (λ it. EndsWell (last_copy before pieces) (length literals) (length it)) after-is ends))
+        (subst (λ it. length it ≤ limit) after-is fits) omega
+    ∙ ap some (sym after-is)
+
+pub written-block : (block out : List ℕ) → IsBlock 0 [] block out → block_read (length out) block ≡ some out
+written-block block out good =
+  ap (λ it. cond it none (on_some (block_out 0 (length out) [] block) (λ it. cond (eqb (length it) (length out)) (some it) none))) (within (255 * length block) (length out) (let it = block-room 0 [] block out good in omega it))
+    ∙ ap (λ it. on_some it (λ it. cond (eqb (length it) (length out)) (some it) none)) (block-back 0 (length out) [] block out good omega)
+    ∙ ap (λ it. cond it (some out) none) (same-as (length out) (length out) refl)
+
+-- ---- Checksums
+
+sum-small : (bytes : List ℕ) → xxh32 bytes < 4294967296
+unfolding xxh_finish
+sum-small bytes = small _
+  where
+    low : (n : ℕ) → low32 n < 2 ^ 32
+    low n = omega
+
+    small : (hash : ℕ) → xxh_finish hash < 4294967296
+    small hash =
+      let one = low32 (bit_xor hash (hash / 2 ^ 15) * 2246822519) in
+      let two = low32 (bit_xor one (one / 2 ^ 13) * 3266489917) in
+      bit_xor-lt-two-pow 32 two (two / 2 ^ 16) (low (bit_xor one (one / 2 ^ 13) * 3266489917)) (let it = low (bit_xor one (one / 2 ^ 13) * 3266489917) in omega it)
+
+sum-after : (summed : Bool) (body rest : List ℕ) → after_sum summed body (cond summed (little_endian 4 (xxh32 body)) [] ++ rest) ≡ some rest
+sum-after false _ _ = refl
+sum-after true body rest =
+  ap (λ it. on_some it (λ sum. cond (eqb sum.0 (xxh32 body)) (some sum.1) none)) (word-back (xxh32 body) rest (sum-small body))
+    ∙ ap (λ it. cond it (some rest) none) (same-as (xxh32 body) (xxh32 body) refl)
+
+-- ---- Blocks of a frame
+
+chunk-room : (independent : Bool) (max : ℕ) (before : List ℕ) (chunk : Chunk) → GoodChunk independent max before chunk → length chunk.2 ≤ length before + 255 * length chunk.1
+chunk-room _ _ before (true, body, after) (_, _, _, is) = let it = ap length is ∙ length-append before body in omega it
+chunk-room independent _ before (false, body, after) (_, _, _, is) = block-room (cond independent (length before) 0) before body after is
+
+block-grows : (history : ℕ) (before block after : List ℕ) → IsBlock history before block after → length before ≤ length after
+block-grows _ before _ _ (pieces, literals, _, _, _, _, after-is, _) = let one = grows before pieces in let two = ap length after-is ∙ length-append (replayed before pieces) literals in omega (one, two)
+
+chunk-grows : (independent : Bool) (max : ℕ) (before : List ℕ) (chunk : Chunk) → GoodChunk independent max before chunk → length before ≤ length chunk.2
+chunk-grows _ _ before (true, body, after) (_, _, _, is) = let it = ap length is ∙ length-append before body in omega it
+chunk-grows independent _ before (false, body, after) (_, _, _, is) = block-grows (cond independent (length before) 0) before body after is
+
+chunks-grow : (independent : Bool) (max : ℕ) (before : List ℕ) (chunks : List Chunk) → GoodChunks independent max before chunks → length before ≤ length (end_of before chunks)
+chunks-grow _ _ _ [] _ = omega
+chunks-grow independent max before (chunk ∷ rest) (good, more) = let one = chunk-grows independent max before chunk good in let two = chunks-grow independent max chunk.2 rest more in omega (one, two)
+
+chunk-long : (summed : Bool) (chunk : Chunk) → 4 + length chunk.1 ≤ length (chunk_bytes summed chunk)
+chunk-long summed (stored, body, _) =
+  let one = length-append (little_endian 4 (length body + cond stored 2147483648 0)) (body ++ cond summed (little_endian 4 (xxh32 body)) []) in
+  let two = length-append body (cond summed (little_endian 4 (xxh32 body)) []) in
+  omega (one, two)
+
+chunks-room : (summed independent : Bool) (max : ℕ) (before : List ℕ) (chunks : List Chunk) → GoodChunks independent max before chunks → length (end_of before chunks) ≤ length before + 255 * length (chunks_bytes summed chunks)
+chunks-room _ _ _ _ [] _ = omega
+chunks-room summed independent max before (chunk ∷ rest) (good, more) =
+  let one = chunk-room independent max before chunk good in
+  let two = chunks-room summed independent max chunk.2 rest more in
+  let three = chunk-long summed chunk in
+  let four = length-append (chunk_bytes summed chunk) (chunks_bytes summed rest) in
+  omega (one, two, three, four)
+
+chunk-body : (flags max expected tag : ℕ) (before body rest : List ℕ) (it : Option (Option (List ℕ) × List ℕ)) → tag < 4294967296 → 1 ≤ tag → tag % 2147483648 ≡ length body → length body ≤ max
+  → chunk_after flags max expected tag before body rest ≡ it
+  → chunk_in flags max expected before (little_endian 4 tag ++ (body ++ (cond (on flags 16) (little_endian 4 (xxh32 body)) [] ++ rest))) ≡ it
+chunk-body flags max expected tag before body rest it small some-tag size-is fits after =
+  let sums = cond (on flags 16) (little_endian 4 (xxh32 body)) [] in
+  let text = body ++ (sums ++ rest) in
+  let size = tag % 2147483648 in
+  ap (λ it. on_some it (λ tag. cond (eqb tag.0 0) (some (none, tag.1)) (cond (ltb max (tag.0 % 2147483648)) none (on_some (taken (tag.0 % 2147483648) tag.1) (λ block.
+        on_some (after_sum (on flags 16) block.0 block.1) (λ rest. chunk_after flags max expected tag.0 before block.0 rest)))))) (word-back tag text small)
+    ∙ ap (λ it. cond it (some (none, text)) (cond (ltb max size) none (on_some (taken size text) (λ block. on_some (after_sum (on flags 16) block.0 block.1) (λ rest. chunk_after flags max expected tag before block.0 rest))))) (not-same tag 0 (λ is. omega (is, some-tag)))
+    ∙ ap (λ it. cond it none (on_some (taken size text) (λ block. on_some (after_sum (on flags 16) block.0 block.1) (λ rest. chunk_after flags max expected tag before block.0 rest)))) (within max size (omega (size-is, fits)))
+    ∙ ap (λ it. on_some it (λ block. on_some (after_sum (on flags 16) block.0 block.1) (λ rest. chunk_after flags max expected tag before block.0 rest))) (taken-front size body (sums ++ rest) size-is)
+    ∙ ap (λ it. on_some it (λ rest. chunk_after flags max expected tag before body rest)) (sum-after (on flags 16) body rest)
+    ∙ after
+
+chunk-back : (flags max expected : ℕ) (before : List ℕ) (chunk : Chunk) (rest : List ℕ) → max ≤ 4194304 → GoodChunk (on flags 32) max before chunk → length chunk.2 ≤ expected
+  → chunk_in flags max expected before (chunk_bytes (on flags 16) chunk ++ rest) ≡ some (some chunk.2, rest)
+chunk-back flags max expected before (stored, body, after) rest small good room =
+  let sums = cond (on flags 16) (little_endian 4 (xxh32 body)) [] in
+  let tag = length body + cond stored 2147483648 0 in
+  ap (chunk_in flags max expected before) (joined (little_endian 4 tag) (body ++ sums) rest ∙ ap (λ it. little_endian 4 tag ++ it) (joined body sums rest)) ∙ by stored good
+  where
+    by : (stored : Bool) → GoodChunk (on flags 32) max before (stored, body, after)
+      → chunk_in flags max expected before (little_endian 4 (length body + cond stored 2147483648 0) ++ (body ++ (cond (on flags 16) (little_endian 4 (xxh32 body)) [] ++ rest))) ≡ some (some after, rest)
+    by true (_, fits, _, is) =
+      let tag = length body + 2147483648 in
+      chunk-body flags max expected tag before body rest (some (some after, rest)) (omega (fits, small)) omega (omega (fits, small)) fits
+        (ap (λ it. cond it (cond (ltb (expected - length before) (length body)) none (some (some (before ++ body), rest)))
+              (on_some (block_out (cond (on flags 32) (length before) 0) (min expected (length before + max)) before body) (λ after. some (some after, rest)))) (up-to 2147483648 tag omega)
+          ∙ ap (λ it. cond it none (some (some (before ++ body), rest))) (within (expected - length before) (length body) (let it = ap length is ∙ length-append before body in omega (it, room)))
+          ∙ ap (λ it. some (some it, rest)) (sym is))
+    by false (some-body, fits, high, is) =
+      let tag = length body + 0 in
+      let one : 1 ≤ length body = elim some-body [ inl it ↦ absurd (no-such (sym it)) | inr it ↦ it ] in
+      chunk-body flags max expected tag before body rest (some (some after, rest)) (omega (fits, small)) (omega one) (omega (fits, small)) fits
+        (ap (λ it. cond it (cond (ltb (expected - length before) (length body)) none (some (some (before ++ body), rest)))
+              (on_some (block_out (cond (on flags 32) (length before) 0) (min expected (length before + max)) before body) (λ after. some (some after, rest)))) (past 2147483648 tag (omega (fits, small)))
+          ∙ ap (λ it. on_some it (λ after. some (some after, rest))) (block-back (cond (on flags 32) (length before) 0) (min expected (length before + max)) before body after is (omega (high, room))))
+
+pub chunks-back : (steps flags max expected : ℕ) (before : List ℕ) (chunks : List Chunk) (tail : List ℕ) → max ≤ 4194304 → GoodChunks (on flags 32) max before chunks → length (end_of before chunks) ≤ expected
+  → length (chunks_bytes (on flags 16) chunks ++ (little_endian 4 0 ++ tail)) ≤ steps
+  → chunks_after steps flags max expected before (chunks_bytes (on flags 16) chunks ++ (little_endian 4 0 ++ tail)) ≡ some (end_of before chunks, tail)
+chunks-back zero flags _ _ _ chunks tail _ _ _ short = absurd (let one = tail-short (chunks_bytes (on flags 16) chunks) (little_endian 4 0 ++ tail) in omega (one, short))
+chunks-back (suc steps) flags max expected before [] tail _ _ _ _ =
+  ap (λ it. on_some (on_some it (λ tag. cond (eqb tag.0 0) (some (none, tag.1)) (cond (ltb max (tag.0 % 2147483648)) none (on_some (taken (tag.0 % 2147483648) tag.1) (λ block.
+      on_some (after_sum (on flags 16) block.0 block.1) (λ rest. chunk_after flags max expected tag.0 before block.0 rest)))))) (λ it.
+    elim it.0 as (λ _. Option (List ℕ × List ℕ)) [ none ↦ some (before, it.1) | some after ↦ chunks_after steps flags max expected after it.1 ])) (word-back 0 tail omega)
+chunks-back (suc steps) flags max expected before (chunk ∷ rest) tail small (good, more) room short =
+  let bytes = chunk_bytes (on flags 16) chunk in
+  let next = chunks_bytes (on flags 16) rest ++ (little_endian 4 0 ++ tail) in
+  let same = joined bytes (chunks_bytes (on flags 16) rest) (little_endian 4 0 ++ tail) in
+  let grown = chunks-grow (on flags 32) max chunk.2 rest more in
+  let less : length next ≤ steps = (let one = ap length same ∙ length-append bytes next in let two = chunk-long (on flags 16) chunk in omega (one, two, short)) in
+  ap (chunks_after (suc steps) flags max expected before) same
+    ∙ ap (λ it. on_some it (λ it. elim it.0 as (λ _. Option (List ℕ × List ℕ)) [ none ↦ some (before, it.1) | some after ↦ chunks_after steps flags max expected after it.1 ])) (chunk-back flags max expected before chunk next small good (omega (grown, room)))
+    ∙ chunks-back steps flags max expected chunk.2 rest tail small more room less
+
+-- ---- Frames
+
+same-back : (bytes : List ℕ) → same_bytes bytes bytes ≡ true
+same-back [] = refl
+same-back (byte ∷ rest) = λ i. same-as byte byte refl i && same-back rest i
+
+max-small : (code max : ℕ) → max_of code ≡ some max → max ≤ 4194304
+max-small code max = by (eqb code 64) (eqb code 80) (eqb code 96) (eqb code 112)
+  where
+    by : (a b c d : Bool) → cond a (some 65536) (cond b (some 262144) (cond c (some 1048576) (cond d (some 4194304) none))) ≡ some max → max ≤ 4194304
+    by true _ _ _ is = grind only is
+    by false true _ _ is = grind only is
+    by false false true _ is = grind only is
+    by false false false true is = grind only is
+    by false false false false is = absurd (never is)
+
+header-back : (flags code max size : ℕ) (rest : List ℕ) → flags / 64 ≡ 1 → flags % 4 ≡ 0 → max_of code ≡ some max → header_in size (header_bytes flags code size ++ rest) ≡ some ((flags, max), rest)
+header-back flags code max size rest one two max-is =
+  let magic : ℕ = 407708164 in
+  let fields = descriptor flags code size in
+  let sum = xxh32 fields / 256 % 256 in
+  let after : ℕ × List ℕ → Option ((ℕ × ℕ) × List ℕ) = λ magic. elim magic.1 as (λ _. Option ((ℕ × ℕ) × List ℕ)) [
+          [] ↦ none
+        | flags ∷ rest ↦ cond (eqb magic.0 407708164 && (eqb (flags / 64) 1 && eqb (flags % 4) 0))
+            (on_some (taken (cond (on flags 8) 10 2) (flags ∷ rest)) (λ fields. checked_header flags size fields.0 fields.1)) none
+        ] in
+  ap (λ it. on_some it after) (ap word_in (joined (little_endian 4 magic) (fields ++ [ sum ]) rest) ∙ word-back magic ((fields ++ [ sum ]) ++ rest) omega)
+    ∙ ap (λ it. cond it (on_some (taken (cond (on flags 8) 10 2) ((fields ++ [ sum ]) ++ rest)) (λ it. checked_header flags size it.0 it.1)) none) (λ i. same-as (flags / 64) 1 one i && same-as (flags % 4) 0 two i)
+    ∙ ap (λ it. on_some it (λ it. checked_header flags size it.0 it.1)) (ap (taken (cond (on flags 8) 10 2)) (joined fields [ sum ] rest) ∙ taken-front (cond (on flags 8) 10 2) fields (sum ∷ rest) (long (on flags 8)))
+    ∙ ap (λ it. cond (it || not (eqb sum sum)) none (on_some (max_of code) (λ max. some ((flags, max), rest)))) (sized (on flags 8))
+    ∙ ap (λ it. cond (not it) none (on_some (max_of code) (λ max. some ((flags, max), rest)))) (same-as sum sum refl)
+    ∙ ap (λ it. on_some it (λ max. some ((flags, max), rest))) max-is
+  where
+    long : (it : Bool) → cond it 10 2 ≡ length (flags ∷ (code ∷ cond it (little_endian 8 size) []))
+    long true = refl
+    long false = refl
+
+    sized : (it : Bool) → (it && not (same_bytes (cond it (little_endian 8 size) []) (little_endian 8 size))) ≡ false
+    sized true = ap not (same-back (little_endian 8 size))
+    sized false = refl
+
+pub written-frame : (frame out : List ℕ) → IsFrame frame out → frame_out frame (length out) ≡ some out
+written-frame frame out (flags, code, max, chunks, (one, two), max-is, frame-parts, good, out-is) =
+  let size = length out in
+  let header = header_bytes flags code size in
+  let tail = cond (on flags 4) (little_endian 4 (xxh32 out)) [] in
+  let body = chunks_bytes (on flags 16) chunks in
+  let rest = body ++ (little_endian 4 0 ++ tail) in
+  let long = ap length frame-parts ∙ length-append header rest in
+  let inner = length-append body (little_endian 4 0 ++ tail) in
+  let room = chunks-room (on flags 16) (on flags 32) max [] chunks good in
+  let end-long = ap length out-is in
+  let whole = chunks-back (length frame) flags max size [] chunks tail (max-small code max max-is) good (omega end-long) (omega long) in
+  frame-is false frame size flags max rest (omega (long, inner, room, end-long)) (ap (header_in size) frame-parts ∙ header-back flags code max size rest one two max-is)
+    ∙ ap (λ it. on_some it (finished false flags size)) (whole ∙ ap (λ it. some (it, tail)) (sym out-is))
+    ∙ ap (λ it. on_some it (λ rest. cond (eqb (length rest) 0 && (false || eqb size size)) (some out) none)) (ap (after_sum (on flags 4) out) (sym (no-more tail)) ∙ sum-after (on flags 4) out [])
+    ∙ ap (λ it. cond it (some out) none) (same-as size size refl)
+
+-- ---- The writer's own results
+
+pub encode-encode_block-returns-clause-read : encode-encode_block-returns-clause-read-goal {𝓁}
+encode-encode_block-returns-clause-read known = written-block _ _ (encode-encode_block-returns-clause-format known)
+
+pub encode-encode_block_at-returns-clause-read : encode-encode_block_at-returns-clause-read-goal {𝓁}
+encode-encode_block_at-returns-clause-read known = written-block _ _ (encode-encode_block_at-returns-clause-format known)
+
+pub encode-frame-returns-clause-read : encode-frame-returns-clause-read-goal {𝓁}
+encode-frame-returns-clause-read known = written-frame _ _ (encode-frame-returns-clause-format known)

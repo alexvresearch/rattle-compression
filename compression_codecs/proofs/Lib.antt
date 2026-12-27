@@ -1,0 +1,34 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Older
+pub mod Lists
+pub mod Copies
+pub mod Snappy
+pub mod Reading
+pub mod Checksums
+pub mod Huffman
+pub mod Dividing
+pub mod Tables
+pub mod Blocks
+pub mod Members
+pub mod Writing
+pub mod Loading
+pub mod Speaking
+pub mod Coding
+pub mod Sending
+pub mod Running
+pub mod Telling
+pub mod Finding
+pub mod Zlib
+pub mod Framing
+pub mod Choosing
+pub mod Hybrid
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.compression_codecs.crate.proofs.Older use older-at, older-later, older-none, older-set
+from native.List use drop-drop, drop_of_length-le, length-append
+from std.List use append-nil, append_assoc
+
+pub ruleset default_tactic = (
+    auto, drop_of_length-le, drop-drop, append-nil, append_assoc, length-append,
+    older-at, older-none, older-later, older-set)

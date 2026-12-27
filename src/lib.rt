@@ -5,7 +5,7 @@
 #![never_panics]
 #![total]
 
-pub use codecs::{adler, crc, gzip, hybrid, raw, snappy, snappy_frames, zlib};
-pub use lz4;
-pub use pages;
-pub use zstd;
+pub use compression_codecs::{adler, crc, gzip, hybrid, raw, snappy, snappy_frames, zlib};
+pub use compression_lz4 as lz4;
+pub use compression_pages as pages;
+pub use compression_zstd as zstd;
