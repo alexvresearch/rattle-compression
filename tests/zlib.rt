@@ -1,6 +1,20 @@
 use compression::{adler::adler32, gzip, raw, zlib};
 
+fn match_choices() {
+    // A longer match behind a shorter one, equal-length ties, and a short tail.
+    let pairs = b"abcdef1abcdef2abcd3abcdef1!abcdef?abc";
+    let stream = raw::encode_at(pairs, 6);
+    assert_eq!(raw::decode(&stream, pairs.len()).as_deref(), Some(&pairs[..]));
+    assert_eq!(stream, &[75, 76, 74, 78, 73, 77, 51, 132, 80, 70, 32, 202, 24, 42, 164, 8, 161, 237, 19, 147, 146, 1]);
+
+    // Level 3 takes "abcd". Level 6 emits 'a' to copy "bcdefghi" instead.
+    let dictionary = b"abcdXbcdefghiZ";
+    assert_eq!(raw::encode_with(dictionary, b"abcdefghi", 3), &[3, 241, 192, 44, 0]);
+    assert_eq!(raw::encode_with(dictionary, b"abcdefghi", 6), &[75, 132, 177, 0]);
+}
+
 fn main() {
+    match_choices();
     assert_eq!(adler32(b""), 1);
     assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);
     // From Python's zlib: the text, and the same with the dictionary "hello ".

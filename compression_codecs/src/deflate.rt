@@ -302,12 +302,12 @@ fn limit(input: &[u8], pos: usize) -> usize
 }
 
 /// The longest match from this place on, which joins the places.
-fn look(input: &[u8], places: &mut Places, pos: usize, tries: usize) -> Match
+fn look(input: &[u8], places: &mut Places, pos: usize, tries: usize, previous: usize) -> Match
     requires { pos ≤ length input.now }
     ensures { (end : _) × (end ≤ length input.now) × (end ≤ pos + 258) × specs.Matches input.now pos end result }
 {
     let first = places.add(input, pos);
-    places.longest(input, first, pos, limit(input, pos), tries)
+    places.longest(input, first, pos, limit(input, pos), tries, previous)
 }
 
 /// Tokens for the input from a place on, and the place where they end.
@@ -319,11 +319,11 @@ fn tokens(input: &[u8], from: usize, places: &mut Places, effort: &Effort) -> (V
 {
     let mut out = Vec::new();
     let mut pos = from;
-    let mut now = look(input, places, pos, effort.tries);
+    let mut now = look(input, places, pos, effort.tries, 0);
     while pos < input.len() && out.len() < 32768 {
         // The next place may have a longer match. Then this byte stays alone.
         let wait = now.size < 4 || now.size < effort.enough;
-        let next = if wait { look(input, places, pos + 1, effort.tries) } else { Match { at: 0, size: 0 } };
+        let next = if wait { look(input, places, pos + 1, effort.tries, now.size) } else { Match { at: 0, size: 0 } };
         if now.size < 4 || next.size > now.size {
             out.push(Token { size: input[pos] as u16, back: 0 });
             pos += 1;
@@ -336,7 +336,7 @@ fn tokens(input: &[u8], from: usize, places: &mut Places, effort: &Effort) -> (V
                 places.add(input, pos);
                 pos += 1;
             }
-            now = look(input, places, pos, effort.tries);
+            now = look(input, places, pos, effort.tries, 0);
         }
     }
     (out, pos)

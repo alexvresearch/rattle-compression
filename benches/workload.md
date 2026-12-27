@@ -1,5 +1,8 @@
 # Archiving a gateway log batch
 
+[Updated measurements and replay instructions](workload-optimization.md) cover the current code.
+The measurements below describe the [earlier implementation](https://github.com/alexvresearch/rattle-compression/tree/e67e0c35fce97f147b10e3d52e14551bff6769a4).
+
 A gateway buffers 16,384 requests as 2,489,994 bytes of newline-delimited JSON.
 The seeded generator in [workload.py](workload.py) models twelve hosts serving
 five routes with a mix of traffic, HTTP errors and timeouts. Repeated field names

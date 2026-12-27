@@ -26,13 +26,17 @@ pub(crate) struct Match {
     pub(crate) size: usize,
 }
 
-/// How many bytes from both places on are the same, up to `end`.
+/// A copy needs four bytes and must beat the current length. Compare
+/// the four bytes ending at that first winning length before scanning.
 #[inline(always)]
-fn same(input: &[u8], at: usize, pos: usize, end: usize) -> usize
+fn same(input: &[u8], at: usize, pos: usize, end: usize, beat: usize) -> usize
     requires { (at < pos) × (pos ≤ end) × (end ≤ length input.now) }
     ensures room { pos + result ≤ end }
     ensures same { specs.SameRun input.now at pos result }
 {
+    let offset = beat.saturating_sub(3);
+    if end - pos < 4 || offset > end - pos - 4 { return 0; }
+    if word(input, at + offset) != word(input, pos + offset) { return 0; }
     let mut len = 0;
     while pos + len < end && input[at + len] == input[pos + len] { len += 1; }
     len
@@ -70,8 +74,9 @@ impl Places {
         seen
     }
 
-    /// The longest of the first `tries` matches from this place on.
-    pub(crate) fn longest(&self, input: &[u8], first: usize, pos: usize, end: usize, tries: usize) -> Match
+    /// The longest copy in the first `tries` candidates if it beats `previous`.
+    /// A shorter result is discarded by the caller.
+    pub(crate) fn longest(&self, input: &[u8], first: usize, pos: usize, end: usize, tries: usize, previous: usize) -> Match
         requires { (pos ≤ end) × (end ≤ length input.now) }
         ensures { specs.Matches input.now pos end result }
     {
@@ -80,7 +85,7 @@ impl Places {
         let mut left = tries;
         while left > 0 && next != 0 && next <= pos && pos - (next - 1) <= REACH {
             let at = next - 1;
-            let size = same(input, at, pos, end);
+            let size = same(input, at, pos, end, best.size.max(previous));
             if size > best.size { best = Match { at, size }; }
             if size == end - pos { break; }
             next = self.before[at % REACH];

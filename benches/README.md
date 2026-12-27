@@ -1,5 +1,7 @@
 # Benchmarks
 
+[Before and after the latest change to DEFLATE match selection](workload-optimization.md)
+
 [Archive and recover a gateway log batch with Rattle and Python zlib](workload.md)
 
 Four million bytes of lines like `17,Oslo,804`, on one core. Lower is better.
