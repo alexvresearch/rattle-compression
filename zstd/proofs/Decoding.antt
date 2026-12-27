@@ -3,11 +3,12 @@ mod Decoding {𝓁} ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.zstd.crate.needs use decode-blocks-returns-in_err-block-clause-exact-goal, decode-blocks-returns-then-block-clause-exact-goal, decode-blocks-loop-source-preserved-goal, sequences-grow-returns-clause-grown-goal, sequences-sequences-loop-left-preserved-goal, decode-block-returns-then-kind-eq1-clause-exact-goal
+from Rattle.zstd.crate.needs use decode-whole-loop-source-preserved-goal, decode-blocks-returns-in_err-block-clause-exact-goal, decode-blocks-returns-then-block-clause-exact-goal, decode-blocks-loop-source-preserved-goal, sequences-grow-returns-clause-grown-goal, sequences-sequences-loop-left-preserved-goal, decode-block-returns-then-kind-eq1-clause-exact-goal
 from Rattle.zstd.crate.proofs.Listing use copied-long, take-past
-from Rattle.zstd.specs use Chunk, Coding, Past, Recent, Rest, Step, Turn, byte_in, chunk_in, chunk_with, chunks_in, coding_now, grown_by, number_in, on_some, past_now, step_in, steps_from, turn_after
+from Rattle.zstd.specs use frame_in, frames_in, taken, Chunk, Coding, Past, Recent, Rest, Step, Turn, byte_in, chunk_in, chunk_with, chunks_in, coding_now, grown_by, number_in, on_some, past_now, step_in, steps_from, turn_after
+from Rattle.core.specs.Numbers.Bits use of_little_endian
 from native.Bool use eqb, ltb
-from native.List use length, length-append, replicate, take
+from native.List use drop, length, length-drop, length-append, replicate, take
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
@@ -182,3 +183,54 @@ decode-block-returns-then-kind-eq1-clause-exact known =
     ∙ ap (λ it. on_some it (λ it. some ((last, past, out ++ replicate (head / 8) it.0), it.1))) two
     ∙ (λ i. some ((sym known.last.is i, past_now (sym known.end-history i), sym grown i), after))
 
+-- ---- Frames in a row
+
+number-shorter : (count : ℕ) (text : List ℕ) (it : ℕ × List ℕ) → 0 < count → number_in count text ≡ some it → length it.1 < length text
+number-shorter count text it some-it is = by (ltb (length text) count) refl is
+  where
+    by : (short : Bool) → ltb (length text) count ≡ short → on_some {A = List ℕ × List ℕ} (cond short none (some (take count text, drop count text))) (λ it. some (of_little_endian it.0, it.1)) ≡ some it → length it.1 < length text
+    by true _ no-it = absurd (grind only no-it)
+    by false fits is =
+      let least : count ≤ length text = grind only fits in let rest : drop count text ≡ it.1 = grind only is in
+      omega (ap length (sym rest), length-drop count text, least, some-it)
+
+another : (steps limit magic : ℕ) (found : Bool) (out text rest : List ℕ) → 0 < length text → length text ≤ steps → number_in 4 text ≡ some (magic, rest)
+  → (less : ℕ) × (length rest ≤ less) × (frames_in steps text found out limit ≡ cond (eqb magic 4247762216) (on_some (frame_in rest out limit) (λ after. frames_in less after.1 true after.0 limit))
+    (cond (eqb (magic / 16) 25481893) (on_some (number_in 4 rest) (λ size. on_some (taken size.0 size.1) (λ it. frames_in less it.1 found out limit))) none))
+another _ _ _ _ _ [] _ some-it _ _ = absurd (omega some-it)
+another zero _ _ _ _ (_ ∷ _) _ _ short _ = absurd (omega short)
+another (suc less) limit magic found out (first ∷ more) rest _ short is =
+  ( less, (let it = number-shorter 4 (first ∷ more) (magic, rest) omega is in omega (it, short))
+  , ap (λ it. on_some it (λ magic. cond (eqb magic.0 4247762216) (on_some (frame_in magic.1 out limit) (λ after. frames_in less after.1 true after.0 limit))
+      (cond (eqb (magic.0 / 16) 25481893) (on_some (number_in 4 magic.1) (λ size. on_some (taken size.0 size.1) (λ it. frames_in less it.1 found out limit))) none))) is )
+
+pub decode-whole-loop-source-preserved : decode-whole-loop-source-preserved-goal {𝓁}
+decode-whole-loop-source-preserved known =
+  let (room, (steps, short, same)) = known.loop-source.invariant in let text = known.loop-source.source.rest.now in let limit = known.args.limit in let out = known.loop-source.out in let found = known.loop-source.found in
+  let magic = known.in_ok-magic.field-0 in let rest = known.borrow-number.new.rest.now in
+  let some-it : 0 < length text = grind only (known.is_empty.ensures.value, known.loop-source-test.is) in
+  let magic-is : number_in 4 text ≡ some (magic, rest) = known.number-magic.ensures.exact ∙ ap (λ it. elim it as (λ _. Option (ℕ × List ℕ)) [ some it ↦ some (it, rest) | none ↦ none ]) known.in_ok-magic.is in
+  let (less, shorter, step) = another steps limit magic found out text rest some-it short magic-is in
+  elim known.if-magic-eq4247762216.branch [
+      inl way ↦
+        let framed : frame_in rest out limit ≡ some (way.borrow-frame-then-magic-eq4247762216.new, way.borrow-frame.new.rest.now)
+              = way.frame.ensures.exact ∙ ap (λ it. elim it as (λ _. Option (List ℕ × List ℕ)) [ some _ ↦ some (way.borrow-frame-then-magic-eq4247762216.new, way.borrow-frame.new.rest.now) | none ↦ none ]) way.in_ok-frame.is in
+        ( subst (λ it. length it ≤ limit) (sym way.out-is) (way.frame.ensures.grown way.in_ok-frame.is)
+        , ( less, omega (ap (λ it. length it.now) way.source-rest-is, way.frame.ensures.shorter way.in_ok-frame.is, shorter)
+          , same ∙ step ∙ ap (λ it. cond it (on_some (frame_in rest out limit) (λ after. frames_in less after.1 true after.0 limit))
+                (cond (eqb (magic / 16) 25481893) (on_some (number_in 4 rest) (λ size. on_some (taken size.0 size.1) (λ it. frames_in less it.1 found out limit))) none)) (let is = way.if-magic-eq4247762216.is in let it : eqb magic 4247762216 ≡ true = grind only is in it)
+              ∙ ap (λ it. on_some it (λ after. frames_in less after.1 true after.0 limit)) framed
+              ∙ (λ i. frames_in less (sym way.source-rest-is i).now (sym way.found-is i) (sym way.out-is i) limit) ) )
+    | inr way ↦
+        let sized : number_in 4 rest ≡ some (way.in_ok-n.field-0, way.borrow-number-then-magic-eq25481893.new.rest.now)
+              = way.number-n.ensures.exact ∙ ap (λ it. elim it as (λ _. Option (ℕ × List ℕ)) [ some it ↦ some (it, way.borrow-number-then-magic-eq25481893.new.rest.now) | none ↦ none ]) way.in_ok-n.is in
+        let passed : taken way.in_ok-n.field-0 way.borrow-number-then-magic-eq25481893.new.rest.now ≡ some (way.in_ok-take.field-0.now, way.borrow-take.new.rest.now)
+              = way.take.ensures.exact ∙ ap (λ it. elim it as (λ _. Option (List ℕ × List ℕ)) [ some it ↦ some (it.now, way.borrow-take.new.rest.now) | none ↦ none ]) way.in_ok-take.is in
+        ( subst (λ it. length it ≤ limit) (sym way.out-is) room
+        , ( less, omega (ap (λ it. length it.now) way.source-rest-is, way.take.ensures.shorter, way.number-n.ensures.shorter, shorter)
+          , same ∙ step
+              ∙ (λ i. cond ((let is = way.if-magic-eq4247762216.is in let it : eqb magic 4247762216 ≡ false = grind only is in it) i) (on_some (frame_in rest out limit) (λ after. frames_in less after.1 true after.0 limit))
+                  (cond ((let is = way.if-magic-eq25481893.is in let it : eqb (magic / 16) 25481893 ≡ true = grind only is in it) i) (on_some (sized i) (λ size. on_some (taken size.0 size.1) (λ it. frames_in less it.1 found out limit))) none))
+              ∙ ap (λ it. on_some it (λ it. frames_in less it.1 found out limit)) passed
+              ∙ (λ i. frames_in less (sym way.source-rest-is i).now (sym way.found-is i) (sym way.out-is i) limit) ) )
+    ]

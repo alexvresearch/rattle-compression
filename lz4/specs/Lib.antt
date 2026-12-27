@@ -297,10 +297,24 @@ chunks_after (suc steps) flags max expected out text = on_some (chunk_in flags m
   elim it.0 as (λ _. Option (List ℕ × List ℕ)) [ none ↦ some (out, it.1) | some after ↦ chunks_after steps flags max expected after it.1 ])
 
 -- After the end mark: a checksum, if there has to be one, and nothing more.
-abbrev pub finished : (flags expected : ℕ) → List ℕ × List ℕ → Option (List ℕ)
-finished flags expected last = on_some (after_sum (on flags 4) last.0 last.1) (λ rest.
-  cond (eqb (length rest) 0 && eqb (length last.0) expected) (some last.0) none)
+abbrev pub finished : (any : Bool) → (flags expected : ℕ) → List ℕ × List ℕ → Option (List ℕ)
+finished any flags expected last = on_some (after_sum (on flags 4) last.0 last.1) (λ rest.
+  cond (eqb (length rest) 0 && (any || eqb (length last.0) expected)) (some last.0) none)
+
+-- A frame with exactly `expected` bytes. With `any`, a frame that doesn't give its size can have fewer.
+abbrev pub frame_by : (any : Bool) → (frame : List ℕ) → (expected : ℕ) → Option (List ℕ)
+frame_by any frame expected = cond (ltb (255 * length frame) expected) none (on_some (header_in expected frame) (λ head.
+  on_some (chunks_after (length frame) head.0.0 head.0.1 expected [] head.1) (finished any head.0.0 expected)))
 
 abbrev pub frame_out : (frame : List ℕ) → (expected : ℕ) → Option (List ℕ)
-frame_out frame expected = cond (ltb (255 * length frame) expected) none (on_some (header_in expected frame) (λ head.
-  on_some (chunks_after (length frame) head.0.0 head.0.1 expected [] head.1) (finished head.0.0 expected)))
+frame_out = frame_by false
+
+-- The size of the content, if the header gives it.
+unfoldable pub declared : List ℕ → Option ℕ
+declared frame = cond (ltb (length frame) 14 || not (on (get_or frame 4 0) 8)) none (some (of_little_endian (take 8 (drop 6 frame))))
+
+unfoldable pub frame_within : (limit : ℕ) → List ℕ → Option (List ℕ)
+frame_within limit frame = elim (declared frame) as (λ _. Option (List ℕ)) [
+    some size ↦ cond (ltb limit size) none (frame_by false frame size)
+  | none ↦ frame_by true frame (min limit (255 * length frame))
+  ]

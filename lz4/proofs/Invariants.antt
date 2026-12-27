@@ -46,8 +46,8 @@ decode-expand = record {
   };
 }
 
-abbrev pub decode-decode_frame : goal.decode-decode_frame-given {0}
-decode-decode_frame = record {
+abbrev pub decode-frame : goal.decode-frame-given {0}
+decode-frame = record {
   loop-src = λ now. ((steps : ℕ) × (length now.src.rest.now ≤ steps)
       × ((head : List ℕ) × (specs.header_in now.expected now.input.now ≡ Some ((now.flags, now.max), head))
         × (specs.chunks_after (length now.input.now) now.flags now.max now.expected [] head ≡ specs.chunks_after steps now.flags now.max now.expected now.out now.src.rest.now)))

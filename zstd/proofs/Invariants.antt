@@ -38,10 +38,10 @@ decode-blocks = record {
         ≡ specs.chunks_in steps now.source.old.rest.now (specs.past_now now.history) now.out.old now.start now.window now.end));
 }
 
-abbrev pub decode-decode : goal.decode-decode-given {0}
-decode-decode = record {
-  loop-source = λ now. (length now.out ≤ now.expected) × ((steps : ℕ) × (length now.source.rest.now ≤ steps)
-    × (specs.frames_in (length now.input.now) now.input.now false [] now.expected ≡ specs.frames_in steps now.source.rest.now now.found now.out now.expected));
+abbrev pub decode-whole : goal.decode-whole-given {0}
+decode-whole = record {
+  loop-source = λ now. (length now.out ≤ now.limit) × ((steps : ℕ) × (length now.source.rest.now ≤ steps)
+    × (specs.frames_in (length now.input.now) now.input.now false [] now.limit ≡ specs.frames_in steps now.source.rest.now now.found now.out now.limit));
 }
 
 abbrev pub encode-parse : goal.encode-parse-given {0}

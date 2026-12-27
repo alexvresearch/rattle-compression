@@ -5,12 +5,12 @@ from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from Rattle.lz4.crate.proofs.Steps {𝓁} use head-step, larger, within, no-length, with-length, goes-on, bad-copy, good-copy, any-bad, two-low, frame-is, no-chunk, chunk-long, chunk-step
-from Rattle.lz4.specs use Again, after_sum, block_after, block_out, chunk_after, chunk_in, chunks_after, copied, copy_after, finished, frame_out, header_bytes, header_in, length_in, literals_after, literals_then, on, on_some, plus, sum_in, taken, word_in, xxh32
-from Rattle.lz4.crate.needs use decode-expand-returns-then-literals-limit-clause-exact-goal, decode-expand-returns-in_err-bytes-clause-exact-goal, decode-expand-returns-in_err-back-clause-exact-goal, decode-expand-returns-in_err-more-clause-exact-goal, decode-expand-returns-in_err-len-clause-exact-goal, decode-expand-returns-then-len-limit-clause-exact-goal, decode-decode_frame-loop-src-init-goal, decode-decode_frame-returns-in_err-chunk-clause-exact-goal, decode-decode_frame-returns-in_err-number-clause-exact-goal, decode-decode_frame-returns-then-number-checksum-clause-exact-goal, decode-decode_frame-returns-clause-exact-goal
+from Rattle.lz4.specs use declared, frame_within, Again, after_sum, block_after, block_out, chunk_after, chunk_in, chunks_after, copied, copy_after, finished, frame_by, header_bytes, header_in, length_in, literals_after, literals_then, on, on_some, plus, sum_in, taken, word_in, xxh32
+from Rattle.lz4.crate.needs use decode-declared-returns-then-not-on-goal, decode-declared-returns-goal, decode-decode_frame_within-returns-goal, decode-expand-returns-then-literals-limit-clause-exact-goal, decode-expand-returns-in_err-bytes-clause-exact-goal, decode-expand-returns-in_err-back-clause-exact-goal, decode-expand-returns-in_err-more-clause-exact-goal, decode-expand-returns-in_err-len-clause-exact-goal, decode-expand-returns-then-len-limit-clause-exact-goal, decode-frame-loop-src-init-goal, decode-frame-returns-in_err-chunk-clause-exact-goal, decode-frame-returns-in_err-number-clause-exact-goal, decode-frame-returns-then-number-checksum-clause-exact-goal, decode-frame-returns-clause-exact-goal
 from RattleGenerated.Prelude use Some, usize_bits, ⊤
 from native.Bool use eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, length, length-append, take
-from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -204,8 +204,8 @@ decode-expand-returns-then-len-limit-clause-exact known =
         | inr way ↦ inr (inr (larger (limit - length next) (it.0 + 4) (omega (way.if-len-limit.is, way.len-else-offset-len.ensures.value, count, same))))
         ]))
 
-pub decode-decode_frame-loop-src-init : decode-decode_frame-loop-src-init-goal {𝓁}
-decode-decode_frame-loop-src-init known =
+pub decode-frame-loop-src-init : decode-frame-loop-src-init-goal {𝓁}
+decode-frame-loop-src-init known =
   let input-is = known.header-flags.ensures.exact in
   let head = known.borrow-header.new.rest.now in
   let head-is : header_in known.args.expected known.args.input.now ≡ some (known.in_ok-flags.field-0, head) =
@@ -217,8 +217,8 @@ decode-decode_frame-loop-src-init known =
   , (let it = ap length out-is in omega it)
   , (code, [], max-is, begins, tt, out-is) )
 
-pub decode-decode_frame-returns-in_err-chunk-clause-exact : decode-decode_frame-returns-in_err-chunk-clause-exact-goal {𝓁}
-decode-decode_frame-returns-in_err-chunk-clause-exact known =
+pub decode-frame-returns-in_err-chunk-clause-exact : decode-frame-returns-in_err-chunk-clause-exact-goal {𝓁}
+decode-frame-returns-in_err-chunk-clause-exact known =
   let ((steps, short, (head, head-is, same)), _, _) = known.loop-src.invariant in
   let (flags, max) = known.in_ok-flags.field-0 in
   let expected = known.args.expected in
@@ -226,12 +226,12 @@ decode-decode_frame-returns-in_err-chunk-clause-exact known =
   let out = known.loop-src.out in
   let text = known.loop-src.src.rest.now in
   let enough : expected ≤ 255 * length frame = (let few = known.if-expected-saturating_mul.is in let len = known.len.ensures.value in let cap = known.saturating_mul.ensures.value in (let small : 255 * length frame ≡ 255 * known.len.result = ap (λ n. 255 * n) (sym len) in grind only (few, len, cap, small))) in
-  let whole : frame_out frame expected ≡ on_some (chunks_after steps flags max expected out text) (finished flags expected) = frame-is frame expected flags max head enough head-is ∙ ap (λ it. on_some it (finished flags expected)) same in
+  let whole : frame_by known.args.any frame expected ≡ on_some (chunks_after steps flags max expected out text) (finished known.args.any flags expected) = frame-is known.args.any frame expected flags max head enough head-is ∙ ap (λ it. on_some it (finished known.args.any flags expected)) same in
   let nothing : chunk_in flags max expected out text ≡ none = known.chunk.ensures.exact ∙ ap (λ it. elim it as (λ _. Option (Option (List ℕ) × List ℕ)) [ none ↦ none | some more ↦ some (cond more (some known.borrow-chunk-2.new) none, known.borrow-chunk.new.rest.now) ]) known.in_err-chunk.is in
-  sym (whole ∙ ap (λ it. on_some it (finished flags expected)) (no-chunk steps flags max expected out text nothing))
+  sym (whole ∙ ap (λ it. on_some it (finished known.args.any flags expected)) (no-chunk steps flags max expected out text nothing))
 
-pub decode-decode_frame-returns-in_err-number-clause-exact : decode-decode_frame-returns-in_err-number-clause-exact-goal {𝓁}
-decode-decode_frame-returns-in_err-number-clause-exact known =
+pub decode-frame-returns-in_err-number-clause-exact : decode-frame-returns-in_err-number-clause-exact-goal {𝓁}
+decode-frame-returns-in_err-number-clause-exact known =
   let ((steps, short, (head, head-is, same)), _, _) = known.loop-src.invariant in
   let (flags, max) = known.in_ok-flags.field-0 in
   let expected = known.args.expected in
@@ -239,22 +239,22 @@ decode-decode_frame-returns-in_err-number-clause-exact known =
   let out = known.loop-src.out in
   let text = known.loop-src.src.rest.now in
   let enough : expected ≤ 255 * length frame = (let few = known.if-expected-saturating_mul.is in let len = known.len.ensures.value in let cap = known.saturating_mul.ensures.value in (let small : 255 * length frame ≡ 255 * known.len.result = ap (λ n. 255 * n) (sym len) in grind only (few, len, cap, small))) in
-  let whole : frame_out frame expected ≡ on_some (chunks_after steps flags max expected out text) (finished flags expected) = frame-is frame expected flags max head enough head-is ∙ ap (λ it. on_some it (finished flags expected)) same in
+  let whole : frame_by known.args.any frame expected ≡ on_some (chunks_after steps flags max expected out text) (finished known.args.any flags expected) = frame-is known.args.any frame expected flags max head enough head-is ∙ ap (λ it. on_some it (finished known.args.any flags expected)) same in
   let after = known.borrow-chunk.new.rest.now in
   let last = known.borrow-chunk-2.new in
   let stops : chunk_in flags max expected out text ≡ some (none, after) =
         known.chunk.ensures.exact ∙ ap (λ it. elim it as (λ _. Option (Option (List ℕ) × List ℕ)) [ none ↦ none | some more ↦ some (cond more (some known.borrow-chunk-2.new) none, known.borrow-chunk.new.rest.now) ]) (known.in_ok-chunk.is ∙ ap (λ b. some b) known.loop-src-test.is) in
   let (_, _, step) = chunk-step steps flags max expected out text (none, after) stops short in
   let kept : last ≡ out = (known.chunk.ensures.done (known.in_ok-chunk.is ∙ ap (λ b. some b) known.loop-src-test.is)).1 in
-  let ended : frame_out frame expected ≡ finished flags expected (last, after) = whole ∙ ap (λ it. on_some it (finished flags expected)) step ∙ ap (λ it. finished flags expected (it, after)) (sym kept) in
-  let tail : List ℕ → Option (List ℕ) = λ rest. cond (eqb (length rest) 0 && eqb (length last) expected) (some last) none in
-  let summed : finished flags expected (last, after) ≡ on_some (on_some (word_in after) (λ sum. cond (eqb sum.0 (xxh32 last)) (some sum.1) none)) tail =
+  let ended : frame_by known.args.any frame expected ≡ finished known.args.any flags expected (last, after) = whole ∙ ap (λ it. on_some it (finished known.args.any flags expected)) step ∙ ap (λ it. finished known.args.any flags expected (it, after)) (sym kept) in
+  let tail : List ℕ → Option (List ℕ) = λ rest. cond (eqb (length rest) 0 && (known.args.any || eqb (length last) expected)) (some last) none in
+  let summed : finished known.args.any flags expected (last, after) ≡ on_some (on_some (word_in after) (λ sum. cond (eqb sum.0 (xxh32 last)) (some sum.1) none)) tail =
         ap (λ b. on_some (after_sum b last after) tail) (sym known.on.ensures.value ∙ known.if-on.is) in
   let nothing : word_in after ≡ none = subst (λ it. elim it [ none ↦ word_in after ≡ none | some n ↦ word_in after ≡ some (n, known.borrow-number.new.rest.now) ]) known.in_err-number.is known.number.ensures.exact in
   sym (ended ∙ summed ∙ ap (λ it. on_some (on_some it (λ sum. cond (eqb sum.0 (xxh32 last)) (some sum.1) none)) tail) nothing)
 
-pub decode-decode_frame-returns-then-number-checksum-clause-exact : decode-decode_frame-returns-then-number-checksum-clause-exact-goal {𝓁}
-decode-decode_frame-returns-then-number-checksum-clause-exact known =
+pub decode-frame-returns-then-number-checksum-clause-exact : decode-frame-returns-then-number-checksum-clause-exact-goal {𝓁}
+decode-frame-returns-then-number-checksum-clause-exact known =
   let ((steps, short, (head, head-is, same)), _, _) = known.loop-src.invariant in
   let (flags, max) = known.in_ok-flags.field-0 in
   let expected = known.args.expected in
@@ -262,16 +262,16 @@ decode-decode_frame-returns-then-number-checksum-clause-exact known =
   let out = known.loop-src.out in
   let text = known.loop-src.src.rest.now in
   let enough : expected ≤ 255 * length frame = (let few = known.if-expected-saturating_mul.is in let len = known.len.ensures.value in let cap = known.saturating_mul.ensures.value in (let small : 255 * length frame ≡ 255 * known.len.result = ap (λ n. 255 * n) (sym len) in grind only (few, len, cap, small))) in
-  let whole : frame_out frame expected ≡ on_some (chunks_after steps flags max expected out text) (finished flags expected) = frame-is frame expected flags max head enough head-is ∙ ap (λ it. on_some it (finished flags expected)) same in
+  let whole : frame_by known.args.any frame expected ≡ on_some (chunks_after steps flags max expected out text) (finished known.args.any flags expected) = frame-is known.args.any frame expected flags max head enough head-is ∙ ap (λ it. on_some it (finished known.args.any flags expected)) same in
   let after = known.borrow-chunk.new.rest.now in
   let last = known.borrow-chunk-2.new in
   let stops : chunk_in flags max expected out text ≡ some (none, after) =
         known.chunk.ensures.exact ∙ ap (λ it. elim it as (λ _. Option (Option (List ℕ) × List ℕ)) [ none ↦ none | some more ↦ some (cond more (some known.borrow-chunk-2.new) none, known.borrow-chunk.new.rest.now) ]) (known.in_ok-chunk.is ∙ ap (λ b. some b) known.loop-src-test.is) in
   let (_, _, step) = chunk-step steps flags max expected out text (none, after) stops short in
   let kept : last ≡ out = (known.chunk.ensures.done (known.in_ok-chunk.is ∙ ap (λ b. some b) known.loop-src-test.is)).1 in
-  let ended : frame_out frame expected ≡ finished flags expected (last, after) = whole ∙ ap (λ it. on_some it (finished flags expected)) step ∙ ap (λ it. finished flags expected (it, after)) (sym kept) in
-  let tail : List ℕ → Option (List ℕ) = λ rest. cond (eqb (length rest) 0 && eqb (length last) expected) (some last) none in
-  let summed : finished flags expected (last, after) ≡ on_some (on_some (word_in after) (λ sum. cond (eqb sum.0 (xxh32 last)) (some sum.1) none)) tail =
+  let ended : frame_by known.args.any frame expected ≡ finished known.args.any flags expected (last, after) = whole ∙ ap (λ it. on_some it (finished known.args.any flags expected)) step ∙ ap (λ it. finished known.args.any flags expected (it, after)) (sym kept) in
+  let tail : List ℕ → Option (List ℕ) = λ rest. cond (eqb (length rest) 0 && (known.args.any || eqb (length last) expected)) (some last) none in
+  let summed : finished known.args.any flags expected (last, after) ≡ on_some (on_some (word_in after) (λ sum. cond (eqb sum.0 (xxh32 last)) (some sum.1) none)) tail =
         ap (λ b. on_some (after_sum b last after) tail) (sym known.on.ensures.value ∙ known.if-on.is) in
   let there : word_in after ≡ some (known.in_ok-number.field-0, known.borrow-number.new.rest.now) = subst (λ it. elim it [ none ↦ word_in after ≡ none | some n ↦ word_in after ≡ some (n, known.borrow-number.new.rest.now) ]) known.in_ok-number.is known.number.ensures.exact in
   let sum-is : known.checksum.result ≡ xxh32 last = known.checksum.ensures.value ∙ ap xxh32 (let it : known.deref.result.now ≡ last = grind (auto, known.deref.ensures.value) in it) in
@@ -279,8 +279,8 @@ decode-decode_frame-returns-then-number-checksum-clause-exact known =
   let differs : eqb known.in_ok-number.field-0 (xxh32 last) ≡ false = grind only (other, sum-is) in
   sym (ended ∙ summed ∙ ap (λ it. on_some (on_some it (λ sum. cond (eqb sum.0 (xxh32 last)) (some sum.1) none)) tail) there ∙ ap (λ b. on_some (cond b (some known.borrow-number.new.rest.now) none) tail) differs)
 
-pub decode-decode_frame-returns-clause-exact : decode-decode_frame-returns-clause-exact-goal {𝓁}
-decode-decode_frame-returns-clause-exact known =
+pub decode-frame-returns-clause-exact : decode-frame-returns-clause-exact-goal {𝓁}
+decode-frame-returns-clause-exact known =
   let ((steps, short, (head, head-is, same)), _, _) = known.loop-src.invariant in
   let (flags, max) = known.in_ok-flags.field-0 in
   let expected = known.args.expected in
@@ -288,15 +288,15 @@ decode-decode_frame-returns-clause-exact known =
   let out = known.loop-src.out in
   let text = known.loop-src.src.rest.now in
   let enough : expected ≤ 255 * length frame = (let few = known.if-expected-saturating_mul.is in let len = known.len.ensures.value in let cap = known.saturating_mul.ensures.value in (let small : 255 * length frame ≡ 255 * known.len.result = ap (λ n. 255 * n) (sym len) in grind only (few, len, cap, small))) in
-  let whole : frame_out frame expected ≡ on_some (chunks_after steps flags max expected out text) (finished flags expected) = frame-is frame expected flags max head enough head-is ∙ ap (λ it. on_some it (finished flags expected)) same in
+  let whole : frame_by known.args.any frame expected ≡ on_some (chunks_after steps flags max expected out text) (finished known.args.any flags expected) = frame-is known.args.any frame expected flags max head enough head-is ∙ ap (λ it. on_some it (finished known.args.any flags expected)) same in
   let after = known.borrow-chunk.new.rest.now in
   let last = known.borrow-chunk-2.new in
   let stops : chunk_in flags max expected out text ≡ some (none, after) =
         known.chunk.ensures.exact ∙ ap (λ it. elim it as (λ _. Option (Option (List ℕ) × List ℕ)) [ none ↦ none | some more ↦ some (cond more (some known.borrow-chunk-2.new) none, known.borrow-chunk.new.rest.now) ]) (known.in_ok-chunk.is ∙ ap (λ b. some b) known.loop-src-test.is) in
   let (_, _, step) = chunk-step steps flags max expected out text (none, after) stops short in
   let kept : last ≡ out = (known.chunk.ensures.done (known.in_ok-chunk.is ∙ ap (λ b. some b) known.loop-src-test.is)).1 in
-  let ended : frame_out frame expected ≡ finished flags expected (last, after) = whole ∙ ap (λ it. on_some it (finished flags expected)) step ∙ ap (λ it. finished flags expected (it, after)) (sym kept) in
-  let tail : List ℕ → Option (List ℕ) = λ rest. cond (eqb (length rest) 0 && eqb (length last) expected) (some last) none in
+  let ended : frame_by known.args.any frame expected ≡ finished known.args.any flags expected (last, after) = whole ∙ ap (λ it. on_some it (finished known.args.any flags expected)) step ∙ ap (λ it. finished known.args.any flags expected (it, after)) (sym kept) in
+  let tail : List ℕ → Option (List ℕ) = λ rest. cond (eqb (length rest) 0 && (known.args.any || eqb (length last) expected)) (some last) none in
   let end = known.not-then-on.src-rest.now in
   let summed : after_sum (on flags 4) last after ≡ some end = elim known.not-then-on.branch [
       inl way ↦ ap (λ b. after_sum b last after) (sym known.on.ensures.value ∙ way.if-on.is) ∙ ap (λ it. some it.now) (sym way.src-rest-is)
@@ -308,13 +308,63 @@ decode-decode_frame-returns-clause-exact known =
         ap (λ b. after_sum b last after) (sym known.on.ensures.value ∙ way.if-on.is) ∙ ap (λ it. on_some it (λ sum. cond (eqb sum.0 (xxh32 last)) (some sum.1) none)) there
           ∙ ap (λ b. cond b (some way.borrow-number.new.rest.now) none) agrees ∙ ap (λ it. some it.now) (sym way.src-rest-is))
     ] in
-  let ending : frame_out frame expected ≡ tail end = ended ∙ ap (λ it. on_some it tail) summed in
+  let ending : frame_by known.args.any frame expected ≡ tail end = ended ∙ ap (λ it. on_some it tail) summed in
   let empty = known.is_empty.ensures.value in
+  let any = known.args.any in let size = eqb (length last) expected in
+  let finish : (it : Bool) → (any || size) ≡ it → known.is_empty.result ≡ true → tail end ≡ cond it (some last) none
+        = λ it is ended. (λ i. cond ((sym empty ∙ ended) i && is i) (some last) none) in
   elim known.after-if-is_empty.branch [
-      inl way ↦ way.value-is ∙ sym (ending ∙ (λ i. cond ((sym empty ∙ way.if-is_empty.is) i && (let long = way.len-then-is_empty.ensures.value in let full = way.if-len-expected.is in let it : eqb (length last) expected ≡ true = grind only (long, full) in it) i) (some last) none))
+      inl way ↦ way.value-is ∙ sym (ending ∙ finish true (elim way.after-if-any.branch [
+          inl one ↦ ap (λ b. b || size) one.if-any.is
+        | inr one ↦ ap (λ b. b || size) one.if-any.is ∙ (let long = one.len-else-any.ensures.value in let full = one.if-len-expected.is in let it : size ≡ true = grind only (long, full) in it)
+        ]) way.if-is_empty.is)
     | inr way ↦ way.value-is ∙ sym (ending ∙ elim way.not-then-is_empty.branch [
-          inl one ↦ ap (λ b. cond (b && eqb (length last) expected) (some last) none) (sym empty ∙ one.if-is_empty.is)
-        | inr one ↦ (λ i. cond ((sym empty ∙ one.if-is_empty.is) i && (let long = one.len-then-is_empty.ensures.value in let other = one.if-len-expected.is in let it : eqb (length last) expected ≡ false = grind only (long, other) in it) i) (some last) none)
+          inl one ↦ ap (λ b. cond (b && (any || size)) (some last) none) (sym empty ∙ one.if-is_empty.is)
+        | inr one ↦ finish false (ap (λ b. b || size) one.if-any.is ∙ (let long = one.len-else-any.ensures.value in let other = one.if-len-expected.is in let it : size ≡ false = grind only (long, other) in it)) one.if-is_empty.is
         ])
     ]
 
+-- ---- Frames of unknown size
+
+pub decode-declared-returns-then-not-on : decode-declared-returns-then-not-on-goal {𝓁}
+unfolding declared
+decode-declared-returns-then-not-on known = grind auto
+
+eight : (list : List ℕ) (a b c d e f g h : ℕ) → get_elem? list 6 ≡ some a → get_elem? list 7 ≡ some b → get_elem? list 8 ≡ some c → get_elem? list 9 ≡ some d
+  → get_elem? list 10 ≡ some e → get_elem? list 11 ≡ some f → get_elem? list 12 ≡ some g → get_elem? list 13 ≡ some h
+  → take 8 (drop 6 list) ≡ a ∷ (b ∷ (c ∷ (d ∷ (e ∷ (f ∷ (g ∷ (h ∷ [])))))))
+eight list a b c d e f g h ia ib ic id ie if-it ig ih =
+  ap (take 8) (next list 6 a ia ∙ ap (λ it. a ∷ it) (next list 7 b ib ∙ ap (λ it. b ∷ it) (next list 8 c ic ∙ ap (λ it. c ∷ it) (next list 9 d id
+    ∙ ap (λ it. d ∷ it) (next list 10 e ie ∙ ap (λ it. e ∷ it) (next list 11 f if-it ∙ ap (λ it. f ∷ it) (next list 12 g ig ∙ ap (λ it. g ∷ it) (next list 13 h ih))))))))
+  where
+    next : (list : List ℕ) (i it : ℕ) → get_elem? list i ≡ some it → drop i list ≡ it ∷ drop (suc i) list
+    next [] _ _ is = absurd (grind only is)
+    next (_ ∷ list) zero _ is = (let same = is in grind only same)
+    next (_ ∷ list) (suc i) it is = next list i it is
+
+pub decode-declared-returns : decode-declared-returns-goal {𝓁}
+unfolding declared
+decode-declared-returns known =
+  let input = known.args.input.now in
+  let bytes = eight input known.element-input-2.value known.element-input-3.value known.element-input-4.value known.element-input-5.value known.element-input-6.value known.element-input-7.value known.element-input-8.value known.element-input-9.value
+        known.element-input-2.is known.element-input-3.is known.element-input-4.is known.element-input-5.is known.element-input-6.is known.element-input-7.is known.element-input-8.is known.element-input-9.is in
+  let long = known.if-len-lt14.is in let len = known.len.ensures.value in let flags = known.on.ensures.value in let yes-it = known.if-not-on.is in let fourth = known.element-input.is in
+  let good : (ltb (length input) 14 || not (on (get_or input 4 0) 8)) ≡ false = grind (auto, long, len, flags, yes-it, fourth) in
+  ap (λ n. some n) (known.from_le_bytes.ensures.value.0 ∙ ap of_little_endian (sym bytes)) ∙ ap (λ b. cond b none (some (of_little_endian (take 8 (drop 6 input))))) (sym good)
+
+pub decode-decode_frame_within-returns : decode-decode_frame_within-returns-goal {𝓁}
+unfolding frame_within
+decode-decode_frame_within-returns known =
+  let input = known.args.input.now in let limit = known.args.limit in let declared-is = known.declared.ensures.value in
+  elim known.match-declared.branch [
+      inl way ↦ way.value-is ∙ elim way.if-size-limit.branch [
+          inl one ↦ one.value-is ∙ ap (λ b. cond b none (frame_by false input way.in-Some.field-0)) (let over = one.if-size-limit.is in let it : true ≡ ltb limit way.in-Some.field-0 = grind only over in it)
+        | inr one ↦ one.value-is ∙ one.frame.ensures.exact ∙ ap (λ b. cond b none (frame_by false input way.in-Some.field-0)) (let fits = one.if-size-limit.is in let it : false ≡ ltb limit way.in-Some.field-0 = grind only fits in it)
+        ] ∙ ap Whole (sym way.in-Some.is ∙ declared-is)
+    | inr way ↦ way.value-is ∙ way.frame-in-None.ensures.exact
+        ∙ ap (frame_by true input) (let least = way.min.ensures.value in let most = way.saturating_mul.ensures.value in let len = way.len.ensures.value in let small = known.ranges.limit in let it : way.min.result ≡ min limit (255 * length input) = omega (least, most, len, small, known.target-width) in it)
+        ∙ ap Whole (sym way.in-None.is ∙ declared-is)
+    ]
+  where
+    Whole : Option ℕ → Option (List ℕ)
+    Whole it = elim it as (λ _. Option (List ℕ)) [ some size ↦ cond (ltb known.args.limit size) none (frame_by false known.args.input.now size) | none ↦ frame_by true known.args.input.now (min known.args.limit (255 * length known.args.input.now)) ]

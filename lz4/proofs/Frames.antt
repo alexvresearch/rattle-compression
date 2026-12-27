@@ -4,7 +4,7 @@ mod Frames {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Numbers.Bits use little_endian
-from Rattle.lz4.crate.needs use decode-chunk-returns-clause-more-goal, decode-decode_frame-loop-src-preserved-goal, decode-header-returns-clause-read-goal, encode-chunk-returns-goal, encode-encode_frame-loop-pos-preserved-goal, encode-encode_frame-returns-goal
+from Rattle.lz4.crate.needs use decode-chunk-returns-clause-more-goal, decode-frame-loop-src-preserved-goal, decode-header-returns-clause-read-goal, encode-chunk-returns-goal, encode-encode_frame-loop-pos-preserved-goal, encode-encode_frame-returns-goal
 from Rattle.lz4.crate.proofs.Blocks {𝓁} use cut, joined, long-drop, no-more, opens, take-all, take-on
 from Rattle.lz4.crate.proofs.Reading {𝓁} use copied-long
 from Rattle.lz4.crate.proofs.Steps {𝓁} use chunk-step
@@ -137,8 +137,8 @@ good-more : (independent : Bool) (max : ℕ) (before : List ℕ) (chunks : List 
 good-more _ _ _ [] _ _ good = (good, tt)
 good-more independent max _ (first ∷ rest) chunk (one, more) good = (one, good-more independent max first.2 rest chunk more good)
 
-pub decode-decode_frame-loop-src-preserved : decode-decode_frame-loop-src-preserved-goal {𝓁}
-decode-decode_frame-loop-src-preserved known =
+pub decode-frame-loop-src-preserved : decode-frame-loop-src-preserved-goal {𝓁}
+decode-frame-loop-src-preserved known =
   let ((steps, short, (head, head-is, same)), _, (code, chunks, max-is, input-is, good, out-is)) = known.loop-src.invariant in
   let (flags, max) = known.in_ok-flags.field-0 in
   let went : known.chunk.result ≡ Some true = known.in_ok-chunk.is ∙ ap some known.loop-src-test.is in

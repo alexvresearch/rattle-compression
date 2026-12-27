@@ -4,7 +4,7 @@ mod Steps {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
-from Rattle.lz4.specs use Again, after_sum, block_after, block_out, chunk_after, chunk_in, chunks_after, copied, copy_after, finished, frame_out, header_bytes, header_in, length_in, literals_after, literals_then, on, on_some, plus, sum_in, taken, word_in, xxh32
+from Rattle.lz4.specs use Again, after_sum, block_after, block_out, chunk_after, chunk_in, chunks_after, copied, copy_after, finished, frame_by, header_bytes, header_in, length_in, literals_after, literals_then, on, on_some, plus, sum_in, taken, word_in, xxh32
 from RattleGenerated.Prelude use Some, usize_bits, ⊤
 from native.Bool use eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, length, length-append, take
@@ -87,11 +87,11 @@ two-low (_ ∷ (_ ∷ (_ ∷ _))) _ _ long _ _ = absurd (omega long)
 
 -- ---- Frames
 
-pub frame-is : (frame : List ℕ) (expected flags max : ℕ) (head : List ℕ) → expected ≤ 255 * length frame → header_in expected frame ≡ some ((flags, max), head)
-  → frame_out frame expected ≡ on_some (chunks_after (length frame) flags max expected [] head) (finished flags expected)
-frame-is frame expected flags max head enough is =
-  ap (λ b. cond b none (on_some (header_in expected frame) (λ head. on_some (chunks_after (length frame) head.0.0 head.0.1 expected [] head.1) (finished head.0.0 expected)))) (within (255 * length frame) expected enough)
-    ∙ ap (λ it. on_some it (λ head. on_some (chunks_after (length frame) head.0.0 head.0.1 expected [] head.1) (finished head.0.0 expected))) is
+pub frame-is : (any : Bool) (frame : List ℕ) (expected flags max : ℕ) (head : List ℕ) → expected ≤ 255 * length frame → header_in expected frame ≡ some ((flags, max), head)
+  → frame_by any frame expected ≡ on_some (chunks_after (length frame) flags max expected [] head) (finished any flags expected)
+frame-is any frame expected flags max head enough is =
+  ap (λ b. cond b none (on_some (header_in expected frame) (λ head. on_some (chunks_after (length frame) head.0.0 head.0.1 expected [] head.1) (finished any head.0.0 expected)))) (within (255 * length frame) expected enough)
+    ∙ ap (λ it. on_some it (λ head. on_some (chunks_after (length frame) head.0.0 head.0.1 expected [] head.1) (finished any head.0.0 expected))) is
 
 pub no-chunk : (steps flags max expected : ℕ) (out text : List ℕ) → chunk_in flags max expected out text ≡ none → chunks_after steps flags max expected out text ≡ none
 no-chunk zero _ _ _ _ _ _ = refl

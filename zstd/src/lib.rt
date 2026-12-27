@@ -12,7 +12,7 @@ mod huffman;
 mod sequences;
 mod symbols;
 
-pub use decode::decode;
+pub use decode::{decode, decode_within};
 pub use encode::encode;
 
 const MAGIC: usize = 0xfd2f_b528;

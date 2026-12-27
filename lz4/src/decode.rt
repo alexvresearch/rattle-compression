@@ -213,12 +213,11 @@ fn chunk(src: &mut Cursor<'_>, out: &mut Vec<u8>, flags: u8, max: usize, expecte
     Some(true)
 }
 
-/// Decode a frame of known size. Malformed input, a wrong checksum, an
-/// external dictionary or another size returns None.
-pub fn decode_frame(input: &[u8], expected: usize) -> Option<Vec<u8>>
-    ensures size { (it : _) → result ≡ Some it → length it ≡ expected }
-    ensures read { (it : _) → result ≡ Some it → specs.IsFrame input.now it }
-    ensures exact { result ≡ specs.frame_out input.now expected }
+/// Read a whole frame. With `any`, up to `expected` bytes will do.
+fn frame(input: &[u8], expected: usize, any: bool) -> Option<Vec<u8>>
+    ensures size { (it : _) → result ≡ Some it → any ≡ false → length it ≡ expected }
+    ensures read { (it : _) → result ≡ Some it → any ≡ false → specs.IsFrame input.now it }
+    ensures exact { result ≡ specs.frame_by any input.now expected }
 {
     if expected > input.len().saturating_mul(255) { return None; }
     let mut src = Cursor { rest: input };
@@ -226,5 +225,34 @@ pub fn decode_frame(input: &[u8], expected: usize) -> Option<Vec<u8>>
     let mut out = Vec::new();
     while chunk(&mut src, &mut out, flags, max, expected)? {}
     if on(flags, 4) && src.number()? != checksum(&out) { return None; }
-    if src.rest.is_empty() && out.len() == expected { Some(out) } else { None }
+    if src.rest.is_empty() && (any || out.len() == expected) { Some(out) } else { None }
+}
+
+/// Decode a frame of known size. Malformed input, a wrong checksum, an
+/// external dictionary or another size returns None.
+pub fn decode_frame(input: &[u8], expected: usize) -> Option<Vec<u8>>
+    ensures size { (it : _) → result ≡ Some it → length it ≡ expected }
+    ensures read { (it : _) → result ≡ Some it → specs.IsFrame input.now it }
+    ensures exact { result ≡ specs.frame_out input.now expected }
+{
+    frame(input, expected, false)
+}
+
+/// The size that a frame's header gives for its content, if it gives one.
+fn declared(input: &[u8]) -> Option<usize>
+    ensures { result ≡ specs.declared input.now }
+{
+    if input.len() < 14 || !on(input[4], 8) { return None; }
+    Some(u64::from_le_bytes([input[6], input[7], input[8], input[9], input[10], input[11], input[12], input[13]]) as usize)
+}
+
+/// Decode a frame with at most `limit` bytes of content. No frame can hold
+/// more than 255 times its own size.
+pub fn decode_frame_within(input: &[u8], limit: usize) -> Option<Vec<u8>>
+    ensures { result ≡ specs.frame_within limit input.now }
+{
+    match declared(input) {
+        Some(size) => if size > limit { None } else { frame(input, size, false) },
+        None => frame(input, limit.min(input.len().saturating_mul(255)), true),
+    }
 }

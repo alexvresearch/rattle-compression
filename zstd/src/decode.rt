@@ -6,6 +6,8 @@ use crate::sequences::{History, Place};
 ghost { from Prim.Native.Nat use ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
 ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from native.List use length };
+ghost { from std.Bool use false };
+ghost { from std.List use [] };
 ghost { from std.Path use ◌≡◌ };
 
 const MAX_BYTES: usize = 512 * 1024 * 1024;
@@ -180,20 +182,16 @@ fn frame(source: &mut Cursor<'_>, out: &mut Vec<u8>, expected: usize) -> Option<
     if sum == checksum(&out[start..]) as usize { Some(()) } else { None }
 }
 
-/// Decode complete frames of known combined size, up to 512 MiB.
-/// An external dictionary, malformed frame or length mismatch returns None.
-pub fn decode(input: &[u8], expected: usize) -> Option<Vec<u8>>
-    ensures size { (it : _) → result ≡ Some it → length it ≡ expected }
-    ensures exact { result ≡ specs.decoded input.now expected }
+fn whole(input: &[u8], limit: usize) -> Option<Vec<u8>>
+    ensures { result ≡ specs.frames_in (length input.now) input.now false [] limit }
 {
-    if expected > MAX_BYTES { return None; }
     let mut source = Cursor { rest: input };
     let mut out = Vec::new();
     let mut found = false;
     while !source.rest.is_empty() {
         let magic = source.number(4)?;
         if magic == MAGIC {
-            frame(&mut source, &mut out, expected)?;
+            frame(&mut source, &mut out, limit)?;
             found = true;
         } else if magic / 16 == 0x184d2a5 {
             let n = source.number(4)?;
@@ -202,5 +200,23 @@ pub fn decode(input: &[u8], expected: usize) -> Option<Vec<u8>>
             return None;
         }
     }
-    if found && out.len() == expected { Some(out) } else { None }
+    if found { Some(out) } else { None }
+}
+
+/// Decode complete frames with at most `limit` bytes of content in all, and
+/// never more than 512 MiB. A malformed frame or one that needs a dictionary
+/// returns None.
+pub fn decode_within(input: &[u8], limit: usize) -> Option<Vec<u8>>
+    ensures { result ≡ specs.decoded_within input.now limit }
+{
+    whole(input, limit.min(MAX_BYTES))
+}
+
+/// Decode complete frames of known combined size, up to 512 MiB.
+pub fn decode(input: &[u8], expected: usize) -> Option<Vec<u8>>
+    ensures size { (it : _) → result ≡ Some it → length it ≡ expected }
+    ensures exact { result ≡ specs.decoded input.now expected }
+{
+    let out = decode_within(input, expected)?;
+    if out.len() == expected { Some(out) } else { None }
 }

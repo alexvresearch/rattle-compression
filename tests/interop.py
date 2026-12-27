@@ -75,6 +75,40 @@ def reference_frames():
     }
 
 
+# Frames that don't give their size, at settings that change the format.
+TOOLS = {
+    "lz4::decode_frame_within": [["lz4", "-q", "-c", *flags] for flags in (["-1"], ["-9"], ["-12", "-B4"], ["-1", "-B4", "-BD", "-BX"], ["--no-frame-crc"], ["--content-size"])],
+    "zstd::decode_within": [["zstd", "-q", "-c", *flags] for flags in (["-1"], ["-5"], ["-12"], ["-19"], ["--ultra", "-22"], ["--no-check"])],
+}
+
+
+def mixed():
+    """Repeated words, numbers and noise, so that every kind of block occurs."""
+    out, state = bytearray(), 1
+    for i in range(9000):
+        state = (state * 1103515245 + 12345) % 2**31
+        out += b"%d,%s,%d\n" % (i, (b"Oslo", b"Lima", b"Quito")[state >> 16 & 1], state >> 12)
+        if i % 3000 == 0:
+            for _ in range(3000):
+                state = (state * 1103515245 + 12345) % 2**31
+                out.append(state >> 16 & 255)
+    return bytes(out)
+
+
+def tool_program(data):
+    source = "fn main() {\n    let original = " + str(list(data)) + ";\n"
+    for call, commands in TOOLS.items():
+        for command in commands:
+            frame = subprocess.check_output(command, input=data)
+            source += f"""    let frame = {list(frame)};
+    assert_eq!({call}(&frame, original.len()), Some(original.to_vec()));
+    assert_eq!({call}(&frame, original.len() + 1000), Some(original.to_vec()));
+    assert_eq!({call}(&frame, original.len() - 1), None);
+    assert_eq!({call}(&frame[..frame.len() - 1], original.len()), None);
+"""
+    return "use compression::{lz4, zstd};\n" + source + "}\n"
+
+
 def program(frames):
     # The single-file runner reads its source from a tar stream. Embed the
     # reference bytes so this check also works with a remote Docker daemon.
@@ -169,6 +203,11 @@ def main():
     print("ok gzip, zlib and plain DEFLATE, levels 0 to 9")
     if result:
         raise ValueError("Unexpected trailing output")
+    with tempfile.TemporaryDirectory() as tmp:
+        app = Path(tmp) / "tools.rt"
+        app.write_text(tool_program(mixed()))
+        subprocess.check_output([ROOT / "run", app])
+    print("ok lz4 and zstd files at", sum(map(len, TOOLS.values())), "settings, without a known size")
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ mod checksum;
 mod decode;
 mod encode;
 
-pub use decode::{decode_block, decode_frame};
+pub use decode::{decode_block, decode_frame, decode_frame_within};
 pub use encode::{encode_block, encode_frame};
 
 const MAGIC: u32 = 0x184d_2204;
