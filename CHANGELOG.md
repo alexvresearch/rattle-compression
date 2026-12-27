@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- Track the total distance back to a DEFLATE match as the writer follows
+  each link. The search window, level settings and match ordering stay the same.
+
 - `zstd::encode_with_checksum` and `zstd::encode_at_with_checksum` write a
   content checksum for each frame. Existing writers keep their original output.
 - The GZIP, zlib and plain DEFLATE writers skip candidates that cannot

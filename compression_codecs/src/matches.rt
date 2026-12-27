@@ -82,14 +82,17 @@ impl Places {
         ensures { specs.Matches input.now pos end result }
     {
         let mut best = Match { at: 0, size: 0 };
-        let mut next = first;
+        if first == 0 || first > pos { return best; }
+        // Accumulate link distances until the chain leaves the window.
+        // A missing link goes past the input start or exceeds REACH if capped.
+        let mut back = pos - (first - 1);
         let mut left = tries;
-        while left > 0 && next != 0 && next <= pos && pos - (next - 1) <= REACH {
-            let at = next - 1;
+        while left > 0 && back <= REACH && back <= pos {
+            let at = pos - back;
             let size = same(input, at, pos, end, best.size.max(previous));
             if size > best.size { best = Match { at, size }; }
             if size == end - pos { break; }
-            next = next.saturating_sub(self.before[at % REACH] as usize);
+            back += self.before[at % REACH] as usize;
             left -= 1;
         }
         best

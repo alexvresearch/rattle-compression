@@ -1,5 +1,7 @@
 # Smaller DEFLATE match chains
 
+[Latest comparison · Following DEFLATE match distances](workload-tuning.md)
+
 The median time for the [same workload](workload.md) fell **8.2%**
 from the [first change](workload-optimization.md). A second comparison with
 the original version measured a **43.9%** reduction in total.

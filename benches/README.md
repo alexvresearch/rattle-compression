@@ -1,6 +1,8 @@
 # Benchmarks
 
-[Latest comparison · Smaller DEFLATE match chains](workload-followup.md)
+[Latest comparison · Following DEFLATE match distances](workload-tuning.md)
+
+[Previous comparison · Smaller DEFLATE match chains](workload-followup.md)
 
 [First change to DEFLATE match selection](workload-optimization.md)
 

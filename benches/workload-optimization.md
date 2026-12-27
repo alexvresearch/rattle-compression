@@ -1,6 +1,8 @@
 # Archiving gateway logs
 
-[Latest comparison · Smaller DEFLATE match chains](workload-followup.md)
+[Latest comparison · Following DEFLATE match distances](workload-tuning.md)
+
+[Previous comparison · Smaller DEFLATE match chains](workload-followup.md)
 
 Filtering copy candidates cut median round-trip time by **39.3%** in this run.
 The [workload](workload.md) and reference use the same inputs, timing boundaries
