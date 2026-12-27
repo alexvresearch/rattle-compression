@@ -5,7 +5,9 @@
 - `zstd::encode_with_checksum` and `zstd::encode_at_with_checksum` write a
   content checksum for each frame. Existing writers keep their original output.
 - The GZIP, zlib and plain DEFLATE writers skip candidates that cannot
-  give a longer copy, keeping the same output at each level.
+  give a longer copy, keeping the same output at each level. Storing
+  distances between candidates in two bytes saves 192 KiB per writer
+  on x86-64.
 
 ## 0.1.0
 

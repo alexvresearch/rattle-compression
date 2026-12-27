@@ -1,4 +1,4 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.compression_codecs.specs.Gzip use Rows, Steps, all_bits, bits_in, blocks_from, code_of, distance_steps, dynamic_in, length_steps, rows_now, symbol_in, symbols_from, widths_from
 from Rattle.compression_codecs.specs.Snappy use SameRun, copied, little, on_some
 from Rattle.compression_codecs.types use deflate-Tally, deflate-Token, deflate-Writer, huffman-Codes, matches-Match, matches-Places, widths-Table
@@ -20,7 +20,7 @@ slot_of input pos = little (take 4 (drop pos input)) * 2654435761 % 4294967296 /
 
 unfoldable pub added : (input : List ℕ) → (pos : ℕ) → matches-Places → ℕ × matches-Places
 added input pos places = cond (ltb (length input - pos) 4) (0, places)
-  (get_or places.last (slot_of input pos) 0, record { last = set places.last (slot_of input pos) (pos + 1); before = set places.before (pos % 32768) (get_or places.last (slot_of input pos) 0); })
+  (get_or places.last (slot_of input pos) 0, record { last = set places.last (slot_of input pos) (pos + 1); before = set places.before (pos % 32768) (min (pos + 1 - get_or places.last (slot_of input pos) 0) 65535); })
 
 -- ---- Tokens
 

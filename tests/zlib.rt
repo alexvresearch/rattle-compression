@@ -7,6 +7,12 @@ fn match_choices() {
     assert_eq!(raw::decode(&stream, pairs.len()).as_deref(), Some(&pairs[..]));
     assert_eq!(stream, &[75, 76, 74, 78, 73, 77, 51, 132, 80, 70, 32, 202, 24, 42, 164, 8, 161, 237, 19, 147, 146, 1]);
 
+    // Follow a shorter match to the exact start of the 32 KiB window.
+    let mut window = vec![0u8; 32768];
+    window[..8].copy_from_slice(b"abcdefgh");
+    window[32760..].copy_from_slice(b"abcdxyzw");
+    assert_eq!(raw::encode_with(&window, b"abcdefgh", 6), &[131, 221, 255, 15, 0]);
+
     // Level 3 takes "abcd". Level 6 emits 'a' to copy "bcdefghi" instead.
     let dictionary = b"abcdXbcdefghiZ";
     assert_eq!(raw::encode_with(dictionary, b"abcdefghi", 3), &[3, 241, 192, 44, 0]);

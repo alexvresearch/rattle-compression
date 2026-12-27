@@ -10,11 +10,12 @@ ghost { from std.Path use ◌≡◌ };
 pub(crate) const REACH: usize = 32768;
 
 /// The last place of each hash, and for each place the one before with the
-/// same hash. Both count from one, and zero is none.
+/// same hash. Heads count from one. Links are backward distances capped
+/// beyond the 32 KiB window, so two bytes suffice even on long inputs.
 #[derive(Drop)]
 pub(crate) struct Places {
     last: Vec<usize>,
-    before: Vec<usize>,
+    before: Vec<u16>,
     ghost many_last: { length last ≡ 32768 },
     ghost many_before: { length before ≡ 32768 },
 }
@@ -70,7 +71,7 @@ impl Places {
         let seen = self.last[slot];
         self.last[slot] = pos + 1;
         let place = pos % REACH;
-        self.before[place] = seen;
+        self.before[place] = (pos + 1).saturating_sub(seen).min(65535) as u16;
         seen
     }
 
@@ -88,7 +89,7 @@ impl Places {
             let size = same(input, at, pos, end, best.size.max(previous));
             if size > best.size { best = Match { at, size }; }
             if size == end - pos { break; }
-            next = self.before[at % REACH];
+            next = next.saturating_sub(self.before[at % REACH] as usize);
             left -= 1;
         }
         best

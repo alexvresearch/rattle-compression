@@ -1,5 +1,7 @@
 # Archiving gateway logs
 
+[Latest comparison · Smaller DEFLATE match chains](workload-followup.md)
+
 Filtering copy candidates cut median round-trip time by **39.3%** in this run.
 The [workload](workload.md) and reference use the same inputs, timing boundaries
 and accuracy checks as the [previous comparison](https://github.com/alexvresearch/rattle-compression/tree/e67e0c35fce97f147b10e3d52e14551bff6769a4/benches/workload.md).

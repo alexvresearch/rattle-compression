@@ -1,6 +1,8 @@
 # Benchmarks
 
-[Before and after the latest change to DEFLATE match selection](workload-optimization.md)
+[Latest comparison · Smaller DEFLATE match chains](workload-followup.md)
+
+[First change to DEFLATE match selection](workload-optimization.md)
 
 [Archive and recover a gateway log batch with Rattle and Python zlib](workload.md)
 
