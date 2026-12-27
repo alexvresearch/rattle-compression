@@ -1,4 +1,4 @@
-use dataframe_codecs::{gzip, snappy};
+use codecs::{gzip, snappy};
 use pages::{Decoder, Error, Format};
 
 fn mixed_pages() {

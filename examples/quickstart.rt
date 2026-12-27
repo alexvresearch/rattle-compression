@@ -1,4 +1,4 @@
-use dataframe_codecs::gzip;
+use codecs::gzip;
 
 fn main() {
     let rows = b"city,count\nOslo,17\nLima,25\n";

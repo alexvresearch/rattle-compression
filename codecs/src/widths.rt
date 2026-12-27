@@ -1,0 +1,159 @@
+//! Huffman codes from how often each symbol comes.
+
+use crate::bits::Bits;
+use crate::huffman::Codes;
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌*◌, ◌≤◌, ◌<◌, ◌^◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.List use length };
+ghost { from std.Bool use true };
+ghost { from std.Path use ◌≡◌ };
+
+/// A code to write with: the bits of each symbol and how many there are, or
+/// zero bits for a symbol without a code.
+#[derive(Drop)]
+pub(crate) struct Table {
+    pub(crate) codes: Codes,
+    pub(crate) widths: Vec<u8>,
+    pub(crate) entries: Vec<(u16, u8)>,
+    ghost whole: { specs.code_of true widths ≡ Some (specs.rows_now codes) },
+    ghost right: { specs.Right (specs.rows_now codes) entries },
+}
+
+/// The lowest `width` bits in the other order.
+#[inline(always)]
+pub(crate) fn turned(value: u32, width: u32) -> u32
+    requires { (1 ≤ width) × (width ≤ 16) × (value < 2 ^ 16) }
+    ensures bits { specs.bits_in width result ≡ specs.high_bits width value }
+    ensures small { result < 2 ^ width }
+{
+    (value as u16).reverse_bits() as u32 >> (16 - width)
+}
+
+/// Whether these bits stand for this symbol.
+fn stands(codes: &Codes, value: u16, width: u8, symbol: usize) -> bool
+    ensures { result ≡ true → (width ≤ 15) × (specs.symbol_in (specs.rows_now codes.now) (specs.bits_in width value) ≡ Some (symbol, [])) }
+{
+    if width > 15 { return false; }
+    let bytes = value.to_le_bytes();
+    let mut bits = Bits::new(&bytes);
+    match codes.symbol(&mut bits) {
+        Some(found) => found == symbol && bits.rest.len() <= 2 && bits.rest.len() * 8 + bits.left + width as usize == 16,
+        None => false,
+    }
+}
+
+impl Table {
+    /// The code in which each symbol has this width. A single code of one
+    /// bit can be allowed.
+    pub(crate) fn new(widths: Vec<u8>, single: bool) -> Option<Table>
+        requires { length widths ≤ 2 ^ 15 }
+        ensures { (table : _) → result ≡ Some table → (table.widths ≡ widths) × (length table.entries ≡ length widths) × (specs.code_of single widths ≡ Some (specs.rows_now table.codes)) }
+    {
+        let codes = Codes::new(&widths, single)?;
+        let mut entries = vec![(0u16, 0u8); widths.len()];
+        let mut value = 0u32;
+        let mut place = 0;
+        let mut width = 0;
+        while width < 15 {
+            let end = place + codes.counts[width];
+            width += 1;
+            value = value.wrapping_mul(2);
+            while place < end {
+                let symbol = codes.symbols[place] as usize;
+                let bits = turned(value % 65536, width as u32) as u16;
+                if symbol >= entries.len() || !stands(&codes, bits, width as u8, symbol) { return None; }
+                entries[symbol] = (bits, width as u8);
+                value = value.wrapping_add(1);
+                place += 1;
+            }
+        }
+        Some(Table { codes, widths, entries })
+    }
+}
+
+/// The place of the lighter of the next leaf and the next inner node.
+fn lighter(weights: &[u64], leaves: usize, leaf: &mut usize, inner: &mut usize) -> usize
+    requires { (leaves ≤ inner.old) × (inner.old ≤ length weights.now) × (leaf.old ≤ leaves) × (leaf.old + inner.old < leaves + length weights.now) }
+    ensures inside { result < length weights.now }
+    ensures one { (leaves ≤ inner.new) × (inner.new ≤ length weights.now) × (leaf.new ≤ leaves) × (leaf.new + inner.new ≡ leaf.old + inner.old + 1) }
+{
+    if *leaf < leaves && (*inner >= weights.len() || weights[*leaf] <= weights[*inner]) {
+        *leaf += 1;
+        *leaf - 1
+    } else {
+        *inner += 1;
+        *inner - 1
+    }
+}
+
+/// How many steps each leaf is away from the root, if the two lightest nodes
+/// are joined until one is left. The leaves come from the lightest.
+fn depths(leaves: &[u64]) -> Vec<usize>
+    ensures { length leaves.now ≤ length result }
+{
+    let count = leaves.len();
+    let mut weights = leaves.to_vec();
+    let mut parents = vec![0usize; count];
+    let (mut leaf, mut inner) = (0, count);
+    while weights.len() - inner + (count - leaf) >= 2 {
+        let one = lighter(&weights, count, &mut leaf, &mut inner);
+        let two = lighter(&weights, count, &mut leaf, &mut inner);
+        parents[one] = weights.len();
+        parents[two] = weights.len();
+        weights.push(weights[one].saturating_add(weights[two]));
+        parents.push(0);
+    }
+    let mut depths = vec![0usize; parents.len()];
+    let mut i = parents.len();
+    while i > 0 {
+        i -= 1;
+        let up = parents[i];
+        if up > i && up < depths.len() { depths[i] = depths[up].saturating_add(1); }
+    }
+    depths
+}
+
+/// The symbols that occur, from the rarest, with how often they do. There
+/// are at least two, so that each has a bit or more.
+fn sorted(counts: &[u32], round: u32) -> Vec<u64>
+    requires { round < 32 }
+{
+    let mut keys = Vec::new();
+    let mut symbol = 0;
+    while symbol < counts.len() {
+        if counts[symbol] > 0 { keys.push(((counts[symbol] >> round) as u64 + 1) * 65536 + symbol as u64 % 65536); }
+        symbol += 1;
+    }
+    let mut extra = 0;
+    while keys.len() < 2 && extra < counts.len() {
+        if counts[extra] == 0 { keys.push(65536 + extra as u64 % 65536); }
+        extra += 1;
+    }
+    keys.sort_unstable();
+    keys
+}
+
+/// Widths of at most `most` for the symbols that occur, where those that
+/// occur more often are shorter. The rest have none.
+pub(crate) fn widths(counts: &[u32], most: usize) -> Vec<u8>
+    ensures { length result ≡ length counts.now }
+{
+    let mut round = 0;
+    loop {
+        let keys = sorted(counts, round);
+        let leaves: Vec<u64> = keys.iter().map(|key| *key / 65536).collect();
+        let steps = depths(&leaves);
+        let mut made = vec![0u8; counts.len()];
+        let mut deepest = 0;
+        let mut i = 0;
+        while i < keys.len() && i < steps.len() {
+            let symbol = (keys[i] % 65536) as usize;
+            if symbol < made.len() { made[symbol] = steps[i].min(255) as u8; }
+            deepest = deepest.max(steps[i]);
+            i += 1;
+        }
+        if deepest <= most || round >= 31 { return made; }
+        round += 1;
+    }
+}

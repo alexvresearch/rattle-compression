@@ -4,7 +4,7 @@ from Rattle.core.specs.Numbers.Int use signed
 from RattleIntegers.Integer use ℤ
 from RattleGenerated.Prelude use Err, Ok, Result
 from RattleOwnership.References use RefValue
-from Rattle.dataframe_codecs.specs use gzip_out, hybrid_out, snappy_out
+from Rattle.codecs.specs use gzip_out, hybrid_out, snappy_out
 from Rattle.lz4.specs use block_out, frame_out, on_some
 from Rattle.pages.types use Decoder, Descriptor, Encoder, Error, FlatColumn, Format, LevelError, Page, PlainError, ReadError, Reader, V2Descriptor, V2Payload, Values
 from Rattle.zstd.specs use decoded

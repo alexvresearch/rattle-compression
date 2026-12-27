@@ -1,0 +1,91 @@
+//! Finding bytes that came before.
+
+use crate::copies::word;
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌, ◌<◌ };
+ghost { from native.List use length, replicate };
+ghost { from std.Path use ◌≡◌ };
+
+/// How far back a copy can reach.
+pub(crate) const REACH: usize = 32768;
+
+/// The last place of each hash, and for each place the one before with the
+/// same hash. Both count from one, and zero is none.
+#[derive(Drop)]
+pub(crate) struct Places {
+    last: Vec<usize>,
+    before: Vec<usize>,
+    ghost many_last: { length last ≡ 32768 },
+    ghost many_before: { length before ≡ 32768 },
+}
+
+/// Bytes that are the same as `size` bytes at another place.
+#[derive(Drop)]
+pub(crate) struct Match {
+    pub(crate) at: usize,
+    pub(crate) size: usize,
+}
+
+/// How many bytes from both places on are the same, up to `end`.
+#[inline(always)]
+fn same(input: &[u8], at: usize, pos: usize, end: usize) -> usize
+    requires { (at < pos) × (pos ≤ end) × (end ≤ length input.now) }
+    ensures room { pos + result ≤ end }
+    ensures same { specs.SameRun input.now at pos result }
+{
+    let mut len = 0;
+    while pos + len < end && input[at + len] == input[pos + len] { len += 1; }
+    len
+}
+
+/// A number for the four bytes from this place on.
+#[inline(always)]
+fn slot(input: &[u8], pos: usize) -> usize
+    requires { pos + 4 ≤ length input.now }
+    ensures value { result ≡ specs.slot_of input.now pos }
+    ensures small { result < 32768 }
+{
+    (word(input, pos).wrapping_mul(0x9e37_79b1) >> 17) as usize
+}
+
+impl Places {
+    pub(crate) fn new() -> Places
+        ensures last { result.last ≡ replicate 32768 0 }
+        ensures before { result.before ≡ replicate 32768 0 }
+    {
+        Places { last: vec![0; 32768], before: vec![0; REACH] }
+    }
+
+    /// This place becomes the last with its hash. The one before it, from one.
+    #[inline(always)]
+    pub(crate) fn add(&mut self, input: &[u8], pos: usize) -> usize
+        ensures { (result, self.new) ≡ specs.added input.now pos self.old }
+    {
+        if input.len().saturating_sub(pos) < 4 { return 0; }
+        let slot = slot(input, pos);
+        let seen = self.last[slot];
+        self.last[slot] = pos + 1;
+        let place = pos % REACH;
+        self.before[place] = seen;
+        seen
+    }
+
+    /// The longest of the first `tries` matches from this place on.
+    pub(crate) fn longest(&self, input: &[u8], first: usize, pos: usize, end: usize, tries: usize) -> Match
+        requires { (pos ≤ end) × (end ≤ length input.now) }
+        ensures { specs.Matches input.now pos end result }
+    {
+        let mut best = Match { at: 0, size: 0 };
+        let mut next = first;
+        let mut left = tries;
+        while left > 0 && next != 0 && next <= pos && pos - (next - 1) <= REACH {
+            let at = next - 1;
+            let size = same(input, at, pos, end);
+            if size > best.size { best = Match { at, size }; }
+            if size == end - pos { break; }
+            next = self.before[at % REACH];
+            left -= 1;
+        }
+        best
+    }
+}

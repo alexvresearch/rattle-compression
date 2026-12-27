@@ -13,7 +13,7 @@ case "${1-example}" in
     example) set -- examples/quickstart.rt ;;
     test)
         cd "$root"
-        set -- examples/*.rt lz4/tests/*.rt dataframe_codecs/tests/*.rt tests/*.rt
+        set -- examples/*.rt lz4/tests/*.rt codecs/tests/*.rt tests/*.rt
         ;;
     interop) exec python3 "$root/tests/interop.py" ;;
     prove) ;;
@@ -31,7 +31,7 @@ cd "$root"
 # Stream source into a disposable Linux workspace, including on remote Docker hosts.
 archive() {
     if [ -n "${input-}" ]; then set -- -C "$input" main.rt; else set --; fi
-    COPYFILE_DISABLE=1 tar -cf - MODULE.bazel lz4 zstd dataframe_codecs pages tests examples "$@"
+    COPYFILE_DISABLE=1 tar -cf - MODULE.bazel BUILD.bazel src lz4 zstd codecs pages tests examples "$@"
 }
 archive | docker run --rm -i --platform linux/amd64 --network none --cap-drop ALL "$image" sh -ec '
     cd "$(mktemp -d)"
@@ -39,7 +39,7 @@ archive | docker run --rm -i --platform linux/amd64 --network none --cap-drop AL
     if [ "$1" = prove ]; then
         cp "$RATTLE_HOME/cache/MODULE.bazel.lock" .
         exec bazel --batch build --override_module=rattle="$RATTLE_HOME/rattle" \
-            //lz4:lz4 //zstd:zstd //dataframe_codecs:dataframe_codecs //pages:pages
+            //lz4:lz4 //zstd:zstd //codecs:codecs //pages:pages //:compression
     fi
     for program do
         echo "Running $program" >&2
@@ -49,11 +49,12 @@ archive | docker run --rm -i --platform linux/amd64 --network none --cap-drop AL
         for lib in core os access heap global alloc std; do
             set -- "$@" "$lib=$RATTLE_HOME/lib/std/$lib/$lib.rti"
         done
-        for crate in lz4 zstd dataframe_codecs; do
+        for crate in lz4 zstd codecs; do
             set -- "$@" "$crate=$PWD/$crate/src/lib.rt,core,os,std"
         done
-        set -- "$@" "pages=$PWD/pages/src/lib.rt,core,os,std,lz4,zstd,dataframe_codecs"
-        rattle "$@" "app=$PWD/$program,core,os,std,lz4,zstd,dataframe_codecs,pages"
+        set -- "$@" "pages=$PWD/pages/src/lib.rt,core,os,std,lz4,zstd,codecs"
+        set -- "$@" "compression=$PWD/src/lib.rt,core,os,std,lz4,zstd,codecs,pages"
+        rattle "$@" "app=$PWD/$program,core,os,std,lz4,zstd,codecs,pages,compression"
         ./app
     done
 ' sh "$@"

@@ -5,7 +5,7 @@ rattle_library(
     visibility = ["//visibility:public"],
     deps = [
         "@rattle//library/std",
-        "//dataframe_codecs",
+        "//codecs",
         "//lz4",
         "//zstd",
     ],

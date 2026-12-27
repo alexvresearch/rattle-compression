@@ -1,4 +1,4 @@
-use dataframe_codecs::{gzip, snappy};
+use codecs::{gzip, snappy};
 use pages::{Decoder, Encoder, Error, Format, Page, Reader};
 
 // Each encoded page can stand alone, including a zero-byte page. Check

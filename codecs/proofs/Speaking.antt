@@ -1,0 +1,169 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Speaking {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.codecs.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.codecs.crate.proofs.Blocks {𝓁} use next-symbol, symbol_step-left
+from Rattle.codecs.crate.proofs.Copies {𝓁} use copied-long
+from Rattle.codecs.crate.proofs.Huffman {𝓁} use symbol-less
+from Rattle.codecs.crate.proofs.Lists {𝓁} use joined, no-more
+from Rattle.codecs.crate.proofs.Reading {𝓁} use many-bits
+from Rattle.codecs.crate.proofs.Snappy {𝓁} use held, never
+from Rattle.codecs.crate.proofs.Writing {𝓁} use wrote-on
+from Rattle.codecs.specs.Deflate use Ends, Speaks, play, played
+from Rattle.codecs.specs use Read, Rows, Steps, Wrote, all_bits, bits_in, copied, distance_steps, length_steps, on_some, pair_in, repeat_step, rows_now, step_in, symbol_from, symbol_in, symbol_step, symbols_from
+from Rattle.codecs.types use deflate-Token, deflate-Writer, widths-Table
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, length-append, replicate, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Any number of steps that is enough gives the same
+
+pub symbol-with : (rows : Rows) (index : ℕ) (bits : List ℕ) (symbol : ℕ) (left rest : List ℕ) → symbol_from rows index bits ≡ some (symbol, left) → symbol_from rows index (bits ++ rest) ≡ some (symbol, left ++ rest)
+symbol-with [] _ _ _ _ _ is = absurd (never is)
+symbol-with (_ ∷ _) _ [] _ _ _ is = absurd (never is)
+symbol-with (row ∷ rows) index (bit ∷ bits) symbol left rest is = by (ltb (index * 2 + bit) (length row)) (symbol-with rows (index * 2 + bit - length row) bits symbol left rest) (get_elem? row (index * 2 + bit)) is
+  where
+    by : (inside : Bool) → (symbol_from rows (index * 2 + bit - length row) bits ≡ some (symbol, left) → symbol_from rows (index * 2 + bit - length row) (bits ++ rest) ≡ some (symbol, left ++ rest)) → (found : Option ℕ)
+      → cond inside (on_some found (λ symbol. some (symbol, bits))) (symbol_from rows (index * 2 + bit - length row) bits) ≡ some (symbol, left)
+      → cond inside (on_some found (λ symbol. some (symbol, bits ++ rest))) (symbol_from rows (index * 2 + bit - length row) (bits ++ rest)) ≡ some (symbol, left ++ rest)
+    by true _ none is = absurd (never is)
+    by true _ (some it) is = (let one : it ≡ symbol = grind only is in let two : bits ≡ left = grind only is in (λ i. some (one i, two i ++ rest)))
+    by false later _ is = later is
+
+abbrev Then : (steps limit : ℕ) (literals : Rows) (distances : Option Rows) (out : List ℕ) (symbol : ℕ) (rest : List ℕ) → Read
+Then steps limit literals distances out symbol rest = cond (eqb symbol 256) (some (out, rest)) (on_some (symbol_step limit 0 distances out symbol rest) (λ it. symbols_from steps limit 0 literals distances it.0 it.1))
+
+no-symbol : (rows : Rows) → symbol_in rows [] ≡ none
+no-symbol [] = refl
+no-symbol (_ ∷ _) = refl
+
+pub enough : (a b limit : ℕ) (literals : Rows) (distances : Option Rows) (out bits : List ℕ) → length bits ≤ a → length bits ≤ b → symbols_from a limit 0 literals distances out bits ≡ symbols_from b limit 0 literals distances out bits
+enough zero zero _ _ _ _ _ _ _ = refl
+enough zero (suc b) limit literals distances out [] _ _ = sym (ap (λ it. on_some it (λ it. Then b limit literals distances out it.0 it.1)) (no-symbol literals))
+enough zero (suc _) _ _ _ _ (_ ∷ _) short _ = absurd (omega short)
+enough (suc a) zero limit literals distances out [] _ _ = ap (λ it. on_some it (λ it. Then a limit literals distances out it.0 it.1)) (no-symbol literals)
+enough (suc _) zero _ _ _ _ (_ ∷ _) _ short = absurd (omega short)
+enough (suc a) (suc b) limit literals distances out bits one two = by (enough a b limit literals distances) (symbol_in literals bits) refl
+  where
+    Later : Type 0
+    Later = (out bits : List ℕ) → length bits ≤ a → length bits ≤ b → symbols_from a limit 0 literals distances out bits ≡ symbols_from b limit 0 literals distances out bits
+    after : Later → (rest : List ℕ) → length rest < length bits → (symbol : ℕ) (it : Read) → symbol_step limit 0 distances out symbol rest ≡ it
+      → on_some it (λ it. symbols_from a limit 0 literals distances it.0 it.1) ≡ on_some it (λ it. symbols_from b limit 0 literals distances it.0 it.1)
+    after _ _ _ _ none _ = refl
+    after later rest less symbol (some it) is = let fewer = symbol_step-left limit 0 distances out symbol rest it is in later it.0 it.1 (omega (less, fewer, one)) (omega (less, fewer, two))
+    by : Later → (it : Option (ℕ × List ℕ)) → symbol_in literals bits ≡ it → on_some it (λ it. Then a limit literals distances out it.0 it.1) ≡ on_some it (λ it. Then b limit literals distances out it.0 it.1)
+    by _ none _ = refl
+    by later (some it) is = ap (λ more. cond (eqb it.0 256) (some (out, it.1)) more)
+      (after later it.1 (symbol-less literals 0 bits it is) it.0 (symbol_step limit 0 distances out it.0 it.1) refl)
+
+-- ---- One symbol
+
+abbrev pub Means : Rows → (symbol : ℕ) → (added : List ℕ) → Type 0
+Means rows symbol added = (rest : List ℕ) → symbol_in rows (added ++ rest) ≡ some (symbol, rest)
+
+-- A symbol that is there turns the output into `after`.
+one-code : (limit : ℕ) (literals : Rows) (distances : Option Rows) (out : List ℕ) (symbol : ℕ) (added bits after rest : List ℕ) → Means literals symbol added → ¬ (symbol ≡ 256)
+  → symbol_step limit 0 distances out symbol bits ≡ some (after, rest)
+  → symbols_from (length (added ++ bits)) limit 0 literals distances out (added ++ bits) ≡ symbols_from (length rest) limit 0 literals distances after rest
+one-code limit literals distances out symbol added bits after rest means other is =
+  let whole = added ++ bits in
+  let (steps, short, step) = next-symbol (length whole) limit 0 literals distances out whole symbol bits omega (means bits) in
+  let fewer = symbol_step-left limit 0 distances out symbol bits (after, rest) is in
+  step ∙ ap (λ it. cond it (some (out, bits)) (on_some (symbol_step limit 0 distances out symbol bits) (λ it. symbols_from steps limit 0 literals distances it.0 it.1))) (let it : eqb symbol 256 ≡ false = grind only other in it)
+    ∙ ap (λ it. on_some it (λ it. symbols_from steps limit 0 literals distances it.0 it.1)) is ∙ enough steps (length rest) limit literals distances after rest (omega (short, fewer)) omega
+
+ends-code : (limit : ℕ) (literals : Rows) (distances : Option Rows) (out added bits : List ℕ) → Means literals 256 added → symbols_from (length (added ++ bits)) limit 0 literals distances out (added ++ bits) ≡ some (out, bits)
+ends-code limit literals distances out added bits means = let (_, _, step) = next-symbol (length (added ++ bits)) limit 0 literals distances out (added ++ bits) 256 bits omega (means bits) in step
+
+byte-code : (limit : ℕ) (literals : Rows) (distances : Option Rows) (out : List ℕ) (byte : ℕ) (added rest : List ℕ) → byte < 256 → Means literals byte added → length out + 1 ≤ limit
+  → symbols_from (length (added ++ rest)) limit 0 literals distances out (added ++ rest) ≡ symbols_from (length rest) limit 0 literals distances (out ++ [ byte ]) rest
+byte-code limit literals distances out byte added rest small means room = one-code limit literals distances out byte added rest (out ++ [ byte ]) rest means (λ is. omega (is, small))
+  (ap (λ it. cond it (cond (leb limit (length out)) none (some (out ++ [ byte ], rest))) (repeat_step limit 0 distances out byte rest)) (let it : ltb byte 256 ≡ true = grind only small in it)
+    ∙ ap (λ it. cond it none (some (out ++ [ byte ], rest))) (let it : leb limit (length out) ≡ false = (let less : length out < limit = omega room in grind only less) in it))
+
+copy-code : (limit : ℕ) (literals distances : Rows) (out : List ℕ) (len back symbol far : ℕ) (h one d two rest : List ℕ) → Means literals (symbol + 257) h → Means distances far d → back ≤ length out → length out + len ≤ limit
+  → ((rest : List ℕ) → step_in length_steps symbol (one ++ rest) ≡ some (len, rest)) → ((rest : List ℕ) → step_in distance_steps far (two ++ rest) ≡ some (back, rest))
+  → symbols_from (length ((((h ++ one) ++ d) ++ two) ++ rest)) limit 0 literals (some distances) out ((((h ++ one) ++ d) ++ two) ++ rest) ≡ symbols_from (length rest) limit 0 literals (some distances) (copied back len out) rest
+copy-code limit literals distances out len back symbol far h one d two rest means far-means inside room sized reached =
+  ap (λ it. symbols_from (length it) limit 0 literals (some distances) out it) (joined ((h ++ one) ++ d) two rest ∙ joined (h ++ one) d (two ++ rest) ∙ joined h one (d ++ (two ++ rest)))
+    ∙ one-code limit literals (some distances) out (symbol + 257) h bits (copied back len out) rest means (λ is. omega is)
+      ( ap (λ it. cond it (cond (leb limit (length out)) none (some (out ++ [ symbol + 257 ], bits))) (repeat_step limit 0 (some distances) out (symbol + 257) bits)) (let it : ltb (symbol + 257) 256 ≡ false = (let more : 256 ≤ symbol + 257 = omega in grind only more) in it)
+        ∙ ap (λ it. on_some it (λ it. cond (ltb (length out - 0) it.0.1 || ltb (limit - length out) it.0.0) none (some (copied it.0.1 it.0.0 out, it.1)))) pair
+        ∙ ap (λ it. cond it none (some (copied back len out, rest))) (let it : (ltb (length out - 0) back || ltb (limit - length out) len) ≡ false = (let a : back ≤ length out - 0 = omega inside in let b : len ≤ limit - length out = omega room in grind only (a, b)) in it) )
+  where
+    bits : List ℕ
+    bits = one ++ (d ++ (two ++ rest))
+    Last : (size : ℕ × List ℕ) (code : ℕ × List ℕ) → Option ((ℕ × ℕ) × List ℕ)
+    Last size code = on_some (step_in distance_steps code.0 code.1) (λ back. some ((size.0, back.0), back.1))
+    pair : pair_in (some distances) (symbol + 257) bits ≡ some ((len, back), rest)
+    pair = ap (λ it. on_some it (λ size. on_some (symbol_in distances size.1) (Last size))) (ap (λ n. step_in length_steps n bits) (let it : symbol + 257 - 257 ≡ symbol = omega in it) ∙ sized (d ++ (two ++ rest)))
+      ∙ ap (λ it. on_some it (Last (len, d ++ (two ++ rest)))) (far-means (two ++ rest))
+      ∙ ap (λ it. on_some it (λ back. some ((len, back.0), back.1))) (reached rest)
+
+-- ---- Tokens
+
+pub played-on : (a b : List deflate-Token) (out : List ℕ) → played (a ++ b) out ≡ on_some (played a out) (played b)
+unfolding played
+played-on [] b out = refl
+played-on (token ∷ a) b out = by (played-on a b) (play token out)
+  where
+    by : ((out : List ℕ) → played (a ++ b) out ≡ on_some (played a out) (played b)) → (it : Option (List ℕ)) → on_some it (played (a ++ b)) ≡ on_some (on_some it (played a)) (played b)
+    by _ none = refl
+    by next (some it) = next it
+
+play-long : (token : deflate-Token) (out done : List ℕ) → play token out ≡ some done → length done ≡ length out + cond (eqb token.back 0) 1 token.size
+unfolding play
+play-long token out done is = by (eqb token.back 0) (leb token.back (length out)) is
+  where
+    by : (byte near : Bool) → cond byte (some (out ++ (token.size ∷ []))) (cond near (some (copied token.back token.size out)) none) ≡ some done → length done ≡ length out + cond byte 1 token.size
+    by true _ is = (let same : out ++ [ token.size ] ≡ done = grind only is in ap length (sym same) ∙ length-append out [ token.size ])
+    by false true is = (let same : copied token.back token.size out ≡ done = grind only is in ap length (sym same) ∙ copied-long token.back token.size out)
+    by false false is = absurd (never is)
+
+played-longer : (tokens : List deflate-Token) (out done : List ℕ) → played tokens out ≡ some done → length out ≤ length done
+unfolding played
+played-longer [] out done is = (let same : out ≡ done = grind only is in omega (ap length same))
+played-longer (token ∷ tokens) out done is = let (mid, one, rest) = held (play token out) (played tokens) is in omega (play-long token out mid one, played-longer tokens mid done rest)
+
+pub speaks-none : (literals distances : Rows) → Speaks literals distances [] []
+unfolding Speaks played
+speaks-none literals distances limit out done rest is _ = ap (λ it. symbols_from (length rest) limit 0 literals (some distances) it rest) (let it : out ≡ done = grind only is in it)
+
+pub speaks-on : (literals distances : Rows) (a b : List deflate-Token) (x y : List ℕ) → Speaks literals distances a x → Speaks literals distances b y → Speaks literals distances (a ++ b) (x ++ y)
+unfolding Speaks
+speaks-on literals distances a b x y one two limit out done rest is room =
+  let (mid, first, second) = held (played a out) (played b) (sym (played-on a b out) ∙ is) in
+  ap (λ it. symbols_from (length it) limit 0 literals (some distances) out it) (joined x y rest)
+    ∙ one limit out mid (y ++ rest) first (omega (room, played-longer b mid done second)) ∙ two limit mid done rest second room
+
+pub byte-speaks : (literals distances : Rows) (token : deflate-Token) (added : List ℕ) → token.back ≡ 0 → token.size < 256 → Means literals token.size added → Speaks literals distances (token ∷ []) added
+unfolding Speaks play played
+byte-speaks literals distances token added none-back small means limit out done rest is room =
+  let same : out ++ [ token.size ] ≡ done = (let it : some (out ++ [ token.size ]) ≡ some done = sym (ap (λ it. on_some (cond it (some (out ++ [ token.size ])) (cond (leb token.back (length out)) (some (copied token.back token.size out)) none)) (played [])) (let it : eqb token.back 0 ≡ true = grind only none-back in it)) ∙ is in grind only it) in
+  byte-code limit literals (some distances) out token.size added rest small means (omega (ap length same, length-append out [ token.size ], room))
+    ∙ ap (λ it. symbols_from (length rest) limit 0 literals (some distances) it rest) same
+
+pub pair-speaks : (literals distances : Rows) (token : deflate-Token) (symbol far : ℕ) (h one d two : List ℕ) → ¬ (token.back ≡ 0) → Means literals (symbol + 257) h → Means distances far d
+  → ((rest : List ℕ) → step_in length_steps symbol (one ++ rest) ≡ some (token.size, rest)) → ((rest : List ℕ) → step_in distance_steps far (two ++ rest) ≡ some (token.back, rest))
+  → Speaks literals distances (token ∷ []) (((h ++ one) ++ d) ++ two)
+unfolding Speaks play played
+pair-speaks literals distances token symbol far h one d two some-back means far-means sized reached limit out done rest is room =
+  let (near, same) = by (leb token.back (length out)) refl (sym (ap (λ it. on_some (cond it (some (out ++ [ token.size ])) (cond (leb token.back (length out)) (some (copied token.back token.size out)) none)) (played [])) (let it : eqb token.back 0 ≡ false = grind only some-back in it)) ∙ is) in
+  copy-code limit literals distances out token.size token.back symbol far h one d two rest means far-means near (omega (ap length same, copied-long token.back token.size out, room)) sized reached
+    ∙ ap (λ it. symbols_from (length rest) limit 0 literals (some distances) it rest) same
+  where
+    by : (near : Bool) → leb token.back (length out) ≡ near → on_some (cond near (some (copied token.back token.size out)) none) (played []) ≡ some done → (token.back ≤ length out) × (copied token.back token.size out ≡ done)
+    by true near is = (grind only near, grind only is)
+    by false _ is = absurd (never is)
+
+pub ends-on : (literals distances : Rows) (tokens : List deflate-Token) (x y : List ℕ) → Speaks literals distances tokens x → Means literals 256 y → Ends literals distances tokens (x ++ y)
+unfolding Ends Speaks
+ends-on literals distances tokens x y before means limit out done rest is room =
+  ap (λ it. symbols_from (length it) limit 0 literals (some distances) out it) (joined x y rest) ∙ before limit out done (y ++ rest) is room ∙ ends-code limit literals (some distances) done y rest means

@@ -1,4 +1,4 @@
-use dataframe_codecs::snappy;
+use codecs::snappy;
 use pages::{Decoder, Error, Format};
 
 fn main() {

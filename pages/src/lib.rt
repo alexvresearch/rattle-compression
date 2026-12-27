@@ -3,7 +3,7 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
-use dataframe_codecs::{gzip, hybrid, snappy};
+use codecs::{gzip, hybrid, snappy};
 
 ghost { from Prim.Native.Nat use ◌+◌, ◌*◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use Some, Ok, Err };

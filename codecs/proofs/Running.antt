@@ -1,0 +1,459 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Running {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.codecs.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.codecs.crate.proofs.Blocks {𝓁} use Wider, next-width, run-left
+from Rattle.codecs.crate.proofs.Huffman {𝓁} use symbol-less, take-whole
+from Rattle.codecs.crate.proofs.Lists {𝓁} use got, joined, opens, take-more, take-on
+from Rattle.codecs.crate.proofs.Sending {𝓁} use longer-on, same-longer, wrote-longer, wrote-none
+from Rattle.codecs.crate.proofs.Snappy {𝓁} use never
+from Rattle.codecs.crate.proofs.Speaking {𝓁} use enough
+from Rattle.codecs.crate.proofs.Writing {𝓁} use number-back, wrote-on
+from Rattle.codecs.specs.Deflate use Longer, SpokeHeader, SpokeRuns, Symbol, Wrote, added, extra_bits, good_run, good_runs, run_out, runs_out, small_at, small_bits
+from Rattle.codecs.specs.Gzip use Pair, Rows, bits_in, code_of, dynamic_in, dynamic_with, number_bits, pair_of, rows_now, small_widths, symbol_in, width_order, width_run, widths_from
+from Rattle.codecs.specs.Snappy use on_some
+from Rattle.codecs.types use deflate-Writer, widths-Table
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, length-append, replicate, set, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Pairs for runs of a width
+
+runs-out-on : (made : List ℕ) (runs : List (ℕ × ℕ)) (run : ℕ × ℕ) → runs_out made (runs ++ (run ∷ [])) ≡ run_out (runs_out made runs) run
+unfolding runs_out
+runs-out-on _ [] _ = refl
+runs-out-on made (first ∷ runs) run = runs-out-on (run_out made first) runs run
+
+good-runs-on : (made : List ℕ) (runs : List (ℕ × ℕ)) (run : ℕ × ℕ) → good_runs made (runs ++ (run ∷ [])) ≡ good_runs made runs && good_run (runs_out made runs) run
+unfolding runs_out good_runs
+good-runs-on made [] run = by (good_run made run)
+  where
+    by : (it : Bool) → (it && true) ≡ (true && it)
+    by true = refl
+    by false = refl
+good-runs-on made (first ∷ runs) run = ap (λ it. good_run made first && it) (good-runs-on (run_out made first) runs run) ∙ by (good_run made first)
+  where
+    by : (it : Bool) → (it && (good_runs (run_out made first) runs && good_run (runs_out (run_out made first) runs) run)) ≡ ((it && good_runs (run_out made first) runs) && good_run (runs_out (run_out made first) runs) run)
+    by true = refl
+    by false = refl
+
+pub same-on : (count it : ℕ) → replicate count it ++ (it ∷ []) ≡ replicate (suc count) it
+unfolding replicate
+same-on zero _ = refl
+same-on (suc count) it = ap (λ rest. it ∷ rest) (same-on count it)
+
+at-drop : (list : List ℕ) (a i : ℕ) → get_elem? (drop a list) i ≡ get_elem? list (a + i)
+at-drop list zero i = ap (get_elem? list) (let it : i ≡ 0 + i = omega in it)
+at-drop [] (suc _) _ = refl
+at-drop (x ∷ rest) (suc a) i = at-drop rest a i ∙ ap (get_elem? (x ∷ rest)) (let it : suc (a + i) ≡ suc a + i = omega in it)
+
+take-same : (few many it : ℕ) → few ≤ many → take few (replicate many it) ≡ replicate few it
+unfolding replicate
+take-same zero _ _ _ = refl
+take-same (suc _) zero _ less = absurd (omega less)
+take-same (suc few) (suc many) it less = ap (λ rest. it ∷ rest) (take-same few many it (omega less))
+
+take-less : (list : List ℕ) (few many : ℕ) → few ≤ many → take few (take many list) ≡ take few list
+take-less _ zero _ _ = refl
+take-less _ (suc _) zero less = absurd (omega less)
+take-less [] (suc _) (suc _) _ = refl
+take-less (x ∷ list) (suc few) (suc many) less = ap (λ rest. x ∷ rest) (take-less list few many (omega less))
+
+-- A part of a run after what comes before it.
+run-part : (widths : List ℕ) (pos size few width : ℕ) → take size (drop pos widths) ≡ replicate size width → few ≤ size → take (pos + few) widths ≡ take pos widths ++ replicate few width
+run-part widths pos size few width run less =
+  sym (take-on widths pos few) ∙ ap (λ it. take pos widths ++ it) (sym (take-less (drop pos widths) few size less) ∙ ap (take few) run ∙ take-same few size width less)
+
+last-same : (made : List ℕ) (it : ℕ) → get_or (made ++ (it ∷ [])) (length (made ++ (it ∷ [])) - 1) 0 ≡ it
+last-same [] _ = refl
+last-same (x ∷ made) it = (let some-there = length-append made (it ∷ []) in ap (λ n. get_or (x ∷ (made ++ (it ∷ []))) n 0) (let it : suc (length (made ++ (it ∷ []))) - 1 ≡ suc (length (made ++ (it ∷ [])) - 1) = omega some-there in it)) ∙ last-same made it
+
+-- One more pair that is good after those before.
+abbrev Good : List (ℕ × ℕ) → List ℕ → Type 0
+Good runs widths = (runs_out [] runs ≡ widths) × (good_runs [] runs ≡ true)
+
+one-more : (runs : List (ℕ × ℕ)) (run : ℕ × ℕ) (made after : List ℕ) → Good runs made → good_run made run ≡ true → run_out made run ≡ after → Good (runs ++ (run ∷ [])) after
+one-more runs run made after (all, good) fine out =
+  ( runs-out-on [] runs run ∙ ap (λ it. run_out it run) all ∙ out
+  , good-runs-on [] runs run ∙ (λ i. good i && good_run (all i) run) ∙ fine )
+
+plain-good : (made : List ℕ) (width : ℕ) → width ≤ 15 → good_run made (width, 0) ≡ true
+unfolding good_run
+plain-good made width small = ap (λ it. cond it true (cond (eqb width 16) (ltb 0 4 && ltb 0 (length made)) (cond (eqb width 17) (ltb 0 8) (eqb width 18 && ltb 0 128)))) (let it : ltb width 16 ≡ true = grind only small in it)
+
+plain-out : (made : List ℕ) (width : ℕ) → width ≤ 15 → run_out made (width, 0) ≡ made ++ (width ∷ [])
+unfolding run_out
+plain-out made width small = ap (λ it. cond it (made ++ (width ∷ [])) (cond (eqb width 16) (made ++ replicate 3 (get_or made (length made - 1) 0)) (cond (eqb width 17) (made ++ replicate 3 0) (made ++ replicate 11 0)))) (let it : ltb width 16 ≡ true = grind only small in it)
+
+again-good : (made : List ℕ) (more : ℕ) → more < 4 → 0 < length made → good_run made (16, more) ≡ true
+unfolding good_run
+again-good made more small some-there = grind only (small, some-there)
+
+short-good : (made : List ℕ) (more : ℕ) → more < 8 → good_run made (17, more) ≡ true
+unfolding good_run
+short-good made more small = grind only small
+
+long-good : (made : List ℕ) (more : ℕ) → more < 128 → good_run made (18, more) ≡ true
+unfolding good_run
+long-good made more small = grind only small
+
+again-out : (made : List ℕ) (more : ℕ) → run_out made (16, more) ≡ made ++ replicate (more + 3) (get_or made (length made - 1) 0)
+unfolding run_out
+again-out _ _ = refl
+
+short-out : (made : List ℕ) (more : ℕ) → run_out made (17, more) ≡ made ++ replicate (more + 3) 0
+unfolding run_out
+short-out _ _ = refl
+
+long-out : (made : List ℕ) (more : ℕ) → run_out made (18, more) ≡ made ++ replicate (more + 11) 0
+unfolding run_out
+long-out _ _ = refl
+
+pub deflate-runs-loop-pos-init : needs.deflate-runs-loop-pos-init-goal {𝓁}
+unfolding runs_out good_runs
+deflate-runs-loop-pos-init known = (omega, ap (runs_out []) known.new-out.ensures.value, ap (good_runs []) known.new-out.ensures.value)
+
+pub deflate-runs-loop-end-init : needs.deflate-runs-loop-end-init-goal {𝓁}
+unfolding replicate
+deflate-runs-loop-end-init known =
+  let pos = known.loop-pos.pos in let widths = known.args.widths.now in
+  ( omega known.end.is, omega (known.end.is, known.loop-pos-test.is, known.len.ensures.value), omega known.end.is
+  , (λ i. take ((let it : known.end.result - pos ≡ 1 = omega known.end.is in it) i) (opens widths pos known.element-widths.is i)) ∙ sym (ap (λ n. replicate n known.element-widths.value) (let it : known.end.result - pos ≡ 1 = omega known.end.is in it)) )
+
+pub deflate-runs-loop-end-preserved : needs.deflate-runs-loop-end-preserved-goal {𝓁}
+deflate-runs-loop-end-preserved known =
+  let pos = known.loop-pos.pos in let end = known.loop-end.end in let widths = known.args.widths.now in let width = known.element-widths.value in
+  let (after, inside, _, run) = known.loop-end.invariant in
+  let next : suc (end - pos) ≡ known.end-2.result - pos = omega (known.end-2.is, after) in
+  let there : get_elem? (drop pos widths) (end - pos) ≡ some width = at-drop widths pos (end - pos) ∙ ap (get_elem? widths) (let it : pos + (end - pos) ≡ end = omega after in it) ∙ known.element-widths-2.is ∙ ap (λ n. some n) known.if-widths-width.is in
+  ( omega (known.end-2.is, after), omega (known.end-2.is, known.if-end-len.is, known.len-2.ensures.value), omega (known.end-2.is, known.if-end-lt138.is)
+  , ap (λ n. take n (drop pos widths)) (sym next) ∙ sym (take-more (drop pos widths) (end - pos) there) ∙ ap (λ it. it ++ (width ∷ [])) run ∙ same-on (end - pos) width ∙ ap (λ n. replicate n width) next )
+
+one-first : (count it : ℕ) → (it ∷ []) ++ replicate count it ≡ replicate (1 + count) it
+unfolding replicate
+one-first count it = ap (λ n. replicate n it) (let it : suc count ≡ 1 + count = omega in it)
+
+pub deflate-runs-loop-pos-preserved : needs.deflate-runs-loop-pos-preserved-goal {𝓁}
+deflate-runs-loop-pos-preserved known =
+  let pos = known.loop-pos.pos in let end = known.loop-end.end in let widths = known.args.widths.now in let width = known.element-widths.value in let out = known.loop-pos.out in let size = known.size.result in
+  let (after, inside, short, run) = known.loop-end.invariant in let made = take pos widths in let (_, all-out, all-good) = known.loop-pos.invariant in let before : Good out made = (all-out, all-good) in
+  let small : width ≤ 15 = omega known.if-width-gt15.is in
+  let sized : size ≡ end - pos = known.size.is in
+  let run' : take size (drop pos widths) ≡ replicate size width = (λ i. take (sized i) (drop pos widths)) ∙ run ∙ sym (ap (λ n. replicate n width) sized) in
+  let made = take pos widths in
+  let zeros : (few : ℕ) → width ≡ 0 → few ≡ size → made ++ replicate few 0 ≡ take end widths = λ few none-there same.
+        (λ i. made ++ replicate (same i) (sym none-there i)) ∙ sym (run-part widths pos size size width run' omega) ∙ ap (λ n. take n widths) (let it : pos + size ≡ end = omega (sized, after) in it) in
+  let plain : (next : ℕ) → next ≡ pos + 1 → Good (out ++ ((width, 0) ∷ [])) (take next widths) = λ next is.
+        one-more out (width, 0) made (take next widths) before (plain-good made width small) (plain-out made width small ∙ take-more widths pos known.element-widths.is ∙ ap (λ n. take n widths) (let it : suc pos ≡ next = omega is in it)) in
+  let give : (next : ℕ) (new : List (ℕ × ℕ)) → next ≤ length widths → known.after-if-width-eq0.pos ≡ next → known.after-if-width-eq0.out ≡ new → Good new (take next widths)
+        → (known.after-if-width-eq0.pos ≤ length widths) × (runs_out [] known.after-if-width-eq0.out ≡ take known.after-if-width-eq0.pos widths) × (good_runs [] known.after-if-width-eq0.out ≡ true) = λ next new fits pos-is out-is good.
+        (omega (fits, pos-is), ap (runs_out []) out-is ∙ good.0 ∙ ap (λ n. take n widths) (sym pos-is), ap (good_runs []) out-is ∙ good.1) in
+  elim known.after-if-width-eq0.branch [
+    inl way ↦ give end (out ++ ((18, size - 11) ∷ [])) inside way.pos-is (way.out-is ∙ way.push.ensures.value)
+      (one-more out (18, size - 11) made (take end widths) before (long-good made (size - 11) (omega (sized, short, way.if-size-ge11.is)))
+        (long-out made (size - 11) ∙ zeros (size - 11 + 11) way.if-width-eq0.is (omega way.if-size-ge11.is)))
+  | inr way ↦ elim way.after-if-width-eq0-else-width-eq0.branch [
+      inl two ↦ give end (out ++ ((17, size - 3) ∷ [])) inside (way.pos-is ∙ two.pos-is) (way.out-is ∙ two.out-is ∙ two.push-then-size-ge3.ensures.value)
+        (one-more out (17, size - 3) made (take end widths) before
+          (short-good made (size - 3) (elim way.not-then-width-eq0.branch [ inl other ↦ absurd (other.if-width-eq0.is two.if-width-eq0-else-width-eq0.is) | inr less ↦ omega (less.if-size-ge11.is, two.if-size-ge3.is) ]))
+          (short-out made (size - 3) ∙ zeros (size - 3 + 3) two.if-width-eq0-else-width-eq0.is (omega two.if-size-ge3.is)))
+    | inr two ↦ elim two.if-size-ge4.branch [
+        inl many ↦
+          let more = many.min-more.result in
+          let bounds : (3 ≤ more) × (more ≤ 6) × (more ≤ size - 1) = grind (many.min-more.ensures.value, many.if-size-ge4.is) in
+          let one = plain (pos + 1) refl in let mid = take (pos + 1) widths in
+          let mid-is : made ++ (width ∷ []) ≡ mid = take-more widths pos known.element-widths.is ∙ ap (λ n. take n widths) (let it : suc pos ≡ pos + 1 = omega in it) in
+          let last : get_or mid (length mid - 1) 0 ≡ width = ap (λ it. get_or it (length it - 1) 0) (sym mid-is) ∙ last-same made width in
+          let some-there : 0 < length mid = omega (ap length mid-is, length-append made (width ∷ [])) in
+          let all : run_out mid (16, more - 3) ≡ take many.pos.result widths =
+                again-out mid (more - 3) ∙ (λ i. mid ++ replicate ((let it : more - 3 + 3 ≡ more = omega bounds.0 in it) i) (last i)) ∙ ap (λ it. it ++ replicate more width) (sym mid-is)
+                  ∙ joined made (width ∷ []) (replicate more width) ∙ ap (λ it. made ++ it) (one-first more width) ∙ sym (run-part widths pos size (1 + more) width run' (omega (bounds, many.if-size-ge4.is)))
+                  ∙ ap (λ n. take n widths) (sym many.pos.is) in
+          give many.pos.result ((out ++ ((width, 0) ∷ [])) ++ ((16, more - 3) ∷ [])) (omega (many.pos.is, bounds, many.if-size-ge4.is, sized, inside, after)) (way.pos-is ∙ two.pos-is ∙ many.pos-is)
+            (way.out-is ∙ two.out-is ∙ many.out-is ∙ many.push-then-size-ge4-2.ensures.value ∙ ap (λ it. it ++ ((16, more - 3) ∷ [])) many.push-then-size-ge4.ensures.value)
+            (one-more (out ++ ((width, 0) ∷ [])) (16, more - 3) mid (take many.pos.result widths) one (again-good mid (more - 3) (omega bounds) some-there) all)
+      | inr few ↦ give few.pos.result (out ++ ((width, 0) ∷ [])) (omega (few.pos.is, after, inside)) (way.pos-is ∙ two.pos-is ∙ few.pos-is) (way.out-is ∙ two.out-is ∙ few.out-is ∙ few.push-else-size-ge4.ensures.value) (plain few.pos.result few.pos.is)
+      ]
+    ]
+  ]
+
+pub deflate-runs-returns : needs.deflate-runs-returns-goal {𝓁}
+deflate-runs-returns known out is =
+  let (_, all, good) = known.loop-pos.invariant in let same : known.loop-pos.out ≡ out = grind only is in
+  ( ap (runs_out []) (sym same) ∙ all ∙ take-whole known.args.widths.now known.loop-pos.pos (omega (known.loop-pos-test.is, known.len.ensures.value)), ap (good_runs []) (sym same) ∙ good )
+
+-- ---- Reading the pairs
+
+pub widths-enough : (a b total : ℕ) (rows : Rows) (made bits : List ℕ) → length bits < a → length bits < b → widths_from a total rows made bits ≡ widths_from b total rows made bits
+widths-enough zero _ _ _ _ _ short _ = absurd (omega short)
+widths-enough (suc _) zero _ _ _ _ _ short = absurd (omega short)
+widths-enough (suc a) (suc b) total rows made bits one two = ap (λ it. cond (leb total (length made)) (some (made, bits)) it) (by (widths-enough a b total rows) (symbol_in rows bits) refl)
+  where
+    Later : Type 0
+    Later = (made bits : List ℕ) → length bits < a → length bits < b → widths_from a total rows made bits ≡ widths_from b total rows made bits
+    after : Later → (symbol : ℕ × List ℕ) → length symbol.1 < length bits → (run : Option ((ℕ × ℕ) × List ℕ)) → width_run symbol.0 made symbol.1 ≡ run → on_some run (Wider a total rows made) ≡ on_some run (Wider b total rows made)
+    after _ _ _ none _ = refl
+    after later symbol less (some run) is = ap (λ it. cond (ltb (total - length made) run.0.1) none it) (let fewer = run-left symbol.0 made symbol.1 run is in later (made ++ replicate run.0.1 run.0.0) run.1 (omega (less, fewer, one)) (omega (less, fewer, two)))
+    by : Later → (it : Option (ℕ × List ℕ)) → symbol_in rows bits ≡ it → on_some it (λ symbol. on_some (width_run symbol.0 made symbol.1) (Wider a total rows made)) ≡ on_some it (λ symbol. on_some (width_run symbol.0 made symbol.1) (Wider b total rows made))
+    by _ none _ = refl
+    by later (some symbol) is = after later symbol (symbol-less rows 0 bits symbol is) (width_run symbol.0 made symbol.1) refl
+
+there : (list : List ℕ) (i : ℕ) → i < length list → get_elem? list i ≡ some (get_or list i 0)
+there [] _ less = absurd (omega less)
+there (_ ∷ _) zero _ = refl
+there (_ ∷ list) (suc i) less = there list i (omega less)
+
+pub many-same : (count it : ℕ) → length (replicate count it) ≡ count
+unfolding replicate
+many-same zero _ = refl
+many-same (suc count) it = ap suc (many-same count it)
+
+-- What a pair adds, and how the reader finds it.
+Added : (made : List ℕ) (run : ℕ × ℕ) → Type 0
+Added made run = (width : ℕ) × (count : ℕ) × (0 < count) × (run_out made run ≡ made ++ replicate count width)
+  × ((rest : List ℕ) → width_run run.0 made (extra_bits run ++ rest) ≡ some ((width, count), rest))
+
+run-added : (made : List ℕ) (run : ℕ × ℕ) → good_run made run ≡ true → Added made run
+unfolding Added run_out good_run extra_bits replicate
+run-added made (symbol, more) = by (ltb symbol 16) refl (eqb symbol 16) refl (eqb symbol 17) refl (eqb symbol 18) refl
+  where
+    by : (a : Bool) → ltb symbol 16 ≡ a → (b : Bool) → eqb symbol 16 ≡ b → (c : Bool) → eqb symbol 17 ≡ c → (d : Bool) → eqb symbol 18 ≡ d
+      → cond a true (cond b (ltb more 4 && ltb 0 (length made)) (cond c (ltb more 8) (d && ltb more 128))) ≡ true
+      → (width : ℕ) × (count : ℕ) × (0 < count)
+        × (cond a (made ++ (symbol ∷ [])) (cond b (made ++ replicate (more + 3) (get_or made (length made - 1) 0)) (cond c (made ++ replicate (more + 3) 0) (made ++ replicate (more + 11) 0))) ≡ made ++ replicate count width)
+        × ((rest : List ℕ) → (let bits = cond b (bits_in 2 (more % 4)) (cond c (bits_in 3 (more % 8)) (cond d (bits_in 7 (more % 128)) [])) ++ rest in
+            cond {A = Option ((ℕ × ℕ) × List ℕ)} a (some ((symbol, 1), bits)) (cond b (on_some (get_elem? made (length made - 1)) (λ last. on_some (number_bits 2 bits) (λ more. some ((last, more.0 + 3), more.1))))
+              (cond c (on_some (number_bits 3 bits) (λ more. some ((0, more.0 + 3), more.1))) (on_some (number_bits 7 bits) (λ more. some ((0, more.0 + 11), more.1)))))) ≡ some ((width, count), rest))
+    by true _ false _ false _ false _ _ = (symbol, 1, omega, refl, (λ _. refl))
+    by true small true is _ _ _ _ _ = absurd (grind only (small, is))
+    by true small false _ true is _ _ _ = absurd (grind only (small, is))
+    by true small false _ false _ true is _ = absurd (grind only (small, is))
+    by false _ true _ _ _ _ _ good =
+      let few : more < 4 = grind only good in let some-there : 0 < length made = grind only good in let last = get_or made (length made - 1) 0 in
+      ( last, more + 3, omega, refl
+      , (λ rest. ap (λ it. on_some it (λ last. on_some (number_bits 2 (bits_in 2 (more % 4) ++ rest)) (λ more. some ((last, more.0 + 3), more.1)))) (there made (length made - 1) (omega some-there))
+          ∙ ap (λ it. on_some it (λ more. some ((last, more.0 + 3), more.1))) (number-back 2 (more % 4) rest omega) ∙ ap (λ n. some ((last, n + 3), rest)) (let it : more % 4 ≡ more = omega few in it)) )
+    by false _ false _ true _ _ _ good =
+      let few : more < 8 = grind only good in
+      (0, more + 3, omega, refl, (λ rest. ap (λ it. on_some it (λ more. some ((0, more.0 + 3), more.1))) (number-back 3 (more % 8) rest omega) ∙ ap (λ n. some ((0, n + 3), rest)) (let it : more % 8 ≡ more = omega few in it)))
+    by false _ false _ false _ true _ good =
+      let few : more < 128 = grind only good in
+      (0, more + 11, omega, refl, (λ rest. ap (λ it. on_some it (λ more. some ((0, more.0 + 11), more.1))) (number-back 7 (more % 128) rest omega) ∙ ap (λ n. some ((0, n + 11), rest)) (let it : more % 128 ≡ more = omega few in it)))
+    by false _ false _ false _ false _ good = absurd (grind only good)
+
+pub both-true : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both-true true true _ = (refl, refl)
+both-true true false is = absurd (grind only is)
+both-true false _ is = absurd (grind only is)
+
+runs-code : (table : widths-Table) (runs : List (ℕ × ℕ)) (run : ℕ × ℕ) (a b c d : deflate-Writer) → SpokeRuns table runs a b → Symbol table run.0 b c → Wrote c d (extra_bits run) → SpokeRuns table (runs ++ (run ∷ [])) a d
+unfolding SpokeRuns Symbol Added
+runs-code table runs run a b c d (x, first, before) (h, second, means) third =
+  let rows = rows_now table.codes in let e = extra_bits run in
+  ( x ++ (h ++ e), wrote-on a b d x (h ++ e) first (wrote-on b c d h e second third)
+  , (λ total made rest good room.
+      let so = runs_out made runs in
+      let (fine, last) = both-true (good_runs made runs) (good_run so run) (sym (good-runs-on made runs run) ∙ good) in
+      let (width, count, some-there, out, reads) = run-added so run last in
+      let all : runs_out made (runs ++ (run ∷ [])) ≡ so ++ replicate count width = runs-out-on made runs run ∙ out in
+      let long : length so + count ≤ total = omega (ap length all, length-append so (replicate count width), many-same count width, room) in
+      let bits = (h ++ e) ++ rest in
+      let found : symbol_in rows bits ≡ some (run.0, e ++ rest) = ap (symbol_in rows) (joined h e rest) ∙ means (e ++ rest) in
+      let (less, shorter, step) = next-width (suc (length bits)) total rows so bits run.0 (e ++ rest) ((width, count), rest) omega (omega (long, some-there)) found (reads rest) in
+      ap (λ it. widths_from (suc (length it)) total rows made it) (joined x (h ++ e) rest) ∙ before total made bits fine (omega long) ∙ step
+        ∙ ap (λ it. cond it none (widths_from less total rows (so ++ replicate count width) rest)) (let it : ltb (total - length so) count ≡ false = (let fits : count ≤ total - length so = omega long in grind only fits) in it)
+        ∙ widths-enough less (suc (length rest)) total rows (so ++ replicate count width) rest shorter omega ∙ ap (λ it. widths_from (suc (length rest)) total rows it rest) (sym all)) )
+
+runs-longer : (table : widths-Table) (runs : List (ℕ × ℕ)) (a b : deflate-Writer) → SpokeRuns table runs a b → Longer a b
+unfolding SpokeRuns
+runs-longer table runs a b (added, wrote, _) = wrote-longer a b added wrote
+
+pub deflate-impl-Writer-runs-loop-i-init : needs.deflate-impl-Writer-runs-loop-i-init-goal {𝓁}
+unfolding SpokeRuns runs_out
+deflate-impl-Writer-runs-loop-i-init known = (omega, ([], wrote-none known.args.self.old, (λ _ _ _ _ _. refl)))
+
+pub deflate-impl-Writer-runs-returns-then-not-symbol-clause-longer : needs.deflate-impl-Writer-runs-returns-then-not-symbol-clause-longer-goal {𝓁}
+deflate-impl-Writer-runs-returns-then-not-symbol-clause-longer known =
+  subst (Longer known.args.self.old) (sym (known.end-self ∙ known.symbol.ensures.bad known.if-not-symbol.is)) (runs-longer known.args.table.now (take known.loop-i.i known.args.runs.now) known.args.self.old known.loop-i.self known.loop-i.invariant.1)
+
+pub deflate-impl-Writer-runs-returns-clause-longer : needs.deflate-impl-Writer-runs-returns-clause-longer-goal {𝓁}
+deflate-impl-Writer-runs-returns-clause-longer known =
+  subst (Longer known.args.self.old) (sym known.end-self) (runs-longer known.args.table.now (take known.loop-i.i known.args.runs.now) known.args.self.old known.loop-i.self known.loop-i.invariant.1)
+
+pub deflate-impl-Writer-runs-returns-clause-good : needs.deflate-impl-Writer-runs-returns-clause-good-goal {𝓁}
+deflate-impl-Writer-runs-returns-clause-good known _ =
+  subst (SpokeRuns known.args.table.now known.args.runs.now known.args.self.old) (sym known.end-self)
+    (subst (λ it. SpokeRuns known.args.table.now it known.args.self.old known.loop-i.self) (take-whole known.args.runs.now known.loop-i.i (omega (known.loop-i-test.is, known.len.ensures.value))) known.loop-i.invariant.1)
+
+pub deflate-impl-Writer-runs-loop-i-preserved : needs.deflate-impl-Writer-runs-loop-i-preserved-goal {𝓁}
+unfolding extra_bits
+deflate-impl-Writer-runs-loop-i-preserved known =
+  let i = known.loop-i.i in let runs = known.args.runs.now in let run = known.element-runs.value in let mid = known.borrow-symbol.new in let new = known.if-symbol-eq16.self in
+  let a = eqb run.0 16 in let b = eqb run.0 17 in let c = eqb run.0 18 in let two = bits_in 2 (run.1 % 4) in let three = bits_in 3 (run.1 % 8) in let seven = bits_in 7 (run.1 % 128) in
+  let is16 : Bool → Bool → Bool → List ℕ = λ a b c. cond a two (cond b three (cond c seven [])) in
+  let wrote : Wrote mid new (extra_bits run) = elim known.if-symbol-eq16.branch [
+      inl way ↦ subst (λ (it : deflate-Writer × Bool). Wrote mid it.0 (is16 it.1 b c)) (λ j. (sym way.self-is j, (let it : true ≡ a = grind only way.if-symbol-eq16.is in it) j)) way.low.ensures.value
+    | inr way ↦ elim way.if-symbol-eq17.branch [
+        inl next ↦ subst (λ (it : deflate-Writer × Bool × Bool). Wrote mid it.0 (is16 it.1 it.2 c)) (λ j. (sym (way.self-is ∙ next.self-is) j, (let it : false ≡ a = grind only way.if-symbol-eq16.is in it) j, (let it : true ≡ b = grind only next.if-symbol-eq17.is in it) j)) next.low-then-symbol-eq17.ensures.value
+      | inr next ↦ elim next.if-symbol-eq18.branch [
+          inl last ↦ subst (λ (it : deflate-Writer × Bool × Bool × Bool). Wrote mid it.0 (is16 it.1 it.2 it.3)) (λ j. (sym (way.self-is ∙ next.self-is ∙ last.self-is) j, (let it : false ≡ a = grind only way.if-symbol-eq16.is in it) j, (let it : false ≡ b = grind only next.if-symbol-eq17.is in it) j, (let it : true ≡ c = grind only last.if-symbol-eq18.is in it) j)) last.low-then-symbol-eq18.ensures.value
+        | inr last ↦ subst (λ (it : deflate-Writer × Bool × Bool × Bool). Wrote mid it.0 (is16 it.1 it.2 it.3)) (λ j. (sym (way.self-is ∙ next.self-is ∙ last.self-is) j, (let it : false ≡ a = grind only way.if-symbol-eq16.is in it) j, (let it : false ≡ b = grind only next.if-symbol-eq17.is in it) j, (let it : false ≡ c = grind only last.if-symbol-eq18.is in it) j)) (wrote-none mid)
+        ]
+      ]
+    ] in
+  ( omega (known.i.is, known.loop-i-test.is, known.len.ensures.value)
+  , subst (λ it. SpokeRuns known.args.table.now it known.args.self.old new) (take-more runs i known.element-runs.is ∙ ap (λ n. take n runs) (let it : suc i ≡ known.i.result = omega known.i.is in it))
+      (runs-code known.args.table.now (take i runs) run known.args.self.old known.loop-i.self mid new known.loop-i.invariant.1 (known.symbol.ensures.good known.if-not-symbol.is) wrote) )
+
+-- ---- The header of a block with its own codes
+
+-- What the reader puts in place of zeros.
+placed : (order made widths : List ℕ) → List ℕ
+placed [] made _ = made
+placed (place ∷ order) made widths = placed order (set made place (get_or widths place 0)) widths
+
+small-back : (order made widths rest : List ℕ) → small_at order widths ≡ true → small_widths order made (small_bits order widths ++ rest) ≡ some (placed order made widths, rest)
+unfolding small_at small_bits placed
+small-back [] _ _ _ _ = refl
+small-back (place ∷ order) made widths rest small =
+  let width = get_or widths place 0 in let (one, more) = both-true (ltb width 8) (small_at order widths) small in
+  ap (λ it. on_some (number_bits 3 it) (λ it. small_widths order (set made place it.0) it.1)) (joined (bits_in 3 width) (small_bits order widths) rest)
+    ∙ ap (λ it. on_some it (λ it. small_widths order (set made place it.0) it.1)) (number-back 3 width (small_bits order widths ++ rest) (let it : width < 8 = grind only one in it))
+    ∙ small-back order (set made place width) widths rest more
+
+all-placed : (widths : List ℕ) → length widths ≡ 19 → placed width_order (replicate 19 0) widths ≡ widths
+unfolding placed replicate
+all-placed (a ∷ (b ∷ (c ∷ (d ∷ (e ∷ (f ∷ (g ∷ (h ∷ (i ∷ (j ∷ (k ∷ (l ∷ (m ∷ (n ∷ (o ∷ (p ∷ (q ∷ (r ∷ (s ∷ rest))))))))))))))))))) is = ap (λ it. a ∷ (b ∷ (c ∷ (d ∷ (e ∷ (f ∷ (g ∷ (h ∷ (i ∷ (j ∷ (k ∷ (l ∷ (m ∷ (n ∷ (o ∷ (p ∷ (q ∷ (r ∷ (s ∷ it))))))))))))))))))) (nothing rest (omega is))
+  where
+    nothing : (rest : List ℕ) → length rest ≡ 0 → [] ≡ rest
+    nothing [] _ = refl
+    nothing (_ ∷ _) is = absurd (omega is)
+all-placed [] is = absurd (omega is)
+all-placed (_ ∷ []) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ [])) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ (_ ∷ []))) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ (_ ∷ (_ ∷ [])))) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ []))))) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ [])))))) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ []))))))) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ [])))))))) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ []))))))))) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ [])))))))))) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ []))))))))))) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ [])))))))))))) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ []))))))))))))) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ [])))))))))))))) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ []))))))))))))))) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ [])))))))))))))))) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ []))))))))))))))))) is = absurd (omega is)
+all-placed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ [])))))))))))))))))) is = absurd (omega is)
+
+pub deflate-impl-Writer-header-returns-then-deref-eq0-clause-longer : needs.deflate-impl-Writer-header-returns-then-deref-eq0-clause-longer-goal {𝓁}
+deflate-impl-Writer-header-returns-then-deref-eq0-clause-longer known = same-longer known.args.self.old known.args.self.new known.end-self
+
+pub deflate-impl-Writer-header-returns-else-new-clause-longer : needs.deflate-impl-Writer-header-returns-else-new-clause-longer-goal {𝓁}
+deflate-impl-Writer-header-returns-else-new-clause-longer known = same-longer known.args.self.old known.args.self.new known.end-self
+
+pub deflate-impl-Writer-header-returns-else-runs-clause-longer : needs.deflate-impl-Writer-header-returns-else-runs-clause-longer-goal {𝓁}
+deflate-impl-Writer-header-returns-else-runs-clause-longer known = same-longer known.args.self.old known.args.self.new known.end-self
+
+pub deflate-impl-Writer-header-returns-clause-longer : needs.deflate-impl-Writer-header-returns-clause-longer-goal {𝓁}
+deflate-impl-Writer-header-returns-clause-longer known =
+  let a = known.args.self.old in let b = known.borrow-low.new in let c = known.borrow-low-2.new in let d = known.borrow-low-3.new in let e = known.borrow-small.new in let last = known.args.self.new in
+  longer-on a b last (wrote-longer a b (bits_in 5 (known.len.result - 257)) known.low.ensures.value)
+    (longer-on b c last (wrote-longer b c (bits_in 5 (known.len-2.result - 1)) known.low-2.ensures.value)
+      (longer-on c d last (wrote-longer c d (bits_in 4 15) known.low-3.ensures.value)
+        (longer-on d e last known.small.ensures.longer (elim known.after-if-small.branch [
+            inl way ↦ way.runs.ensures.longer
+          | inr way ↦ elim way.not-then-small.branch [ inl bad ↦ same-longer e last bad.end-self | inr bad ↦ bad.runs.ensures.longer ]
+          ]))))
+
+drop-whole : (a b : List ℕ) → drop (length a) (a ++ b) ≡ b
+drop-whole [] _ = refl
+drop-whole (_ ∷ a) b = drop-whole a b
+
+pub take-front : (a b : List ℕ) → take (length a) (a ++ b) ≡ a
+take-front [] _ = refl
+take-front (x ∷ a) b = ap (λ it. x ∷ it) (take-front a b)
+
+front-item : (a b : List ℕ) (i : ℕ) {it : ℕ} → get_elem? a i ≡ some it → get_elem? (a ++ b) i ≡ some it
+front-item [] _ _ is = absurd (never is)
+front-item (_ ∷ _) _ zero is = is
+front-item (_ ∷ a) b (suc i) is = front-item a b i is
+
+-- The reader finds both codes after the code for widths.
+reads-header : (literals distances small : List ℕ) (lit far rows : Rows) (runs : List (ℕ × ℕ)) (r : List ℕ) (ends : ℕ)
+  → 257 ≤ length literals → length literals ≤ 286 → 2 ≤ length distances → length distances ≤ 30 → get_elem? literals 256 ≡ some ends → ¬ (ends ≡ 0)
+  → code_of true literals ≡ some lit → code_of true distances ≡ some far → code_of false small ≡ some rows → length small ≡ 19 → small_at width_order small ≡ true → runs_out [] runs ≡ literals ++ distances
+  → ((rest : List ℕ) → widths_from (suc (length (r ++ rest))) (length literals + length distances) rows [] (r ++ rest) ≡ widths_from (suc (length rest)) (length literals + length distances) rows (literals ++ distances) rest)
+  → (rest : List ℕ) → dynamic_in ((((bits_in 5 (length literals - 257) ++ bits_in 5 (length distances - 1)) ++ bits_in 4 15) ++ (small_bits width_order small ++ r)) ++ rest) ≡ some ((lit, some far), rest)
+reads-header literals distances small lit far rows runs r ends many few some-far few-far there some-end lit-is far-is rows-is sized small-is out reads rest =
+  let m = length literals in let n = length distances in let one = bits_in 5 (m - 257) in let two = bits_in 5 (n - 1) in let four = bits_in 4 15 in let s = small_bits width_order small in
+  let after = (s ++ r) ++ rest in let all = literals ++ distances in
+  ap dynamic_in (joined ((one ++ two) ++ four) (s ++ r) rest ∙ joined (one ++ two) four after ∙ joined one two (four ++ after))
+    ∙ ap (λ it. on_some it First) (number-back 5 (m - 257) (two ++ (four ++ after)) (omega few))
+    ∙ ap (λ it. on_some it (Second (m - 257))) (number-back 5 (n - 1) (four ++ after) (omega few-far))
+    ∙ ap (λ it. on_some it (Third (m - 257) (n - 1))) (number-back 4 15 after omega)
+    ∙ (λ i. dynamic_with ((let it : m - 257 + 257 ≡ m = omega many in it) i) ((let it : n - 1 + 1 ≡ n = omega some-far in it) i) 19 after)
+    ∙ ap (λ it. cond it none (Rest m n (take 19 width_order) after)) (let it : ltb 286 m ≡ false = grind only few in it)
+    ∙ ap (λ it. on_some (small_widths width_order (replicate 19 0) it) (Small m n)) (joined s r rest)
+    ∙ ap (λ it. on_some it (Small m n)) (small-back width_order (replicate 19 0) small (r ++ rest) small-is ∙ ap (λ it. some (it, r ++ rest)) (all-placed small sized))
+    ∙ ap (λ it. on_some it (Coded m n (r ++ rest))) rows-is
+    ∙ ap (λ n'. on_some (widths_from n' (m + n) rows [] (r ++ rest)) (Paired m n)) (let it : length (r ++ rest) + 1 ≡ suc (length (r ++ rest)) = omega in it)
+    ∙ ap (λ it. on_some it (Paired m n)) (reads rest ∙ ap (λ it. cond it (some (all, rest)) (on_some (symbol_in rows rest) (λ symbol. on_some (width_run symbol.0 all symbol.1) (Wider (length rest) (m + n) rows all)))) (let it : leb (m + n) (length all) ≡ true = (let long = length-append literals distances in let enough : m + n ≤ length all = omega long in grind only enough) in it))
+    ∙ ap (λ it. on_some it (λ pair. some (pair, rest))) pair
+  where
+    Paired : (m n : ℕ) → List ℕ × List ℕ → Option (Pair × List ℕ)
+    Paired m n widths = on_some (pair_of m n widths.0) (λ pair. some (pair, widths.1))
+    Coded : (m n : ℕ) → List ℕ → Rows → Option (Pair × List ℕ)
+    Coded m n bits rows = on_some (widths_from (length bits + 1) (m + n) rows [] bits) (Paired m n)
+    Small : (m n : ℕ) → List ℕ × List ℕ → Option (Pair × List ℕ)
+    Small m n small = on_some (code_of false small.0) (Coded m n small.1)
+    Rest : (m n : ℕ) → List ℕ → List ℕ → Option (Pair × List ℕ)
+    Rest m n order bits = on_some (small_widths order (replicate 19 0) bits) (Small m n)
+    Third : (a b : ℕ) → ℕ × List ℕ → Option (Pair × List ℕ)
+    Third a b count = dynamic_with (a + 257) (b + 1) (count.0 + 4) count.1
+    Second : (a : ℕ) → ℕ × List ℕ → Option (Pair × List ℕ)
+    Second a distances = on_some (number_bits 4 distances.1) (Third a distances.0)
+    First : ℕ × List ℕ → Option (Pair × List ℕ)
+    First literals = on_some (number_bits 5 literals.1) (Second literals.0)
+    pair : pair_of (length literals) (length distances) (literals ++ distances) ≡ some (lit, some far)
+    pair =
+      ap (λ it. cond it none (on_some (code_of true (take (length literals) (literals ++ distances))) Lit)) (let it : eqb (get_or (literals ++ distances) 256 0) 0 ≡ false = (let same = got (literals ++ distances) 256 (front-item literals distances 256 there) in grind only (same, some-end)) in it)
+        ∙ ap (λ it. on_some it Lit) (ap (code_of true) (take-front literals distances) ∙ lit-is)
+        ∙ ap (λ it. cond (it && eqb (get_or (literals ++ distances) (length literals) 0) 0) (some (lit, none)) (on_some (code_of true (drop (length literals) (literals ++ distances))) (λ far. some (lit, some far)))) (let it : eqb (length distances) 1 ≡ false = grind only some-far in it)
+        ∙ ap (λ it. on_some it (λ far. some (lit, some far))) (ap (code_of true) (drop-whole literals distances) ∙ far-is)
+      where
+        Lit : Rows → Option Pair
+        Lit rows = cond (eqb (length distances) 1 && eqb (get_or (literals ++ distances) (length literals) 0) 0) (some (rows, none)) (on_some (code_of true (drop (length literals) (literals ++ distances))) (λ far. some (rows, some far)))
+
+pub deflate-impl-Writer-header-returns-clause-good : needs.deflate-impl-Writer-header-returns-clause-good-goal {𝓁}
+unfolding SpokeHeader SpokeRuns
+deflate-impl-Writer-header-returns-clause-good known goes = elim known.after-if-small.branch [
+    inr way ↦ absurd (grind only (goes, way.value-is))
+  | inl way ↦
+      let a = known.args.self.old in let b = known.borrow-low.new in let c = known.borrow-low-2.new in let d = known.borrow-low-3.new in let e = known.borrow-small.new in let last = known.args.self.new in
+      let literals = known.args.literals.now.widths in let distances = known.args.distances.now.widths in let table = known.in-Some-new.field-0 in let runs = known.in-Some.field-0 in
+      let all : known.deref-3.result.now ≡ literals ++ distances = grind (auto, with_exact_clones) in
+      let (out, fine) = known.runs-runs.ensures.value runs known.in-Some.is in
+      let (widths-is, _, code-is) = known.new-table.ensures.value table known.in-Some-new.is in let coded : code_of false table.widths ≡ some (rows_now table.codes) = ap (code_of false) widths-is ∙ code-is in
+      let (sized, wrote, small) = known.small.ensures.good way.if-small.is in
+      let same : way.deref-then-small.result.now ≡ runs = grind auto in
+      let (r, then-wrote, reads) = subst (λ it. SpokeRuns table it e last) same (way.runs.ensures.good way.if-runs.is) in
+      let m-is = known.len.ensures.value in let n-is = known.len-2.ensures.value in
+      let one = bits_in 5 (known.len.result - 257) in let two = bits_in 5 (known.len-2.result - 1) in let four = bits_in 4 15 in let s = small_bits width_order table.widths in
+      let there : get_elem? literals 256 ≡ some known.element-value.value = grind (auto, known.element-value.is) in
+      ( (((one ++ two) ++ four) ++ (s ++ r))
+      , wrote-on a d last ((one ++ two) ++ four) (s ++ r) (wrote-on a c d (one ++ two) four (wrote-on a b c one two known.low.ensures.value known.low-2.ensures.value) known.low-3.ensures.value) (wrote-on d e last s r wrote then-wrote)
+      , (λ rest. (λ i. dynamic_in ((((bits_in 5 (m-is i - 257) ++ bits_in 5 (n-is i - 1)) ++ four) ++ (s ++ r)) ++ rest))
+          ∙ reads-header literals distances table.widths (rows_now known.args.literals.now.codes) (rows_now known.args.distances.now.codes) (rows_now table.codes) runs r known.element-value.value
+              (omega (m-is, known.if-many-lt257.is)) (omega (m-is, known.if-many-gt286.is)) (omega (n-is, known.if-far-lt2.is)) (omega (n-is, known.if-far-gt30.is)) there known.if-deref-eq0.is
+              known.ranges.literals-invariant.whole known.ranges.distances-invariant.whole coded sized small (out ∙ all)
+              (λ rest. reads (length literals + length distances) [] rest fine (omega (ap length (out ∙ all), length-append literals distances)) ∙ ap (λ it. widths_from (suc (length rest)) (length literals + length distances) (rows_now table.codes) it rest) (out ∙ all)) rest) )
+  ]

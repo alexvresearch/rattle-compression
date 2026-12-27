@@ -1,0 +1,310 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Telling {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.codecs.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.codecs.crate.proofs.Blocks {𝓁} use Finish, block_step-left, next-block
+from Rattle.codecs.crate.proofs.Huffman {𝓁} use take-whole
+from Rattle.codecs.crate.proofs.Lists {𝓁} use cut, joined, long-drop, long-take, no-more, take-on
+from Rattle.codecs.crate.proofs.Reading {𝓁} use Bytes, bits-less, drop-front, eight-each, many-bits
+from Rattle.codecs.crate.proofs.Running {𝓁} use both-true, take-front
+from Rattle.codecs.crate.proofs.Sending {𝓁} use longer-on, wrote-longer, wrote-none
+from Rattle.codecs.crate.proofs.Snappy {𝓁} use taken-front
+from Rattle.codecs.crate.proofs.Writing {𝓁} use filled, wrote-on
+from Rattle.codecs.specs.Deflate use Ends, Longer, Says, SpokeBody, SpokeHeader, Wrote, are_bits
+from Rattle.codecs.specs.Gzip use all_bits, bits_in, block_step, blocks_from, bytes_left, coded_step, dynamic_in, number_bits, packed, stored_step
+from Rattle.codecs.specs.Snappy use Read, little, number_in, on_some, taken
+from Rattle.codecs.types use deflate-Writer
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from Rattle.core.specs.Numbers.Bits use little_endian
+from RattleGenerated.Prelude use Some
+from native.Bits use two-pow-pos
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, length, length-append, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Bits are zero or one
+
+pub are-joined : (a b : List ℕ) → are_bits (a ++ b) ≡ are_bits a && are_bits b
+unfolding are_bits
+are-joined [] _ = refl
+are-joined (bit ∷ a) b = ap (λ it. ltb bit 2 && it) (are-joined a b) ∙ by (ltb bit 2)
+  where
+    by : (it : Bool) → (it && (are_bits a && are_bits b)) ≡ ((it && are_bits a) && are_bits b)
+    by true = refl
+    by false = refl
+
+pub are-both : (a b : List ℕ) → are_bits a ≡ true → are_bits b ≡ true → are_bits (a ++ b) ≡ true
+are-both a b one two = are-joined a b ∙ (λ i. one i && two i)
+
+are-in : (count n : ℕ) → are_bits (bits_in count n) ≡ true
+unfolding are_bits
+are-in zero _ = refl
+are-in (suc count) n = (λ i. (let it : ltb (n % 2) 2 ≡ true = (let small : n % 2 < 2 = omega in grind only small) in it) i && are-in count (n / 2) i)
+
+pub are-all : (bytes : List ℕ) → are_bits (all_bits bytes) ≡ true
+unfolding are_bits
+are-all [] = refl
+are-all (byte ∷ bytes) = are-both (bits_in 8 byte) (all_bits bytes) (are-in 8 byte) (are-all bytes)
+
+wrote-bits : (a b : deflate-Writer) (x : List ℕ) → Wrote a b x → are_bits x ≡ true
+wrote-bits a b x (more, _, same) =
+  let all : are_bits (bits_in a.used a.word ++ x) ≡ true = ap are_bits (sym same) ∙ are-both (all_bits more) (bits_in b.used b.word) (are-all more) (are-in b.used b.word) in
+  (both-true (are_bits (bits_in a.used a.word)) (are_bits x) (sym (are-joined (bits_in a.used a.word) x) ∙ all)).1
+
+wrote-long : (a b : deflate-Writer) (x : List ℕ) → Wrote a b x → (whole : ℕ) × (8 * whole + b.used ≡ a.used + length x)
+wrote-long a b x (more, _, same) =
+  let left = length-append (all_bits more) (bits_in b.used b.word) in let right = length-append (bits_in a.used a.word) x in
+  let one = eight-each more in let two = many-bits b.used b.word in let three = many-bits a.used a.word in let both = ap length same in
+  (length more, omega (left, right, one, two, three, both))
+
+-- ---- Any number of steps that is enough gives the same
+
+pub blocks-enough : (a b limit start : ℕ) (out bits : List ℕ) → length bits ≤ a → length bits ≤ b → blocks_from a limit start out bits ≡ blocks_from b limit start out bits
+blocks-enough zero zero _ _ _ _ _ _ = refl
+blocks-enough zero (suc _) _ _ _ [] _ _ = refl
+blocks-enough zero (suc _) _ _ _ (_ ∷ _) short _ = absurd (omega short)
+blocks-enough (suc _) zero _ _ _ [] _ _ = refl
+blocks-enough (suc _) zero _ _ _ (_ ∷ _) _ short = absurd (omega short)
+blocks-enough (suc a) (suc b) limit start out bits one two = by (blocks-enough a b limit start) (number_bits 1 bits) refl
+  where
+    Later : Type 0
+    Later = (out bits : List ℕ) → length bits ≤ a → length bits ≤ b → blocks_from a limit start out bits ≡ blocks_from b limit start out bits
+    Block : (steps : ℕ) (last : ℕ) → ℕ × List ℕ → Read
+    Block steps last kind = on_some (block_step limit start out kind.0 kind.1) (Finish steps limit start last)
+    third : Later → (last : ℕ) (kind : ℕ × List ℕ) → length kind.1 < length bits → (it : Read) → block_step limit start out kind.0 kind.1 ≡ it → on_some it (Finish a limit start last) ≡ on_some it (Finish b limit start last)
+    third _ _ _ _ none _ = refl
+    third later last kind less (some it) is = let fewer = block_step-left limit start out kind.0 kind.1 it is in ap (λ more. cond (eqb last 0) more (some it)) (later it.0 it.1 (omega (less, fewer, one)) (omega (less, fewer, two)))
+    second : Later → (last : ℕ × List ℕ) → length last.1 < length bits → (kind : Option (ℕ × List ℕ)) → number_bits 2 last.1 ≡ kind → on_some kind (Block a last.0) ≡ on_some kind (Block b last.0)
+    second _ _ _ none _ = refl
+    second later last less (some kind) is = let fewer = bits-less 2 last.1 kind is in third later last.0 kind (omega (less, fewer)) (block_step limit start out kind.0 kind.1) refl
+    by : Later → (last : Option (ℕ × List ℕ)) → number_bits 1 bits ≡ last → on_some last (λ last. on_some (number_bits 2 last.1) (Block a last.0)) ≡ on_some last (λ last. on_some (number_bits 2 last.1) (Block b last.0))
+    by _ none _ = refl
+    by later (some last) is = let fewer = bits-less 1 bits last is in second later last (omega fewer) (number_bits 2 last.1) refl
+
+-- One block after its three first bits.
+one-block : (last : Bool) (kind limit : ℕ) (out done y rest : List ℕ) → kind < 4 → block_step limit 0 out kind (y ++ rest) ≡ some (done, rest)
+  → blocks_from (length ((bits_in 3 (cond last 1 0 + 2 * kind) ++ y) ++ rest)) limit 0 out ((bits_in 3 (cond last 1 0 + 2 * kind) ++ y) ++ rest) ≡ cond last (some (done, rest)) (blocks_from (length rest) limit 0 done rest)
+one-block last kind limit out done y rest few is =
+  let n = cond last 1 0 + 2 * kind in let bit : cond last 1 0 < 2 = small last in let two = y ++ rest in let bits = (bits_in 3 n ++ y) ++ rest in
+  let (less, shorter, step) = next-block (length bits) limit 0 out bits (cond last 1 0) (n / 2 % 2 ∷ (n / 2 / 2 % 2 ∷ two)) kind two omega
+        (ap (λ it. some (it, n / 2 % 2 ∷ (n / 2 / 2 % 2 ∷ two))) (let it : n % 2 + 2 * 0 ≡ cond last 1 0 = omega bit in it))
+        (ap (λ it. some (it, two)) (let it : n / 2 % 2 + 2 * (n / 2 / 2 % 2 + 2 * 0) ≡ kind = omega (bit, few) in it)) in
+  let fewer = block_step-left limit 0 out kind two (done, rest) is in
+  step ∙ ap (λ it. on_some it (Finish less limit 0 (cond last 1 0))) is ∙ by last less (omega (shorter, fewer))
+  where
+    small : (last : Bool) → cond last 1 0 < 2
+    small true = omega
+    small false = omega
+    by : (last : Bool) (less : ℕ) → length rest ≤ less → Finish less limit 0 (cond last 1 0) (done, rest) ≡ cond last (some (done, rest)) (blocks_from (length rest) limit 0 done rest)
+    by true _ _ = refl
+    by false less short = blocks-enough less (length rest) limit 0 done rest short omega
+
+-- ---- Blocks after blocks
+
+pub says-none : (out : List ℕ) (a : deflate-Writer) → Says false out (out ++ []) a a
+unfolding Says
+says-none out a = ([], wrote-none a, (λ limit rest _ _ _. ap (λ it. blocks_from (length rest) limit 0 it rest) (sym (no-more out))))
+
+pub says-on : (last : Bool) (out mid done : List ℕ) (a b c : deflate-Writer) → length mid ≤ length done → Says false out mid a b → Says last mid done b c → Says last out done a c
+unfolding Says
+says-on last out mid done a b c grows (x, one, first) (y, two, second) =
+  ( x ++ y, wrote-on a b c x y one two
+  , (λ limit rest room bits whole.
+      let (n, long) = wrote-long b c y two in let both = length-append y rest in
+      ap (λ it. blocks_from (length it) limit 0 out it) (joined x y rest)
+        ∙ first limit (y ++ rest) (omega (grows, room)) (are-both y rest (wrote-bits b c y two) bits) (omega (long, both, whole))
+        ∙ second limit rest room bits whole) )
+
+-- ---- Blocks with codes
+
+pub deflate-impl-Writer-dynamic-returns-then-body-clause-good : needs.deflate-impl-Writer-dynamic-returns-then-body-clause-good-goal {𝓁}
+unfolding Says SpokeHeader SpokeBody Ends
+deflate-impl-Writer-dynamic-returns-then-body-clause-good known _ out done plays =
+  let a = known.args.self.old in let b = known.borrow-low.new in let c = known.borrow-header.new in let d = known.borrow-body.new in let last = known.args.last in
+  let (h, two, header) = known.header.ensures.good known.if-header.is in let (y, three, body) = known.body.ensures.good known.if-body.is in
+  let first = bits_in 3 (cond last 1 0 + 4) in
+  let one : Wrote a b first = subst (λ n. Wrote a b (bits_in 3 n)) (elim known.if-last.branch [ inl way ↦ way.value-is ∙ ap (λ it. cond it 1 0 + 4) (sym way.if-last.is) | inr way ↦ way.value-is ∙ ap (λ it. cond it 1 0 + 4) (sym way.if-last.is) ]) known.low.ensures.value in
+  subst (λ it. Says last out done a it) (sym known.end-self)
+    ( first ++ (h ++ y), wrote-on a b d first (h ++ y) one (wrote-on b c d h y two three)
+    , (λ limit rest room _ _. one-block last 2 limit out done (h ++ y) rest omega
+        (ap (coded_step limit 0 out) (ap dynamic_in (joined h y rest) ∙ header (y ++ rest)) ∙ body limit out done rest plays room)) )
+
+pub deflate-impl-Writer-fixed-returns-then-body-clause-good : needs.deflate-impl-Writer-fixed-returns-then-body-clause-good-goal {𝓁}
+unfolding Says SpokeBody Ends
+deflate-impl-Writer-fixed-returns-then-body-clause-good known _ out done plays =
+  let a = known.args.self.old in let b = known.borrow-low.new in let d = known.borrow-body.new in let last = known.args.last in
+  let (y, three, body) = known.body.ensures.good known.if-body.is in
+  let first = bits_in 3 (cond last 1 0 + 2) in
+  let one : Wrote a b first = subst (λ n. Wrote a b (bits_in 3 n)) (elim known.if-last.branch [ inl way ↦ way.value-is ∙ ap (λ it. cond it 1 0 + 2) (sym way.if-last.is) | inr way ↦ way.value-is ∙ ap (λ it. cond it 1 0 + 2) (sym way.if-last.is) ]) known.low.ensures.value in
+  subst (λ it. Says last out done a it) (sym known.end-self)
+    ( first ++ y, wrote-on a b d first y one three
+    , (λ limit rest room _ _. one-block last 1 limit out done y rest omega
+        (ap (λ it. coded_step limit 0 out (on_some it (λ pair. some (pair, y ++ rest)))) known.requires ∙ body limit out done rest plays room)) )
+
+-- What a writer had is still at the front.
+restored : (a b : deflate-Writer) (len : ℕ) → Longer a b → len ≡ length a.«data» → take len b.«data» ≡ a.«data»
+unfolding Longer
+restored a b len (more, is) long = (λ i. take (long i) (is i)) ∙ take-front a.«data» more
+
+-- ---- Bytes as they are
+
+bits-packed : (bits : List ℕ) → are_bits bits ≡ true → length bits % 8 ≡ 0 → all_bits (packed bits) ≡ bits
+unfolding are_bits
+bits-packed [] _ _ = refl
+bits-packed (_ ∷ []) _ long = absurd (omega long)
+bits-packed (_ ∷ (_ ∷ [])) _ long = absurd (omega long)
+bits-packed (_ ∷ (_ ∷ (_ ∷ []))) _ long = absurd (omega long)
+bits-packed (_ ∷ (_ ∷ (_ ∷ (_ ∷ [])))) _ long = absurd (omega long)
+bits-packed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ []))))) _ long = absurd (omega long)
+bits-packed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ [])))))) _ long = absurd (omega long)
+bits-packed (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ []))))))) _ long = absurd (omega long)
+bits-packed (a ∷ (b ∷ (c ∷ (d ∷ (e ∷ (f ∷ (g ∷ (h ∷ rest)))))))) bits long =
+  let (a', bits) = both-true (ltb a 2) (are_bits (b ∷ (c ∷ (d ∷ (e ∷ (f ∷ (g ∷ (h ∷ rest)))))))) bits in let (b', bits) = both-true (ltb b 2) (are_bits (c ∷ (d ∷ (e ∷ (f ∷ (g ∷ (h ∷ rest))))))) bits in
+  let (c', bits) = both-true (ltb c 2) (are_bits (d ∷ (e ∷ (f ∷ (g ∷ (h ∷ rest)))))) bits in let (d', bits) = both-true (ltb d 2) (are_bits (e ∷ (f ∷ (g ∷ (h ∷ rest))))) bits in
+  let (e', bits) = both-true (ltb e 2) (are_bits (f ∷ (g ∷ (h ∷ rest)))) bits in let (f', bits) = both-true (ltb f 2) (are_bits (g ∷ (h ∷ rest))) bits in
+  let (g', bits) = both-true (ltb g 2) (are_bits (h ∷ rest)) bits in let (h', bits) = both-true (ltb h 2) (are_bits rest) bits in
+  let six = two g h (is-bit g g') in let five = two f (g + 2 * h) (is-bit f f') in let four = two e (f + 2 * (g + 2 * h)) (is-bit e e') in let three = two d (e + 2 * (f + 2 * (g + 2 * h))) (is-bit d d') in
+  let second = two c (d + 2 * (e + 2 * (f + 2 * (g + 2 * h)))) (is-bit c c') in let first = two b (c + 2 * (d + 2 * (e + 2 * (f + 2 * (g + 2 * h))))) (is-bit b b') in
+  let zeroth = two a (b + 2 * (c + 2 * (d + 2 * (e + 2 * (f + 2 * (g + 2 * h)))))) (is-bit a a') in
+  let last : h % 2 ≡ h = (let small = is-bit h h' in omega small) in
+  let x1 = zeroth.1 in let x2 = ap (λ n. n / 2) x1 ∙ first.1 in let x3 = ap (λ n. n / 2) x2 ∙ second.1 in let x4 = ap (λ n. n / 2) x3 ∙ three.1 in let x5 = ap (λ n. n / 2) x4 ∙ four.1 in let x6 = ap (λ n. n / 2) x5 ∙ five.1 in
+  let x7 = ap (λ n. n / 2) x6 ∙ six.1 in
+  (λ i. zeroth.0 i ∷ ((ap (λ n. n % 2) x1 ∙ first.0) i ∷ ((ap (λ n. n % 2) x2 ∙ second.0) i ∷ ((ap (λ n. n % 2) x3 ∙ three.0) i ∷ ((ap (λ n. n % 2) x4 ∙ four.0) i ∷ ((ap (λ n. n % 2) x5 ∙ five.0) i ∷ ((ap (λ n. n % 2) x6 ∙ six.0) i ∷ ((ap (λ n. n % 2) x7 ∙ last) i ∷ bits-packed rest bits (omega long) i))))))))
+  where
+    is-bit : (n : ℕ) → ltb n 2 ≡ true → n < 2
+    is-bit n is = grind only is
+    two : (bit more : ℕ) → bit < 2 → ((bit + 2 * more) % 2 ≡ bit) × ((bit + 2 * more) / 2 ≡ more)
+    two bit more small = (omega small, omega small)
+
+packs-on : (bytes rest : List ℕ) → Bytes bytes → packed (all_bits bytes ++ rest) ≡ bytes ++ packed rest
+packs-on [] _ _ = refl
+packs-on (byte ∷ bytes) rest small =
+  let one : byte < 256 = small 0 byte refl in
+  (λ i. (let it : byte % 2 + 2 * (byte / 2 % 2 + 2 * (byte / 2 / 2 % 2 + 2 * (byte / 2 / 2 / 2 % 2 + 2 * (byte / 2 / 2 / 2 / 2 % 2 + 2 * (byte / 2 / 2 / 2 / 2 / 2 % 2 + 2 * (byte / 2 / 2 / 2 / 2 / 2 / 2 % 2
+      + 2 * (byte / 2 / 2 / 2 / 2 / 2 / 2 / 2 % 2))))))) ≡ byte = omega one in it) i ∷ packs-on bytes rest (λ i. small (suc i)) i)
+
+two-back : (n : ℕ) (rest : List ℕ) → n < 65536 → number_in 2 (little_endian 2 n ++ rest) ≡ some (n, rest)
+two-back n rest small = ap (λ it. on_some it (λ it. some (little it.0, it.1))) (taken-front (little_endian 2 n) rest) ∙ ap (λ n. some (n, rest)) (let it : little (little_endian 2 n) ≡ n = omega small in it)
+
+two-small : (n i byte : ℕ) → get_elem? (little_endian 2 n) i ≡ Some byte → byte < 256
+two-small n zero byte is = (let same : n % 256 ≡ byte = grind only is in omega same)
+two-small n (suc zero) byte is = (let same : n / 256 % 256 ≡ byte = grind only is in omega same)
+two-small n (suc (suc _)) byte is = absurd (grind only is)
+
+bytes-both : (a b : List ℕ) → Bytes a → Bytes b → Bytes (a ++ b)
+bytes-both [] _ _ two i byte is = two i byte is
+bytes-both (_ ∷ _) _ one _ zero byte is = one 0 byte is
+bytes-both (_ ∷ a) b one two (suc i) byte is = bytes-both a b (λ i. one (suc i)) two i byte is
+
+stored-reads : (limit : ℕ) (out pad chunk rest : List ℕ) → length pad < 8 → length chunk < 65536 → Bytes chunk → length out + length chunk ≤ limit → are_bits rest ≡ true → length rest % 8 ≡ 0
+  → block_step limit 0 out 0 ((pad ++ all_bits (little_endian 2 (length chunk) ++ (little_endian 2 (65535 - length chunk) ++ chunk))) ++ rest) ≡ some (out ++ chunk, rest)
+stored-reads limit out pad chunk rest short few small room bits whole =
+  let size = length chunk in let turned = 65535 - size in let one = little_endian 2 size in let two = little_endian 2 turned in let body = one ++ (two ++ chunk) in let after = packed rest in
+  let long = length-append pad (all_bits body ++ rest) in let long' = length-append (all_bits body) rest in let eight = eight-each body in
+  let left : length pad ≡ length (pad ++ (all_bits body ++ rest)) % 8 = omega (long, long', eight, whole, short) in
+  ap (λ it. stored_step limit out (bytes_left it)) (joined pad (all_bits body) rest)
+    ∙ ap (stored_step limit out) (ap packed (drop-front pad (all_bits body ++ rest) (length (pad ++ (all_bits body ++ rest)) % 8) left)
+        ∙ packs-on body rest (bytes-both one (two ++ chunk) (two-small size) (bytes-both two chunk (two-small turned) small)) ∙ joined one (two ++ chunk) after ∙ ap (λ it. one ++ it) (joined two chunk after))
+    ∙ ap (λ it. on_some it (λ size. on_some (number_in 2 size.1) (Sized size))) (two-back size (two ++ (chunk ++ after)) few)
+    ∙ ap (λ it. on_some it (Sized (size, two ++ (chunk ++ after)))) (two-back turned (chunk ++ after) omega)
+    ∙ ap (λ it. cond it (on_some (taken size (chunk ++ after)) Out) none) (let it : (eqb (size + turned) 65535 && leb size (limit - length out)) ≡ true = (let a : size + turned ≡ 65535 = omega few in let b : size ≤ limit - length out = omega room in grind only (a, b)) in it)
+    ∙ ap (λ it. on_some it Out) (taken-front chunk after)
+    ∙ ap (λ it. some (out ++ chunk, it)) (bits-packed rest bits whole)
+  where
+    Out : List ℕ × List ℕ → Read
+    Out it = some (out ++ it.0, all_bits it.1)
+    Sized : ℕ × List ℕ → ℕ × List ℕ → Read
+    Sized size turned = cond (eqb (size.0 + turned.0) 65535 && leb size.0 (limit - length out)) (on_some (taken size.0 turned.1) Out) none
+
+-- One block of bytes as they are.
+stored-one : (last : Bool) (out chunk : List ℕ) (a b c d : deflate-Writer) → Wrote a b (bits_in 3 (cond last 1 0)) → b.used < 8 → b.word < 2 ^ b.used
+  → c.«data» ≡ b.«data» ++ cond (eqb b.used 0) [] (b.word ∷ []) → c.used ≡ 0 → d.«data» ≡ c.«data» ++ (little_endian 2 (length chunk) ++ (little_endian 2 (65535 - length chunk) ++ chunk)) → d.used ≡ 0
+  → length chunk < 65536 → Bytes chunk → Says last out (out ++ chunk) a d
+unfolding Says
+stored-one last out chunk a b c d one partial small c-is c-used d-is d-used few bytes =
+  let body = little_endian 2 (length chunk) ++ (little_endian 2 (65535 - length chunk) ++ chunk) in let (pad, short, fill) = filled b.used b.word partial small in
+  let empty : (w : deflate-Writer) → w.used ≡ 0 → bits_in w.used w.word ≡ [] = λ w is i. bits_in (is i) w.word in
+  let end = cond (eqb b.used 0) [] (b.word ∷ []) in
+  let two : Wrote b c pad = (end, c-is, ap (λ it. all_bits end ++ it) (empty c c-used) ∙ no-more (all_bits end) ∙ fill) in
+  let three : Wrote c d (all_bits body) = (body, d-is, ap (λ it. all_bits body ++ it) (empty d d-used) ∙ no-more (all_bits body) ∙ ap (λ it. it ++ all_bits body) (sym (empty c c-used))) in
+  let first = bits_in 3 (cond last 1 0) in let y = pad ++ all_bits body in
+  ( first ++ y, wrote-on a b d first y one (wrote-on b c d pad (all_bits body) two three)
+  , (λ limit rest room bits whole.
+      let long = length-append out chunk in
+      ap (λ n. blocks_from (length ((bits_in 3 n ++ y) ++ rest)) limit 0 out ((bits_in 3 n ++ y) ++ rest)) (let it : cond last 1 0 ≡ cond last 1 0 + 2 * 0 = omega in it)
+        ∙ one-block last 0 limit out (out ++ chunk) y rest omega (stored-reads limit out pad chunk rest short few bytes (omega (long, room)) bits (omega (whole, d-used)))) )
+
+pub deflate-impl-Writer-fixed-returns-clause-bad : needs.deflate-impl-Writer-fixed-returns-clause-bad-goal {𝓁}
+deflate-impl-Writer-fixed-returns-clause-bad known _ =
+  let a = known.args.self.old in let b = known.borrow-low.new in let c = known.borrow-body.new in
+  let same : known.borrow-truncate.new ≡ a.«data» = known.truncate.ensures.keeps
+        ∙ restored a c known.len.result (longer-on a b c (wrote-longer a b (bits_in 3 known.if-last.value) known.low.ensures.value) known.body.ensures.longer) known.len.ensures.value in
+  known.end-self ∙ (λ i. record { «data» = same i; word = a.word; used = a.used; })
+
+pub deflate-impl-Writer-dynamic-returns-clause-bad : needs.deflate-impl-Writer-dynamic-returns-clause-bad-goal {𝓁}
+deflate-impl-Writer-dynamic-returns-clause-bad known _ =
+  let a = known.args.self.old in let b = known.borrow-low.new in let c = known.borrow-header.new in
+  let one = longer-on a b c (wrote-longer a b (bits_in 3 known.if-last.value) known.low.ensures.value) known.header.ensures.longer in
+  let left : take known.len.result known.not-then-header.self-data ≡ a.«data» = elim known.not-then-header.branch [
+      inl way ↦ ap (take known.len.result) way.self-data-is ∙ restored a c known.len.result one known.len.ensures.value
+    | inr way ↦ ap (take known.len.result) way.self-data-is ∙ restored a way.borrow-body.new known.len.result (longer-on a c way.borrow-body.new one way.body.ensures.longer) known.len.ensures.value
+    ] in
+  known.end-self ∙ (λ i. record { «data» = (known.truncate.ensures.keeps ∙ left) i; word = a.word; used = a.used; })
+
+pub deflate-impl-Writer-stored-loop-ends-init : needs.deflate-impl-Writer-stored-loop-ends-init-goal {𝓁}
+deflate-impl-Writer-stored-loop-ends-init known =
+  let a = known.args.self.old in (known.ranges.self-invariant.partial, known.ranges.self-invariant.small, omega, (λ out. says-none out a))
+
+-- The next block, whichever it is.
+stored-next : (last : Bool) (out bytes chunk : List ℕ) (pos next : ℕ) (start a b c d : deflate-Writer) → Says false out (out ++ take pos bytes) start a → chunk ≡ take (length chunk) (drop pos bytes) → pos + length chunk ≡ next
+  → Wrote a b (bits_in 3 (cond last 1 0)) → b.used < 8 → b.word < 2 ^ b.used → c.«data» ≡ b.«data» ++ cond (eqb b.used 0) [] (b.word ∷ []) → c.used ≡ 0
+  → d.«data» ≡ c.«data» ++ (little_endian 2 (length chunk) ++ (little_endian 2 (65535 - length chunk) ++ chunk)) → d.used ≡ 0 → length chunk < 65536 → Bytes chunk
+  → Says last out (out ++ take next bytes) start d
+stored-next last out bytes chunk pos next start a b c d before part next-is one partial small c-is c-used d-is d-used few items =
+  let mid = out ++ take pos bytes in
+  let whole : mid ++ chunk ≡ out ++ take next bytes = joined out (take pos bytes) chunk ∙ ap (λ it. out ++ it) (ap (λ it. take pos bytes ++ it) part ∙ take-on bytes pos (length chunk) ∙ ap (λ n. take n bytes) next-is) in
+  subst (λ it. Says last out it start d) whole
+    (says-on last out mid (mid ++ chunk) start a d (let long = length-append mid chunk in omega long) before (stored-one last mid chunk a b c d one partial small c-is c-used d-is d-used few items))
+
+pub deflate-impl-Writer-stored-returns-then-ends : needs.deflate-impl-Writer-stored-returns-then-ends-goal {𝓁}
+deflate-impl-Writer-stored-returns-then-ends known out =
+  let a = known.loop-ends.self in let b = known.borrow-low.new in let c = known.borrow-fill.new in let bytes = known.args.bytes.now in let pos = known.loop-ends.pos in let last = known.args.last in
+  let chunk = known.index.result.now in let size = known.min-size.result in let (_, _, inside, before) = known.loop-ends.invariant in
+  let part : chunk ≡ take size (drop pos bytes) = (let it : chunk ≡ drop pos (take (pos + size) bytes) = grind auto in it) ∙ cut bytes pos (pos + size) omega ∙ ap (λ n. take n (drop pos bytes)) (let it : pos + size - pos ≡ size = omega in it) in
+  let bounds : (size ≤ length bytes - pos) × (size ≤ 65535) = grind (known.min-size.ensures.value, known.len.ensures.value) in
+  let long : length chunk ≡ size = ap length part ∙ long-take (drop pos bytes) size (let it = long-drop bytes pos in omega (it, bounds)) in
+  let (data-is, word-is, used-is) = known.fill.ensures.value in
+  let d-is : known.borrow-extend_from_slice-3.new ≡ c.«data» ++ (little_endian 2 (length chunk) ++ (little_endian 2 (65535 - length chunk) ++ chunk)) =
+        grind only (with_exact_clones, known.extend_from_slice.ensures.value, known.extend_from_slice-2.ensures.value, known.extend_from_slice-3.ensures.value, known.to_le_bytes.ensures.value, known.to_le_bytes-2.ensures.value, long, append_assoc) in
+  let bit : known.after-if-last.value ≡ cond last 1 0 = elim known.after-if-last.branch [
+      inl way ↦ way.value-is ∙ ap (λ it. cond it 1 0) (sym way.if-last.is)
+    | inr way ↦ elim way.not-then-last.branch [ inl other ↦ way.value-is ∙ ap (λ it. cond it 1 0) (sym other.if-last.is) | inr other ↦ absurd (grind only (other.if-ends.is, known.if-ends-2.is)) ]
+    ] in
+  let all : take (length bytes) bytes ≡ bytes = take-whole bytes (length bytes) omega in
+  subst (Says last out (out ++ bytes) known.args.self.old) (sym known.end-self)
+    (subst (λ it. Says last out (out ++ it) known.args.self.old (record { «data» = known.borrow-extend_from_slice-3.new; word = c.word; used = c.used; })) all
+      (stored-next last out bytes chunk pos (length bytes) known.args.self.old a b c (record { «data» = known.borrow-extend_from_slice-3.new; word = c.word; used = c.used; }) (before out)
+        (part ∙ ap (λ n. take n (drop pos bytes)) (sym long)) (let at-end : pos + size ≡ length bytes = grind only (known.ends.is, known.if-ends-2.is, known.len-2.ensures.value) in omega (at-end, long))
+        (subst (λ n. Wrote a b (bits_in 3 n)) bit known.low.ensures.value) known.ranges-returned-self.self-invariant.partial known.ranges-returned-self.self-invariant.small data-is used-is d-is used-is (omega (long, bounds)) (λ i byte is. grind auto)))
+
+pub deflate-impl-Writer-stored-loop-ends-preserved : needs.deflate-impl-Writer-stored-loop-ends-preserved-goal {𝓁}
+deflate-impl-Writer-stored-loop-ends-preserved known =
+  let a = known.loop-ends.self in let b = known.borrow-low.new in let c = known.borrow-fill.new in let bytes = known.args.bytes.now in let pos = known.loop-ends.pos in let start = known.args.self.old in
+  let chunk = known.index.result.now in let size = known.min-size.result in let (_, _, inside, before) = known.loop-ends.invariant in
+  let part : chunk ≡ take size (drop pos bytes) = (let it : chunk ≡ drop pos (take (pos + size) bytes) = grind auto in it) ∙ cut bytes pos (pos + size) omega ∙ ap (λ n. take n (drop pos bytes)) (let it : pos + size - pos ≡ size = omega in it) in
+  let bounds : (size ≤ length bytes - pos) × (size ≤ 65535) = grind (known.min-size.ensures.value, known.len.ensures.value) in
+  let long : length chunk ≡ size = ap length part ∙ long-take (drop pos bytes) size (let it = long-drop bytes pos in omega (it, bounds)) in
+  let (data-is, word-is, used-is) = known.fill.ensures.value in
+  let d-is : known.borrow-extend_from_slice-3.new ≡ c.«data» ++ (little_endian 2 (length chunk) ++ (little_endian 2 (65535 - length chunk) ++ chunk)) =
+        grind only (with_exact_clones, known.extend_from_slice.ensures.value, known.extend_from_slice-2.ensures.value, known.extend_from_slice-3.ensures.value, known.to_le_bytes.ensures.value, known.to_le_bytes-2.ensures.value, long, append_assoc) in
+  let bit : known.after-if-last.value ≡ 0 = elim known.after-if-last.branch [ inl way ↦ absurd (grind only (way.if-ends.is, known.if-ends-2.is)) | inr way ↦ way.value-is ] in
+  let d : deflate-Writer = record { «data» = known.borrow-extend_from_slice-3.new; word = c.word; used = c.used; } in
+  ( omega used-is, omega (used-is, word-is, (let it : 1 ≤ 2 ^ c.used = two-pow-pos c.used in it)), omega (known.pos.is, bounds, inside)
+  , (λ out. stored-next false out bytes chunk pos known.pos.result start a b c d (before out)
+      (part ∙ ap (λ n. take n (drop pos bytes)) (sym long)) (omega (known.pos.is, long))
+      (subst (λ n. Wrote a b (bits_in 3 n)) bit known.low.ensures.value) known.ranges-returned-self.self-invariant.partial known.ranges-returned-self.self-invariant.small data-is used-is d-is used-is (omega (long, bounds)) (λ i byte is. grind auto)) )

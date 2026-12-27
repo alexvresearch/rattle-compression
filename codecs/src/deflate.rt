@@ -1,0 +1,468 @@
+//! Blocks with codes made for their bytes, fixed codes, or none.
+
+use crate::inflate::{DISTANCES, LENGTHS, ORDER};
+use crate::matches::{Match, Places};
+use crate::widths::{widths, Table};
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌%◌, ◌≤◌, ◌<◌, ◌^◌ };
+ghost { from native.Bool use eqb };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from native.List use get_elem?, length, replicate, take };
+ghost { from std.Bool use false, true };
+ghost { from std.List use List, [], ◌++◌, ◌∷◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// Whole bytes, and bits that don't fill one yet. Each byte is filled from
+/// its lowest bit.
+#[derive(Drop)]
+pub(crate) struct Writer {
+    pub(crate) data: Vec<u8>,
+    pub(crate) word: u32,
+    pub(crate) used: u32,
+    ghost partial: { used < 8 },
+    ghost small: { word < 2 ^ used },
+}
+
+/// The byte `size` if `back` is zero. Otherwise a copy of `size` bytes that
+/// begin `back` bytes before.
+#[derive(Drop)]
+pub(crate) struct Token {
+    pub(crate) size: u16,
+    pub(crate) back: u16,
+    ghost good: { specs.good_token size back ≡ true },
+}
+
+/// The last step that is not above this value, what is left over, and how
+/// many bits hold that.
+fn bucket(steps: &[(usize, usize)], value: usize, most: usize) -> (usize, u32, u32)
+    requires joins { specs.joins most steps.now ≡ true }
+    requires small { specs.small_steps steps.now ≡ true }
+    requires first { (step : _) → get_elem? steps.now 0 ≡ Some step → step.0 ≤ value }
+    requires most { (value ≤ most) × (most ≤ 32768) }
+    ensures inside { result.0 < length steps.now }
+    ensures few { (result.2 ≤ 13) × (result.1 < 2 ^ result.2) }
+    ensures place { (result.0, result.2) ≡ specs.step_of steps.now value 0 }
+    ensures step { (rest : List _) → specs.step_in steps.now result.0 (specs.bits_in result.2 result.1 ++ rest) ≡ Some (value, rest) }
+{
+    let mut i = 0;
+    while i + 1 < steps.len() && steps[i + 1].0 <= value { i += 1; }
+    let (base, extra) = steps[i];
+    (i, (value - base) as u32, extra as u32)
+}
+
+impl Writer {
+    pub(crate) fn new(data: Vec<u8>) -> Writer
+        ensures { (result.«data» ≡ «data») × (result.word ≡ 0) × (result.used ≡ 0) }
+    {
+        Writer { data, word: 0, used: 0 }
+    }
+
+    /// Add a number of `width` bits, the lowest first.
+    #[inline]
+    fn low(&mut self, value: u32, width: u32)
+        requires { (width ≤ 16) × (value < 2 ^ width) }
+        ensures { specs.Wrote self.old self.new (specs.bits_in width value) }
+    {
+        let mut all = self.word + (value << self.used);
+        let mut left = self.used + width;
+        while left >= 8 {
+            self.data.push((all % 256) as u8);
+            all /= 256;
+            left -= 8;
+        }
+        self.word = all;
+        self.used = left;
+    }
+
+    /// Fill the last byte with zeros.
+    fn fill(&mut self)
+        ensures { (self.new.«data» ≡ self.old.«data» ++ cond (eqb self.old.used 0) [] (self.old.word ∷ [])) × (self.new.word ≡ 0) × (self.new.used ≡ 0) }
+    {
+        if self.used > 0 { self.data.push(self.word as u8); }
+        self.word = 0;
+        self.used = 0;
+    }
+
+    /// Add the code of a symbol, if it has one.
+    #[inline]
+    fn symbol(&mut self, table: &Table, symbol: usize) -> bool
+        ensures good { result ≡ true → specs.Symbol table.now symbol self.old self.new }
+        ensures bad { result ≡ false → self.new ≡ self.old }
+    {
+        if symbol >= table.entries.len() { return false; }
+        let (value, width) = table.entries[symbol];
+        if width == 0 { return false; }
+        self.low(value as u32, width as u32);
+        true
+    }
+
+    fn token(&mut self, literals: &Table, distances: &Table, token: &Token) -> bool
+        ensures good { result ≡ true → specs.SpokeTokens literals.now distances.now (token.now ∷ []) self.old self.new }
+        ensures longer { specs.Longer self.old self.new }
+    {
+        if token.back == 0 { return self.symbol(literals, token.size as usize); }
+        let (symbol, rest, bits) = bucket(&LENGTHS, token.size as usize, 258);
+        if !self.symbol(literals, symbol + 257) { return false; }
+        self.low(rest, bits);
+        let (symbol, rest, bits) = bucket(&DISTANCES, token.back as usize, 32768);
+        if !self.symbol(distances, symbol) { return false; }
+        self.low(rest, bits);
+        true
+    }
+
+    /// The tokens and the end of a block.
+    fn body(&mut self, literals: &Table, distances: &Table, tokens: &[Token]) -> bool
+        ensures good { result ≡ true → specs.SpokeBody literals.now distances.now tokens.now self.old self.new }
+        ensures longer { specs.Longer self.old self.new }
+    {
+        let mut i = 0;
+        while i < tokens.len() {
+            if !self.token(literals, distances, &tokens[i]) { return false; }
+            i += 1;
+        }
+        self.symbol(literals, 256)
+    }
+
+    /// The code for widths: the three bits of each of its own.
+    fn small(&mut self, table: &Table) -> bool
+        ensures good { result ≡ true → (length table.now.widths ≡ 19) × specs.Wrote self.old self.new (specs.small_bits specs.width_order table.now.widths) × (specs.small_at specs.width_order table.now.widths ≡ true) }
+        ensures longer { specs.Longer self.old self.new }
+    {
+        if table.widths.len() != 19 { return false; }
+        let mut i = 0;
+        while i < 19 {
+            let width = table.widths[ORDER[i]];
+            if width > 7 { return false; }
+            self.low(width as u32, 3);
+            i += 1;
+        }
+        true
+    }
+
+    /// Widths with their code.
+    fn runs(&mut self, table: &Table, runs: &[(u8, u8)]) -> bool
+        ensures good { result ≡ true → specs.SpokeRuns table.now runs.now self.old self.new }
+        ensures longer { specs.Longer self.old self.new }
+    {
+        let mut i = 0;
+        while i < runs.len() {
+            let (symbol, more) = runs[i];
+            if !self.symbol(table, symbol as usize) { return false; }
+            if symbol == 16 { self.low(more as u32 % 4, 2); }
+            else if symbol == 17 { self.low(more as u32 % 8, 3); }
+            else if symbol == 18 { self.low(more as u32 % 128, 7); }
+            i += 1;
+        }
+        true
+    }
+
+    /// The widths of both codes, after the code for widths.
+    fn header(&mut self, literals: &Table, distances: &Table) -> bool
+        ensures good { result ≡ true → specs.SpokeHeader literals.now distances.now self.old self.new }
+        ensures longer { specs.Longer self.old self.new }
+    {
+        let (many, far) = (literals.widths.len(), distances.widths.len());
+        if many < 257 || many > 286 || far < 2 || far > 30 || literals.widths[256] == 0 { return false; }
+        let mut all = literals.widths.clone();
+        all.extend_from_slice(&distances.widths);
+        let Some(runs) = runs(&all) else { return false; };
+        let Some(table) = Table::new(widths(&run_counts(&runs), 7), false) else { return false; };
+        self.low(many as u32 - 257, 5);
+        self.low(far as u32 - 1, 5);
+        self.low(15, 4);
+        self.small(&table) && self.runs(&table, &runs)
+    }
+
+    /// A block with its own codes, or false and nothing.
+    fn dynamic(&mut self, tokens: &[Token], last: bool, literals: &Table, distances: &Table) -> bool
+        ensures good { result ≡ true → (out done : _) → specs.played tokens.now out ≡ Some done → specs.Says last out done self.old self.new }
+        ensures bad { result ≡ false → self.new ≡ self.old }
+    {
+        let (len, word, used) = (self.data.len(), self.word, self.used);
+        self.low(if last { 5 } else { 4 }, 3);
+        if self.header(literals, distances) && self.body(literals, distances, tokens) { return true; }
+        self.data.truncate(len);
+        self.word = word;
+        self.used = used;
+        false
+    }
+
+    /// A block with the fixed codes, or false and nothing.
+    fn fixed(&mut self, tokens: &[Token], last: bool, literals: &Table, distances: &Table) -> bool
+        requires { specs.fixed_pair ≡ Some (specs.rows_now literals.now.codes, Some (specs.rows_now distances.now.codes)) }
+        ensures good { result ≡ true → (out done : _) → specs.played tokens.now out ≡ Some done → specs.Says last out done self.old self.new }
+        ensures bad { result ≡ false → self.new ≡ self.old }
+    {
+        let (len, word, used) = (self.data.len(), self.word, self.used);
+        self.low(if last { 3 } else { 2 }, 3);
+        if self.body(literals, distances, tokens) { return true; }
+        self.data.truncate(len);
+        self.word = word;
+        self.used = used;
+        false
+    }
+
+    /// The bytes as they are, in blocks of at most 65,535.
+    pub(crate) fn stored(&mut self, bytes: &[u8], last: bool)
+        ensures { (out : _) → specs.Says last out (out ++ bytes.now) self.old self.new }
+    {
+        let mut pos = 0;
+        loop {
+            let size = (bytes.len() - pos).min(65535);
+            let ends = pos + size == bytes.len();
+            self.low(if last && ends { 1 } else { 0 }, 3);
+            self.fill();
+            self.data.extend_from_slice(&(size as u16).to_le_bytes());
+            self.data.extend_from_slice(&(65535 - size as u16).to_le_bytes());
+            self.data.extend_from_slice(&bytes[pos..pos + size]);
+            pos += size;
+            if ends { return; }
+        }
+    }
+}
+
+/// The widths as symbols of the code for widths, each with its extra bits.
+/// None if one is above 15.
+fn runs(widths: &[u8]) -> Option<Vec<(u8, u8)>>
+    ensures { (out : _) → result ≡ Some out → (specs.runs_out [] out ≡ widths.now) × (specs.good_runs [] out ≡ true) }
+{
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while pos < widths.len() {
+        let width = widths[pos];
+        if width > 15 { return None; }
+        let mut end = pos + 1;
+        while end < widths.len() && widths[end] == width && end - pos < 138 { end += 1; }
+        let size = end - pos;
+        if width == 0 && size >= 11 { out.push((18, (size - 11) as u8)); pos = end; }
+        else if width == 0 && size >= 3 { out.push((17, (size - 3) as u8)); pos = end; }
+        else if size >= 4 {
+            out.push((width, 0));
+            let more = (size - 1).min(6);
+            out.push((16, (more - 3) as u8));
+            pos += 1 + more;
+        } else { out.push((width, 0)); pos += 1; }
+    }
+    Some(out)
+}
+
+/// Count one more at this place, if there is such a place.
+#[inline(always)]
+fn bump(counts: &mut [u32], place: usize)
+    ensures { counts.new ≡ specs.bumped counts.old place }
+{
+    if place < counts.len() {
+        let count = counts[place];
+        counts[place] = if count < u32::MAX { count + 1 } else { count };
+    }
+}
+
+/// The sum, or the largest number if that is less.
+#[inline(always)]
+fn capped(a: u64, b: u64) -> u64
+    ensures { result ≡ specs.capped a b }
+{
+    if a <= u64::MAX - b { a + b } else { u64::MAX }
+}
+
+/// How often each symbol of the code for widths comes.
+fn run_counts(runs: &[(u8, u8)]) -> [u32; 19]
+    ensures { result ≡ specs.run_counts_from runs.now (replicate 19 0) }
+{
+    let mut counts = [0u32; 19];
+    let mut i = 0;
+    while i < runs.len() {
+        bump(&mut counts, runs[i].0 as usize);
+        i += 1;
+    }
+    counts
+}
+
+/// How hard to look for matches: how many to try, and which size is enough
+/// to stop looking further.
+#[derive(Drop)]
+struct Effort { tries: usize, enough: usize }
+
+fn effort(level: u32) -> Effort
+    ensures { (result.tries, result.enough) ≡ specs.effort_of level }
+{
+    let (tries, enough) = if level <= 1 { (2, 0) } else if level == 2 { (4, 0) } else if level == 3 { (8, 0) }
+        else if level == 4 { (8, 8) } else if level == 5 { (16, 16) } else if level == 6 { (48, 64) }
+        else if level == 7 { (128, 128) } else if level == 8 { (512, 258) } else { (2048, 258) };
+    Effort { tries, enough }
+}
+
+/// The place where a match from this one on has to end.
+#[inline(always)]
+fn limit(input: &[u8], pos: usize) -> usize
+    requires { pos ≤ length input.now }
+    ensures { (pos ≤ result) × (result ≤ length input.now) × (result ≤ pos + 258) }
+{
+    pos + (input.len() - pos).min(258)
+}
+
+/// The longest match from this place on, which joins the places.
+fn look(input: &[u8], places: &mut Places, pos: usize, tries: usize) -> Match
+    requires { pos ≤ length input.now }
+    ensures { (end : _) × (end ≤ length input.now) × (end ≤ pos + 258) × specs.Matches input.now pos end result }
+{
+    let first = places.add(input, pos);
+    places.longest(input, first, pos, limit(input, pos), tries)
+}
+
+/// Tokens for the input from a place on, and the place where they end.
+fn tokens(input: &[u8], from: usize, places: &mut Places, effort: &Effort) -> (Vec<Token>, usize)
+    requires { from ≤ length input.now }
+    ensures inside { (from ≤ result.1) × (result.1 ≤ length input.now) }
+    ensures onward { from < length input.now → from < result.1 }
+    ensures same { specs.played result.0 (take from input.now) ≡ Some (take result.1 input.now) }
+{
+    let mut out = Vec::new();
+    let mut pos = from;
+    let mut now = look(input, places, pos, effort.tries);
+    while pos < input.len() && out.len() < 32768 {
+        // The next place may have a longer match. Then this byte stays alone.
+        let wait = now.size < 4 || now.size < effort.enough;
+        let next = if wait { look(input, places, pos + 1, effort.tries) } else { Match { at: 0, size: 0 } };
+        if now.size < 4 || next.size > now.size {
+            out.push(Token { size: input[pos] as u16, back: 0 });
+            pos += 1;
+            now = next;
+        } else {
+            out.push(Token { size: now.size as u16, back: (pos - now.at) as u16 });
+            let end = pos + now.size;
+            pos += if wait { 2 } else { 1 };
+            while pos < end {
+                places.add(input, pos);
+                pos += 1;
+            }
+            now = look(input, places, pos, effort.tries);
+        }
+    }
+    (out, pos)
+}
+
+/// The bits that a code takes for symbols that occur this often.
+fn cost(counts: &[u32], widths: &[u8]) -> u64
+    ensures { result ≡ specs.cost_from counts.now widths.now 0 }
+{
+    let mut sum = 0u64;
+    let mut i = 0;
+    while i < counts.len() && i < widths.len() {
+        sum = capped(sum, counts[i] as u64 * widths[i] as u64);
+        i += 1;
+    }
+    sum
+}
+
+/// The widths without zeros at the end, but at least so many.
+fn trimmed(mut widths: Vec<u8>, least: usize) -> Vec<u8>
+    ensures { result ≡ specs.trimmed_to least widths }
+{
+    while widths.len() > least && widths[widths.len() - 1] == 0 { widths.pop(); }
+    widths
+}
+
+/// How often each symbol comes, and the extra bits of all lengths and
+/// distances.
+#[derive(Drop)]
+struct Tally { literals: [u32; 286], distances: [u32; 30], extra: u64 }
+
+fn tally(tokens: &[Token]) -> Tally
+    ensures { specs.tally_now result ≡ specs.tally_from tokens.now (specs.bumped (replicate 286 0) 256, replicate 30 0, 0) }
+{
+    let mut literals = [0u32; 286];
+    let mut distances = [0u32; 30];
+    let mut extra = 0u64;
+    bump(&mut literals, 256);
+    let mut i = 0;
+    while i < tokens.len() {
+        let token = &tokens[i];
+        if token.back == 0 {
+            bump(&mut literals, token.size as usize);
+        } else {
+            let (symbol, _, one) = bucket(&LENGTHS, token.size as usize, 258);
+            bump(&mut literals, symbol + 257);
+            let (symbol, _, two) = bucket(&DISTANCES, token.back as usize, 32768);
+            bump(&mut distances, symbol);
+            extra = capped(extra, (one + two) as u64);
+        }
+        i += 1;
+    }
+    Tally { literals, distances, extra }
+}
+
+/// The widths of the fixed code for literals.
+fn fixed_widths() -> Vec<u8>
+    ensures { result ≡ specs.fixed_literals }
+{
+    let mut widths = vec![8; 144];
+    widths.resize(256, 9);
+    widths.resize(280, 7);
+    widths.resize(288, 8);
+    widths
+}
+
+/// The codes that every reader knows.
+#[derive(Drop)]
+struct Fixed {
+    literals: Table,
+    distances: Table,
+    ghost fixed: { specs.fixed_pair ≡ Some (specs.rows_now literals.codes, Some (specs.rows_now distances.codes)) },
+}
+
+fn fixed() -> Option<Fixed>
+    ensures { (it : _) → result ≡ Some it → (it.literals.widths ≡ specs.fixed_literals) × (it.distances.widths ≡ replicate 32 5) }
+{
+    Some(Fixed { literals: Table::new(fixed_widths(), false)?, distances: Table::new(vec![5; 32], false)? })
+}
+
+/// One block in the form that takes the fewest bits, or none if that is
+/// storing the bytes.
+fn coded(writer: &mut Writer, tokens: &[Token], size: usize, last: bool, fixed: &Fixed) -> bool
+    ensures good { result ≡ true → (out done : _) → specs.played tokens.now out ≡ Some done → specs.Says last out done writer.old writer.new }
+    ensures bad { result ≡ false → writer.new ≡ writer.old }
+{
+    let tally = tally(tokens);
+    let literals = trimmed(widths(&tally.literals, 15), 257);
+    let distances = trimmed(widths(&tally.distances, 15), 2);
+    // The widths themselves take about 60 bytes.
+    let own = cost(&tally.literals, &literals).saturating_add(cost(&tally.distances, &distances)).saturating_add(480);
+    let common = cost(&tally.literals, &fixed.literals.widths).saturating_add(cost(&tally.distances, &fixed.distances.widths));
+    if own.min(common).saturating_add(tally.extra) >= (size as u64).saturating_mul(8) { return false; }
+    if common <= own { return writer.fixed(tokens, last, &fixed.literals, &fixed.distances); }
+    match (Table::new(literals, true), Table::new(distances, true)) {
+        (Some(literals), Some(distances)) => writer.dynamic(tokens, last, &literals, &distances),
+        _ => false,
+    }
+}
+
+/// All blocks for the input from a place on.
+pub(crate) fn deflate(writer: &mut Writer, input: &[u8], from: usize, places: &mut Places, level: u32, last: bool)
+    requires { from ≤ length input.now }
+    ensures { specs.Says last (take from input.now) input.now writer.old writer.new }
+{
+    let Some(fixed) = fixed() else { return writer.stored(&input[from..], last); };
+    if level == 0 { return writer.stored(&input[from..], last); }
+    let effort = effort(level);
+    let mut pos = from;
+    loop {
+        let (tokens, end) = tokens(input, pos, places, &effort);
+        let ends = end == input.len();
+        if !coded(writer, &tokens, end - pos, last && ends, &fixed) { writer.stored(&input[pos..end], last && ends); }
+        if ends { return; }
+        pos = end;
+    }
+}
+
+/// One stream of blocks, after `out`.
+pub(crate) fn packed(input: &[u8], out: Vec<u8>, level: u32) -> Vec<u8>
+    ensures {
+        (more pad : List _) × (result ≡ out ++ more) × (length pad < 8) × ((after : List _) → specs.blocks_from (length (specs.all_bits more ++ specs.all_bits after)) (length input.now) 0 [] (specs.all_bits more ++ specs.all_bits after) ≡ Some (input.now, pad ++ specs.all_bits after))
+    }
+{
+    let mut writer = Writer::new(out);
+    deflate(&mut writer, input, 0, &mut Places::new(), level, true);
+    writer.fill();
+    writer.data
+}

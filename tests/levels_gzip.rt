@@ -1,0 +1,35 @@
+use compression::gzip;
+
+fn main() {
+    let words = ["the", "river", "count", "of", "a", "winter", "table", "and", "green", "1984", "running", "x", "library", "to", "stone"];
+    let mut text: Vec<u8> = Vec::new();
+    let mut seed = 7u64;
+    while text.len() < 300_000 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        text.extend_from_slice(words[((seed >> 40) % 15) as usize].as_bytes());
+        text.push(if (seed >> 33) % 11 == 0 { 10 } else { 32 });
+    }
+    let mut noise: Vec<u8> = Vec::new();
+    while noise.len() < 100_000 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        noise.push((seed >> 56) as u8);
+    }
+    let mut last = usize::MAX;
+    for level in 0..10u32 {
+        for input in [&text, &noise, &vec![0; 200_000]] {
+            let out = gzip::encode_at(input, level);
+            assert!(out.len() <= input.len() + input.len() / 1000 + 64);
+            assert_eq!(gzip::decode(&out, input.len()).as_ref(), Some(input));
+        }
+        let size = gzip::encode_at(&text, level).len();
+        assert!(size <= last);
+        last = size;
+    }
+    for len in 0..300usize {
+        for level in [0, 1, 6, 9] {
+            let part = &text[1000..1000 + len];
+            assert_eq!(gzip::decode(&gzip::encode_at(part, level), len), Some(part.to_vec()));
+        }
+    }
+    println!("ok every GZIP level on text, noise and zeros");
+}

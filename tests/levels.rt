@@ -1,4 +1,4 @@
-use dataframe_codecs::hybrid::{decode, flags, Flags};
+use codecs::hybrid::{decode, flags, Flags};
 use pages::{decode_levels, LevelError};
 
 fn hybrid_runs() {

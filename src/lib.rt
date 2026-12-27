@@ -1,0 +1,10 @@
+//! Compression in plain Rattle, with proofs: GZIP, Snappy, LZ4 and
+//! Zstandard, and pages of bytes that mix them under limits.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+pub use codecs::{crc, gzip, hybrid, snappy};
+pub use lz4;
+pub use pages;
+pub use zstd;
