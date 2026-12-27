@@ -1,0 +1,72 @@
+# API reference
+
+Import from `compression`. The [guide](docs/README.md) helps to choose a format.
+
+Readers return `Option<Vec<u8>>`. `None` means that the input is damaged, incomplete,
+too large for the limit, or uses something that isn't supported. Writers return `Vec<u8>`
+and can't fail, except as noted for Snappy.
+
+## Formats
+
+| Module | Write | Read |
+| --- | --- | --- |
+| `gzip` | `encode(input)`, `encode_at(input, level)` | `decode(input, size)`, `decode_within(input, limit)` |
+| `zlib`, `raw` | The same, and `encode_with(dictionary, input, level)` | The same, and `decode_with(dictionary, input, limit)` |
+| `zstd` | `encode(input)`, `encode_at(input, level)` | `decode(input, size)`, `decode_within(input, limit)` |
+| `lz4` | `encode_frame(input)`, `encode_frame_at(input, level)` | `decode_frame(input, size)`, `decode_frame_within(input, limit)` |
+| `lz4` | `encode_block(input)`, `encode_block_at(input, level)` | `decode_block(input, size)` |
+| `snappy_frames` | `encode(input)` | `decode(input, size)`, `decode_within(input, limit)` |
+| `snappy` | `encode(input)` | `decode(input, size)` |
+
+`decode` wants the exact size of the result. `decode_within` takes any size up to `limit`.
+`raw` is DEFLATE without a header or checksum.
+
+| Format | Levels | Without a level |
+| --- | --- | --- |
+| `gzip`, `zlib`, `raw` | 0, which only stores, to 9 | 6 |
+| `zstd` | 1 to 9 | 3 |
+| `lz4` | 1 to 9 | 1 |
+
+- A Snappy block holds less than 4 GiB. `snappy::encode` returns no bytes for more. `snappy_frames` has no such limit.
+- Readers of `gzip` and `zstd` accept several members or frames in a row and join them.
+- `lz4` and `zstd` don't read files that need a dictionary.
+- `zstd` refuses files with a window above 512 MiB.
+- Only the last 32 KiB of a `zlib` or `raw` dictionary are of use. Reading needs the same one.
+
+## Checksums
+
+| Call | Used by |
+| --- | --- |
+| `crc::crc32(bytes)` | GZIP, Parquet |
+| `crc::crc32c(bytes)` | Framed Snappy |
+| `adler::adler32(bytes)` | zlib |
+
+## Pages
+
+[Pages under a limit](docs/pages.md) explains these with examples.
+
+| Call | Result |
+| --- | --- |
+| `pages::Format` | `Gzip`, `Snappy`, `Lz4Block`, `Lz4Frame` or `Zstd`. |
+| `Encoder::new(max_page, max_total)`, `Decoder::new(max_page, max_total)` | Limits on uncompressed bytes. |
+| `encoder.encode(format, input)` | A `Page` with `format`, `size` and `bytes`. |
+| `encoder.check(format, size)` | Whether a page of this size would fit. |
+| `decoder.decode(format, input, size)`, `decode_page(page)` | The bytes. |
+| `Reader::new(input, max_page, max_total)` | Reads payloads that lie in one buffer. |
+| `reader.read(descriptor)` | The bytes of the next page. |
+| `reader.remainder()`, `finish()` | What is left, and an error if that isn't nothing. |
+| `position()`, `remaining()` | How many pages so far, and how many bytes may still come. On all three. |
+
+An error leaves everything as it was, so you can try again.
+
+## Parquet
+
+[Parquet pages](docs/parquet.md) explains these with examples.
+
+| Call | Result |
+| --- | --- |
+| `reader.read_v2(descriptor)` | A `V2Payload` with `repetition`, `definition` and `values()`. |
+| `payload.plain_i32(column, limit)`, `plain_bytes(column, limit)` | One `Option` for each row of a flat column. |
+| `pages::decode_levels(input, max_level, count, limit)` | One stream of levels. |
+| `hybrid::decode(input, count, width)` | Numbers in the run-length and bit-packed encoding. |
+| `hybrid::flags(input, count)` | The same for numbers of one bit, without going through them if they are a single run. |

@@ -1,0 +1,45 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Keys {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from Rattle.compression_codecs.crate.needs {𝓁} use widths-sorted-loop-keys-preserved-goal, widths-sorted-loop-symbol-preserved-goal
+from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use opens
+from Rattle.compression_codecs.specs use keyed, padded
+from RattleGenerated.Prelude use inl, inr
+from native.Bool use eqb, ltb
+from native.List use drop, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub widths-sorted-loop-symbol-preserved : widths-sorted-loop-symbol-preserved-goal
+widths-sorted-loop-symbol-preserved known =
+  let counts = known.args.counts.now in
+  let round = known.args.round in
+  let i = known.loop-symbol.symbol in
+  let x = known.element-counts.value in
+  let keys = known.loop-symbol.keys in
+  let key = (x / 2 ^ round + 1) * 65536 + i % 65536 in
+  let new : known.if-counts-ne0.keys ≡ keys ++ cond (eqb x 0) [] [ key ] = elim known.if-counts-ne0.branch [
+          inl way ↦ way.keys-is ∙ way.push.ensures.value ∙ ap (λ it. keys ++ cond it [] [ key ]) (sym (let it : eqb x 0 ≡ false = grind only way.if-counts-ne0.is in it))
+        | inr way ↦ way.keys-is ∙ sym (append-nil keys) ∙ ap (λ it. keys ++ cond it [] [ key ]) (sym (let it : eqb x 0 ≡ true = grind only way.if-counts-ne0.is in it))
+        ] in
+  let next : known.symbol.result ≡ suc i = known.symbol.is ∙ (let it : i + 1 ≡ suc i = omega in it) in
+  (λ k. keyed round (drop (next k) counts) (next k) (new k)) ∙ ap (λ it. keyed round it i keys) (sym (opens counts i known.element-counts.is)) ∙ known.loop-symbol.invariant
+
+pub widths-sorted-loop-keys-preserved : widths-sorted-loop-keys-preserved-goal
+widths-sorted-loop-keys-preserved known =
+  let counts = known.args.counts.now in
+  let i = known.loop-keys.extra in
+  let x = known.element-counts.value in
+  let keys = known.loop-keys.keys in
+  let key = 65536 + i % 65536 in
+  let new : known.if-counts-eq0.keys ≡ keys ++ cond (eqb x 0) [ key ] [] = elim known.if-counts-eq0.branch [
+          inl way ↦ way.keys-is ∙ way.push-then-counts-eq0.ensures.value ∙ ap (λ it. keys ++ cond it [ key ] []) (sym (let it : eqb x 0 ≡ true = grind only way.if-counts-eq0.is in it))
+        | inr way ↦ way.keys-is ∙ sym (append-nil keys) ∙ ap (λ it. keys ++ cond it [ key ] []) (sym (let it : eqb x 0 ≡ false = grind only way.if-counts-eq0.is in it))
+        ] in
+  let next : known.extra.result ≡ suc i = known.extra.is ∙ (let it : i + 1 ≡ suc i = omega in it) in
+  let few : ltb (length keys) 2 ≡ true = grind only (known.if-len-lt2.is, known.len-2.ensures.value) in
+  (λ k. padded (drop (next k) counts) (next k) (new k))
+    ∙ ap (λ it. cond it (padded (drop (suc i) counts) (suc i) (keys ++ cond (eqb x 0) [ key ] [])) keys) (sym few)
+    ∙ ap (λ it. padded it i keys) (sym (opens counts i known.element-counts.is)) ∙ known.loop-keys.invariant

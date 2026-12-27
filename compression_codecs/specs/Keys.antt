@@ -1,0 +1,21 @@
+-- What the Huffman codes of the DEFLATE writer are made from.
+mod Keys where
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- Each symbol that occurs, with how often it does before it. A round halves the counts.
+abbrev pub keyed : (round : ℕ) → (counts : List ℕ) → (symbol : ℕ) → (keys : List ℕ) → List ℕ
+keyed _ [] _ keys = keys
+keyed round (count ∷ rest) symbol keys = keyed round rest (suc symbol) (keys ++ cond (eqb count 0) [] [ (count / 2 ^ round + 1) * 65536 + symbol % 65536 ])
+
+-- A code needs two symbols: the first ones that don't occur fill it up.
+abbrev pub padded : (counts : List ℕ) → (symbol : ℕ) → (keys : List ℕ) → List ℕ
+padded [] _ keys = keys
+padded (count ∷ rest) symbol keys = cond (ltb (length keys) 2) (padded rest (suc symbol) (keys ++ cond (eqb count 0) [ 65536 + symbol % 65536 ] [])) keys
+
+abbrev pub keys_of : (round : ℕ) → (counts : List ℕ) → List ℕ
+keys_of round counts = padded counts 0 (keyed round counts 0 [])

@@ -6,7 +6,9 @@ use crate::huffman::Codes;
 ghost { from Prim.Native.Nat use ◌+◌, ◌*◌, ◌≤◌, ◌<◌, ◌^◌ };
 ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from native.List use length };
+ghost { from Rattle.core.specs.Traits.Cmp use IsSorted, nat_cmp };
 ghost { from std.Bool use true };
+ghost { from std.List use Perm };
 ghost { from std.Path use ◌≡◌ };
 
 /// A code to write with: the bits of each symbol and how many there are, or
@@ -118,14 +120,16 @@ fn depths(leaves: &[u64]) -> Vec<usize>
 /// are at least two, so that each has a bit or more.
 fn sorted(counts: &[u32], round: u32) -> Vec<u64>
     requires { round < 32 }
+    ensures order { IsSorted nat_cmp result }
+    ensures same { Perm (specs.keys_of round counts.now) result }
 {
     let mut keys = Vec::new();
-    let mut symbol = 0;
+    let mut symbol = 0usize;
     while symbol < counts.len() {
-        if counts[symbol] > 0 { keys.push(((counts[symbol] >> round) as u64 + 1) * 65536 + symbol as u64 % 65536); }
+        if counts[symbol] != 0 { keys.push(((counts[symbol] >> round) as u64 + 1) * 65536 + symbol as u64 % 65536); }
         symbol += 1;
     }
-    let mut extra = 0;
+    let mut extra = 0usize;
     while keys.len() < 2 && extra < counts.len() {
         if counts[extra] == 0 { keys.push(65536 + extra as u64 % 65536); }
         extra += 1;

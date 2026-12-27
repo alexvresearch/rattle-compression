@@ -355,8 +355,8 @@ deflate-packed = record {
 
 abbrev pub widths-sorted : goal.widths-sorted-given {0}
 widths-sorted = record {
-  loop-symbol = λ now. ⊤;
+  loop-symbol = λ now. specs.keyed now.round (drop now.symbol now.counts.now) now.symbol now.keys ≡ specs.keyed now.round now.counts.now 0 [];
   loop-symbol-measure = λ now. length now.counts - now.symbol;
-  loop-keys = λ now. ⊤;
+  loop-keys = λ now. specs.padded (drop now.extra now.counts.now) now.extra now.keys ≡ specs.keys_of now.round now.counts.now;
   loop-keys-measure = λ now. length now.counts - now.extra;
 }

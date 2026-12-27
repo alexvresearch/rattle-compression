@@ -1,0 +1,18 @@
+# Changelog
+
+## 0.1.0
+
+The first release.
+
+- GZIP, zlib, plain DEFLATE, Snappy, framed Snappy, LZ4 and Zstandard, in both directions.
+- Levels for all of them except Snappy, and dictionaries for zlib and DEFLATE.
+- `decode_within` for data of unknown size, under a limit that you set.
+- CRC32, CRC32C and Adler-32.
+- Pages that mix formats under limits, and the page data of Parquet columns.
+- It is proved that every writer's output decodes to its input. Every function has a
+  proved contract, and is proved to end.
+
+If you used `main` before, there is now one crate to import, `compression`, with a module
+for each format. The Bazel target is `//:compression`. What was `codecs::gzip` is
+`compression::gzip`, and `pages` is `compression::pages`. The inner crates are called
+`compression_codecs`, `compression_lz4`, `compression_zstd` and `compression_pages`.

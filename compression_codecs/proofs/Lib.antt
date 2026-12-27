@@ -23,6 +23,7 @@ pub mod Zlib
 pub mod Framing
 pub mod Choosing
 pub mod Hybrid
+pub mod Keys
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.compression_codecs.crate.proofs.Older use older-at, older-later, older-none, older-set

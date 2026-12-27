@@ -1,0 +1,66 @@
+# Contributing to Rattle Compression
+
+## Run the checks
+
+Use Docker with Linux x86-64 and AVX2. On Apple silicon it runs under
+translation. The [runner](run) pins the Rattle image and streams the source
+into it. To use your own build of the compiler instead, set
+[`RATTLE_SOURCE`](docs/install.md#use-a-compiler-that-you-built).
+
+| Command | What it checks |
+| --- | --- |
+| `./run test` | Every format in both directions, at every level, with damaged input and limits |
+| `./run interop` | Files from and for Python's `gzip` and `zlib` and the `lz4` and `zstd` tools, which must be installed |
+| `./run prove` | The proofs of the whole library |
+| `./run check` | Tests, examples and proofs |
+| `./run benches/speed.rt` | [Sizes and times](benches/README.md) |
+
+Tests, examples and benchmarks are built without proofs, and the compiler
+prints a note about it. Check the exit status of `./run prove` for the library.
+
+`./run prove` takes a minute or two and needs about 10 GB of free disk space in Docker while
+it runs. If it ends with `No space left on device`, that is the reason.
+
+## Where things are
+
+| Crate | What it holds |
+| --- | --- |
+| [src](src/lib.rt) | `compression`, which passes on the rest |
+| [compression_codecs](compression_codecs/src/lib.rt) | GZIP, zlib, DEFLATE, Snappy, checksums, and Parquet's run-length encoding |
+| [compression_lz4](compression_lz4/src/lib.rt), [compression_zstd](compression_zstd/src/lib.rt) | One format each |
+| [compression_pages](compression_pages/src/lib.rt) | Pages, limits and Parquet |
+
+## Change or add something
+
+1. Write what it does in the crate's `specs` first. For a reader, write down the format's own rules, not the code's steps.
+2. Every function has a contract, without exceptions.
+3. Add a [test](tests), and one in [interop.py](tests/interop.py) against another implementation. A proof can't tell that a rule was copied wrongly from the format's document.
+4. Update the [API reference](API.md) and the [changelog](CHANGELOG.md).
+
+The code is plain Rattle. No file uses the Rust dialect.
+
+## Proof coverage
+
+Every function has a proved contract, public or not. The proofs also rule out
+bad indices, integer overflow, endless loops and panics.
+
+| Part | What is proved |
+| --- | --- |
+| Readers of [DEFLATE](compression_codecs/specs/Deflate.antt), [GZIP](compression_codecs/specs/Gzip.antt), [zlib](compression_codecs/specs/Zlib.antt), [Snappy](compression_codecs/specs/Snappy.antt), [LZ4](compression_lz4/specs/Lib.antt) and [Zstandard](compression_zstd/specs) | The result is what the format's rules give, and `None` exactly if they give nothing, the size is wrong or a limit is passed |
+| Writers | Decoding the result by those same rules gives the input back, for every input and level. A Snappy block needs less than 4 GiB |
+| [Matches and tables](compression_zstd/specs/Writing.antt) | A match names bytes that really are the same. Tables fit their format. Writing only adds bytes |
+| [Checksums](compression_codecs/specs) | The value, by its definition bit by bit or byte by byte |
+| [Pages and Parquet](compression_pages/specs) | Each result, each error and its order, and that an error changes nothing |
+
+The Zstandard writer checks its own result with the proved reader, and stores the
+bytes as they are if that ever fails. No test has made it fail. Its search for matches
+is proved by itself too: played back, the steps spell the input.
+
+### What is not proved
+
+- How small a result gets. The writers may choose any match, table or block, as long as the
+  bytes come back. The [tests](tests) and [benchmarks](benches/README.md) measure the sizes.
+- That a higher level is smaller.
+- That the rules in `specs` are the ones in the format documents. People have to read them,
+  and [interop.py](tests/interop.py) compares them with other implementations.
+- Speed and memory. The proofs rely on the toolchain and its standard library.
