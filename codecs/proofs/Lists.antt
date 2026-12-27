@@ -2,9 +2,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod Lists {𝓁} ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from native.List use drop, get_elem?, get_or, length, take, replicate, set
+from native.Bool use ltb
+from native.List use drop, drop_of_length-le, get_elem?, get_or, length, replicate, set, take
+from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use Option, none, some
+from std.Option use none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- ---- Lists
@@ -90,3 +92,11 @@ unfolding replicate
 only-same zero _ _ _ is = absurd (grind only is)
 only-same (suc _) zero _ _ is = grind only is
 only-same (suc count) (suc i) it found is = only-same count i it found is
+
+pub same-drop : {A : Type 0} (list : List A) (n far : ℕ) → n ≤ far → (n < far → length list ≤ n) → drop n list ≡ drop far list
+same-drop list n far less short = by (ltb n far) refl
+  where
+    by : (it : Bool) → ltb n far ≡ it → drop n list ≡ drop far list
+    by true is = (let more : n < far = grind only is in let end = short more in drop_of_length-le list {i = n} end ∙ sym (drop_of_length-le list {i = far} (omega (end, less))))
+    by false is = ap (λ n. drop n list) (let it : n ≡ far = (let no : ¬ (n < far) = grind only is in omega (no, less)) in it)
+

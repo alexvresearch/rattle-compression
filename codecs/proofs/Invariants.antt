@@ -61,16 +61,27 @@ snappy-encode = record {
   };
 }
 
-abbrev pub bits-impl-Bits-a-number : goal.bits-impl-Bits-a-number-given {0}
-bits-impl-Bits-a-number = record {
-  loop-i = λ now. (now.i ≤ now.count) × (now.place ≡ 2 ^ now.i) × (now.value < 2 ^ now.i)
-    × (specs.number_bits now.count (specs.ahead now.args.self.old)
-        ≡ specs.on_some (specs.number_bits (now.count - now.i) (specs.ahead now.self.old)) (λ more. Some (now.value + 2 ^ now.i * more.0, more.1)));
+abbrev pub bits-impl-Bits-a-load : goal.bits-impl-Bits-a-load-given {0}
+bits-impl-Bits-a-load = record {
+  loop-self = λ now. (now.self.old.pos ≤ length now.self.old.input.now) × (now.self.old.left ≤ 64) × (now.self.old.left ≤ 8 * now.self.old.pos) × (now.self.old.word < 2 ^ now.self.old.left)
+    × (now.self.old.input ≡ now.args.self.old.input) × (specs.ahead now.self.old ≡ specs.ahead now.args.self.old)
+    × (specs.ahead now.self.old ≡ drop (8 * now.self.old.pos - now.self.old.left) (specs.all_bits now.self.old.input.now));
 }
 
-abbrev pub crc-crc32 : goal.crc-crc32-given {0}
-crc-crc32 = record {
-  loop-i = λ now. (now.i ≤ length now.bytes.now) × (specs.crc_from 4294967295 now.bytes.now ≡ specs.crc_from now.crc (drop now.i now.bytes.now));
+abbrev pub huffman-quick : goal.huffman-quick-given {0}
+huffman-quick = record {
+  loop-width = λ now. (now.width ≤ 9) × (now.size ≡ 2 ^ now.width) × (now.start + specs.sum (drop now.width now.counts.now) ≤ length now.symbols.now) × (length now.table ≡ 512)
+    × ((at entry : ℕ) → at < now.size → get_elem? now.table at ≡ Some entry → specs.Partial now.counts.now now.symbols.now now.width now.start at entry);
+  loop-next = λ now. (now.next ≤ now.size) × (length now.table ≡ 512)
+    × ((at entry : ℕ) → now.next ≤ at → at < now.size → get_elem? now.table at ≡ Some entry → specs.Partial now.counts.now now.symbols.now (now.width - 1) now.start at entry)
+    × ((at entry : ℕ) → at < now.next → get_elem? now.table at ≡ Some entry → specs.Partial now.counts.now now.symbols.now now.width (now.start + now.count) at entry)
+    × ((at entry : ℕ) → at < now.next → get_elem? now.table (at + now.size) ≡ Some entry → specs.Partial now.counts.now now.symbols.now now.width (now.start + now.count) (at + now.size) entry);
+}
+
+abbrev pub crc-run : goal.crc-run-given {0}
+crc-run = record {
+  loop-bytes = λ now. (now.i ≤ length now.bytes.now) × ((poly : ℕ) → specs.CrcTable poly now.table.now → specs.crc_from poly now.crc (drop now.i now.bytes.now) ≡ specs.crc_from poly now.first now.bytes.now);
+  loop-i = λ now. (now.i ≤ length now.bytes.now) × ((poly : ℕ) → specs.CrcTable poly now.table.now → specs.crc_from poly now.crc (drop now.i now.bytes.now) ≡ specs.crc_from poly now.first now.bytes.now);
 }
 
 abbrev pub huffman-row : goal.huffman-row-given {0}
@@ -88,8 +99,8 @@ huffman-impl-Codes-new = record {
     × (specs.free_after (specs.rows_from 15 1 now.widths.now) 1 ≡ specs.free_after (specs.rows_from (15 - now.i) (now.i + 1) now.widths.now) now.free);
 }
 
-abbrev pub huffman-impl-Codes-symbol : goal.huffman-impl-Codes-symbol-given {0}
-huffman-impl-Codes-symbol = record {
+abbrev pub huffman-impl-Codes-slow : goal.huffman-impl-Codes-slow-given {0}
+huffman-impl-Codes-slow = record {
   loop-i = λ now. (now.i ≤ 15) × (now.index < 2 ^ now.i) × (now.start + specs.sum (drop now.i now.self.now.counts) ≤ length now.self.now.symbols)
     × (specs.symbol_in (specs.rows_now now.self.now) (specs.ahead now.args.bits.old)
         ≡ specs.symbol_from (specs.rows_with (drop now.i now.self.now.counts) (drop now.start now.self.now.symbols)) now.index (specs.ahead now.bits.old));

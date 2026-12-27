@@ -1,0 +1,24 @@
+use compression::{adler::adler32, crc::{crc32, crc32c}};
+
+fn main() {
+    assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+    assert_eq!(crc32c(b"123456789"), 0xe306_9283);
+    // RFC 3720, B.4.
+    assert_eq!(crc32c(&[0; 32]), 0x8a91_36aa);
+    assert_eq!(crc32c(&[255; 32]), 0x62a8_ab43);
+    assert_eq!(adler32(b"123456789"), 0x091e_01de);
+    // Every length around the blocks of eight, against one bit at a time.
+    let mut bytes = Vec::new();
+    for len in 0..100u32 {
+        for (poly, got) in [(0xedb8_8320u32, crc32(&bytes)), (0x82f6_3b78, crc32c(&bytes))] {
+            let mut crc = u32::MAX;
+            for byte in &bytes {
+                crc ^= *byte as u32;
+                for _ in 0..8 { crc = if crc % 2 == 1 { crc / 2 ^ poly } else { crc / 2 }; }
+            }
+            assert_eq!(got, !crc);
+        }
+        bytes.push((len * 73 + 11) as u8);
+    }
+    println!("ok CRC32, CRC32C and Adler-32");
+}

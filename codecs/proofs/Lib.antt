@@ -7,10 +7,12 @@ pub mod Snappy
 pub mod Reading
 pub mod Checksums
 pub mod Huffman
+pub mod Dividing
 pub mod Tables
 pub mod Blocks
 pub mod Members
 pub mod Writing
+pub mod Loading
 pub mod Speaking
 pub mod Coding
 pub mod Sending

@@ -11,19 +11,28 @@ from std.Path use ◌≡◌
 
 -- ---- Checksums (RFC 1952, 8)
 
-abbrev pub crc_bits : (count n : ℕ) → ℕ
-crc_bits zero n = n
-crc_bits (suc count) n = crc_bits count (cond (eqb (n % 2) 0) (n / 2) (bit_xor (n / 2) 3988292384))
+-- `poly` is the number to divide by, with its bits turned around.
+abbrev pub crc_bits : (poly count n : ℕ) → ℕ
+crc_bits _ zero n = n
+crc_bits poly (suc count) n = crc_bits poly count (cond (eqb (n % 2) 0) (n / 2) (bit_xor (n / 2) poly))
 
-abbrev pub crc_byte : (crc byte : ℕ) → ℕ
-crc_byte crc byte = bit_xor (crc / 256) (crc_bits 8 (bit_xor (crc % 256) byte))
+abbrev pub crc_byte : (poly crc byte : ℕ) → ℕ
+crc_byte poly crc byte = bit_xor (crc / 256) (crc_bits poly 8 (bit_xor (crc % 256) byte))
 
-abbrev pub crc_from : (crc : ℕ) → List ℕ → ℕ
-crc_from crc [] = crc
-crc_from crc (byte ∷ rest) = crc_from (crc_byte crc byte) rest
+abbrev pub crc_from : (poly crc : ℕ) → List ℕ → ℕ
+crc_from _ crc [] = crc
+crc_from poly crc (byte ∷ rest) = crc_from poly (crc_byte poly crc byte) rest
 
 abbrev pub crc32 : List ℕ → ℕ
-crc32 bytes = 4294967295 - crc_from 4294967295 bytes
+crc32 bytes = 4294967295 - crc_from 3988292384 4294967295 bytes
+
+-- RFC 3720, 12.1.
+abbrev pub crc32c : List ℕ → ℕ
+crc32c bytes = 4294967295 - crc_from 2197175160 4294967295 bytes
+
+-- What each byte becomes after 8 zero bits, after 16, and so on.
+unfoldable pub CrcTable : (poly : ℕ) → List ℕ → Type 0
+CrcTable poly table = (k byte entry : ℕ) → byte < 256 → get_elem? table (256 * k + byte) ≡ some entry → entry ≡ crc_bits poly (8 * suc k) byte
 
 -- ---- Bits (RFC 1951, 3.1.1)
 
@@ -42,7 +51,7 @@ all_bits [] = []
 all_bits (byte ∷ rest) = bits_in 8 byte ++ all_bits rest
 
 abbrev pub ahead : bits-Bits → List ℕ
-ahead bits = bits_in bits.left bits.byte ++ all_bits bits.rest.now
+ahead bits = bits_in bits.left bits.word ++ all_bits (drop bits.pos bits.input.now)
 
 abbrev pub bit_in : List ℕ → Option (ℕ × List ℕ)
 bit_in [] = none
@@ -114,6 +123,22 @@ symbol_from (row ∷ rows) index (bit ∷ bits) = cond (ltb (index * 2 + bit) (l
 
 abbrev pub symbol_in : Rows → List ℕ → Option (ℕ × List ℕ)
 symbol_in rows bits = symbol_from rows 0 bits
+
+-- ---- Reading several bits at once
+
+-- What an entry for the next bits says: a width of zero says nothing. Otherwise that many of the bits are the symbol.
+unfoldable pub Quick : (rows : Rows) (next entry : ℕ) → Type 0
+Quick rows next entry = (entry % 16 ≤ 9) × (0 < entry % 16 → (rest : List ℕ) → symbol_from rows 0 (bits_in (entry % 16) next ++ rest) ≡ some (entry / 16, rest))
+
+-- The same while the table grows. Bits that are not a symbol yet have their place among the codes that are left.
+unfoldable pub Partial : (counts symbols : List ℕ) (width start next entry : ℕ) → Type 0
+Partial counts symbols width start next entry = (entry % 16 ≤ width)
+  × (0 < entry % 16 → (rest : List ℕ) → symbol_from (rows_with counts symbols) 0 (bits_in (entry % 16) next ++ rest) ≡ some (entry / 16, rest))
+  × (entry % 16 ≡ 0 → (entry / 16 < 2 ^ width) × ((rest : List ℕ) → symbol_from (rows_with counts symbols) 0 (bits_in width next ++ rest)
+      ≡ symbol_from (rows_with (drop width counts) (drop start symbols)) (entry / 16) rest))
+
+unfoldable pub turned : (symbols : List ℕ) (start count index width : ℕ) → ℕ
+turned symbols start count index width = cond (ltb index count) (get_or symbols (start + index) 0 * 16 + width) ((index - count) * 16)
 
 -- ---- Blocks (RFC 1951, 3.2.3 to 3.2.7)
 

@@ -100,7 +100,7 @@ deflate-bucket-returns-clause-step known rest =
 
 -- ---- The writer
 
-below-power : (word low p q : ℕ) → word < p → low < q → word + low * p < p * q
+pub below-power : (word low p q : ℕ) → word < p → low < q → word + low * p < p * q
 below-power word low p q one two =
   let room : (low + 1) * p ≤ q * p = mul-le-mul_right p (let it : low + 1 ≤ q = omega two in it) in
   let same : (low + 1) * p ≡ low * p + p = grind in

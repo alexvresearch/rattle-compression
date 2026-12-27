@@ -1,22 +1,67 @@
-ghost { from Prim.Native.Nat use ◌≤◌, ◌<◌, ◌^◌ };
+use crate::copies::word;
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌*◌, ◌-◌, ◌≤◌, ◌<◌, ◌^◌ };
 ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.List use drop, length };
+ghost { from std.List use [], ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// Bytes read bit by bit, each from its lowest bit.
 #[derive(Drop)]
 pub(crate) struct Bits<'a> {
-    pub(crate) rest: &'a [u8],
-    /// What is left of the byte before those, and how many bits that is.
-    pub(crate) byte: u8,
+    pub(crate) input: &'a [u8],
+    /// The next byte to load.
+    pub(crate) pos: usize,
+    /// What is left of the bytes before that one, and how many bits that is.
+    pub(crate) word: u64,
     pub(crate) left: usize,
-    ghost few: { left < 8 },
+    ghost inside: { pos ≤ length input.now },
+    ghost few: { left ≤ 64 },
+    ghost loaded: { left ≤ 8 * pos },
+    ghost low: { word < 2 ^ left },
+    ghost same: { specs.bits_in left word ++ specs.all_bits (drop pos input.now) ≡ drop (8 * pos - left) (specs.all_bits input.now) },
 }
 
 impl<'a> Bits<'a> {
-    pub(crate) fn new(rest: &'a [u8]) -> Bits<'a>
-        ensures { specs.ahead result ≡ specs.all_bits rest.now }
+    pub(crate) fn new(input: &'a [u8]) -> Bits<'a>
+        ensures { specs.ahead result ≡ specs.all_bits input.now }
     {
-        Bits { rest, byte: 0, left: 0 }
+        Bits { input, pos: 0, word: 0, left: 0 }
+    }
+
+    /// Load the last bytes one by one.
+    fn load(&mut self)
+        ensures same { specs.ahead self.new ≡ specs.ahead self.old }
+        ensures enough { self.new.left < 32 → drop self.new.pos self.new.input.now ≡ [] }
+    {
+        while self.left < 32 && self.pos < self.input.len() {
+            self.word += (self.input[self.pos] as u64) << self.left;
+            self.pos += 1;
+            self.left += 8;
+        }
+    }
+
+    /// Have 32 bits at hand, unless there are fewer.
+    #[inline(always)]
+    pub(crate) fn fill(&mut self)
+        ensures same { specs.ahead self.new ≡ specs.ahead self.old }
+        ensures enough { self.new.left < 32 → drop self.new.pos self.new.input.now ≡ [] }
+    {
+        if self.left >= 32 { return; }
+        if self.input.len() - self.pos < 4 { return self.load(); }
+        self.word += (word(self.input, self.pos) as u64) << self.left;
+        self.pos += 4;
+        self.left += 32;
+    }
+
+    /// Go past bits that are at hand.
+    #[inline(always)]
+    pub(crate) fn skip(&mut self, count: usize)
+        requires { (count ≤ self.old.left) × (count ≤ 16) }
+        ensures { specs.ahead self.old ≡ specs.bits_in count self.old.word ++ specs.ahead self.new }
+    {
+        self.word >>= count;
+        self.left -= count;
     }
 
     #[inline(always)]
@@ -24,16 +69,10 @@ impl<'a> Bits<'a> {
         ensures bit { elim result [ Some it ↦ Some (it, specs.ahead self.new) | None ↦ None ] ≡ specs.bit_in (specs.ahead self.old) }
         ensures small { (it : _) → result ≡ Some it → it < 2 }
     {
-        if self.left == 0 {
-            let (first, rest) = self.rest.split_first()?;
-            self.rest = rest;
-            self.byte = *first / 2;
-            self.left = 7;
-            return Some((*first % 2) as usize);
-        }
-        let bit = self.byte % 2;
-        self.byte = self.byte / 2;
-        self.left -= 1;
+        self.fill();
+        if self.left == 0 { return None; }
+        let bit = self.word % 2;
+        self.skip(1);
         Some(bit as usize)
     }
 
@@ -44,21 +83,17 @@ impl<'a> Bits<'a> {
         ensures number { elim result [ Some it ↦ Some (it, specs.ahead self.new) | None ↦ None ] ≡ specs.number_bits count (specs.ahead self.old) }
         ensures small { (it : _) → result ≡ Some it → it < 2 ^ count }
     {
-        let mut value = 0;
-        let mut place = 1;
-        let mut i = 0;
-        while i < count {
-            value += self.bit()? * place;
-            place *= 2;
-            i += 1;
-        }
-        Some(value)
+        self.fill();
+        if self.left < count { return None; }
+        let value = self.word & ((1u64 << count) - 1);
+        self.skip(count);
+        Some(value as usize)
     }
 
     /// The whole bytes after these bits.
     pub(crate) fn bytes(&self) -> &'a [u8]
         ensures { result.now ≡ specs.bytes_left (specs.ahead self.now) }
     {
-        self.rest
+        &self.input[self.pos - self.left / 8..]
     }
 }

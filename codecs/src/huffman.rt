@@ -13,8 +13,56 @@ ghost { from std.Path use ◌≡◌ };
 pub(crate) struct Codes {
     pub(crate) counts: [usize; 15],
     pub(crate) symbols: Vec<u16>,
+    /// For each of the next `QUICK` bits, the symbol they begin with times 16,
+    /// plus its width. The width is zero if they do not say.
+    quick: [u32; 512],
     ghost full: { specs.sum counts ≤ length symbols },
     ghost few: { length symbols ≤ 2 ^ 20 },
+    ghost long: { length quick ≡ 512 },
+    ghost right: { (next entry : _) → get_elem? quick next ≡ Some entry → specs.Quick (specs.rows_with counts symbols) next entry },
+}
+
+/// How many bits the table looks at.
+const QUICK: usize = 9;
+
+/// The entry for bits that are not a symbol yet, once there is one more.
+#[inline(always)]
+fn turn(symbols: &[u16], start: usize, count: usize, index: usize, width: usize) -> u32
+    requires { (start + count ≤ length symbols.now) × (index < 512) × (width ≤ 9) }
+    ensures { result ≡ specs.turned symbols.now start count index width }
+{
+    if index < count { symbols[start + index] as u32 * 16 + width as u32 } else { (index - count) as u32 * 16 }
+}
+
+/// Each turn doubles the table with one more bit.
+fn quick(counts: &[usize; 15], symbols: &[u16]) -> [u32; 512]
+    requires { specs.sum counts.now ≤ length symbols.now }
+    ensures long { length result ≡ 512 }
+    ensures right { (next entry : _) → get_elem? result next ≡ Some entry → specs.Quick (specs.rows_with counts.now symbols.now) next entry }
+{
+    let mut table = [0u32; 512];
+    let mut start = 0;
+    let mut size = 1;
+    let mut width = 0;
+    while width < QUICK {
+        let count = counts[width];
+        width += 1;
+        let mut next = 0;
+        while next < size {
+            let entry = table[next];
+            if entry % 16 != 0 {
+                table[next + size] = entry;
+            } else {
+                let index = (entry / 16) as usize * 2;
+                table[next] = turn(symbols, start, count, index, width);
+                table[next + size] = turn(symbols, start, count, index + 1, width);
+            }
+            next += 1;
+        }
+        start += count;
+        size *= 2;
+    }
+    table
 }
 
 /// Which widths there are.
@@ -67,10 +115,24 @@ impl Codes {
             i += 1;
         }
         if free != 0 && !(single && counts[0] == 1 && symbols.len() == 1) { return None; }
-        Some(Codes { counts, symbols })
+        let quick = quick(&counts, &symbols);
+        Some(Codes { counts, symbols, quick })
     }
 
+    #[inline(always)]
     pub(crate) fn symbol(&self, bits: &mut Bits<'_>) -> Option<usize>
+        ensures { elim result [ Some it ↦ Some (it, specs.ahead bits.new) | None ↦ None ] ≡ specs.symbol_in (specs.rows_now self.now) (specs.ahead bits.old) }
+    {
+        bits.fill();
+        let entry = self.quick[(bits.word % 512) as usize];
+        let width = (entry % 16) as usize;
+        if width == 0 || width > bits.left { return self.slow(bits); }
+        bits.skip(width);
+        Some((entry / 16) as usize)
+    }
+
+    /// Bit by bit.
+    fn slow(&self, bits: &mut Bits<'_>) -> Option<usize>
         ensures { elim result [ Some it ↦ Some (it, specs.ahead bits.new) | None ↦ None ] ≡ specs.symbol_in (specs.rows_now self.now) (specs.ahead bits.old) }
     {
         let mut start = 0;

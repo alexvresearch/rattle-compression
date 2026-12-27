@@ -5,14 +5,15 @@ use Rattle.codecs.crate.needs as needs
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.codecs.crate.proofs.Checksums {𝓁} use set-other
 from Rattle.codecs.crate.proofs.Huffman {𝓁} use take-before, take-whole
-from Rattle.codecs.crate.proofs.Lists {𝓁} use no-more, only-same, opens
+from Rattle.codecs.crate.proofs.Lists {𝓁} use long-drop, no-more, only-same, opens
 from Rattle.codecs.crate.proofs.Reading {𝓁} use eight-each, many-bits
 from Rattle.codecs.crate.proofs.Snappy {𝓁} use never
 from Rattle.codecs.crate.proofs.Speaking {𝓁} use enough
 from Rattle.codecs.crate.proofs.Writing {𝓁} use bits-join
 from Rattle.codecs.specs.Deflate use Right
-from Rattle.codecs.specs.Gzip use Rows, ahead, all_bits, bits_in, rows_now, sum, symbol_from, symbol_in
+from Rattle.codecs.specs.Gzip use Rows, ahead, all_bits, bits_in, rows_now, sum, symbol_from, symbol_in, turned
 from Rattle.codecs.specs.Snappy use on_some
+from Rattle.codecs.specs.Zlib use room
 from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
 from RattleGenerated.Prelude use Some
 from native.Bits use two-pow-le-two-pow
@@ -92,7 +93,7 @@ widths-stands-returns known stood-so = elim known.match-symbol.branch [
           let bytes : ahead known.new-bits.result ≡ bits_in 16 value = known.new-bits.ensures.value ∙ ap all_bits known.to_le_bytes-bytes.ensures.value ∙ two-bytes value (omega known.ranges.value) in
           let found : symbol_in rows (bits_in 16 value) ≡ some (known.args.symbol, ahead new) =
                 ap (symbol_in rows) (sym bytes) ∙ sym known.symbol.ensures.value ∙ ap (λ it. elim it as (λ _. Option (ℕ × List ℕ)) [ some it ↦ some (it, ahead new) | none ↦ none ]) way.in-Some.is ∙ ap (λ n. some (n, ahead new)) good.if-found-symbol.is in
-          let long : length (ahead new) ≡ new.left + 8 * length new.rest.now = length-append (bits_in new.left new.byte) (all_bits new.rest.now) ∙ (λ i. many-bits new.left new.byte i + eight-each new.rest.now i) in
+          let long : length (ahead new) ≡ new.left + 8 * (length new.input.now - new.pos) = length-append (bits_in new.left new.word) (all_bits (drop new.pos new.input.now)) ∙ (λ i. many-bits new.left new.word i + eight-each (drop new.pos new.input.now) i) ∙ ap (λ n. new.left + 8 * n) (long-drop new.input.now new.pos) in
           ( omega known.if-width-gt15.is
           , stood rows value known.args.width known.args.symbol (ahead new) (omega known.ranges.value) found (omega (long, good.if-len-eq16.is, good.len-then-len-le2.ensures.value)) )
       | inr bad ↦ absurd (grind only (stood-so, way.value-is, bad.value-is))

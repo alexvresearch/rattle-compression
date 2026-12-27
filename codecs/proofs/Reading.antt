@@ -1,31 +1,14 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Reading {𝓁} ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
-from Rattle.codecs.crate.needs use bits-impl-Bits-a-number-overflow_add-value-goal, bits-impl-Bits-a-number-overflow_mul-place-goal, bits-impl-Bits-a-bytes-returns-goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.codecs.crate.proofs.Snappy {𝓁} use held, never
-from Rattle.codecs.specs use all_bits, bits_in, bytes_left, number_bits, on_some, packed
+from Rattle.codecs.specs.Gzip use all_bits, bits_in, bytes_left, number_bits, packed
 from RattleGenerated.Prelude use Some
-from native.Bits use two-pow-le-two-pow
 from native.List use drop, get_elem?, length, length-append
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use Option, none, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
-pub bits-impl-Bits-a-number-overflow_add-value : bits-impl-Bits-a-number-overflow_add-value-goal {𝓁}
-bits-impl-Bits-a-number-overflow_add-value known = let it = room known.in_ok-bit.field-0 (known.bit.ensures.small _ known.in_ok-bit.is) in omega it
-  where
-    few : 2 ^ known.loop-i.i ≤ 2 ^ 15
-    few = two-pow-le-two-pow known.loop-i.i 15 (omega (known.loop-i-test.is, known.requires))
-    room : (bit : ℕ) → bit < 2 → known.loop-i.value + bit * known.loop-i.place < 2 ^ 32
-    room zero _ = omega (few, known.loop-i.invariant.2)
-    room (suc zero) _ = omega (few, known.loop-i.invariant.2, known.loop-i.invariant.1)
-    room (suc (suc _)) small = absurd (omega small)
-
-pub bits-impl-Bits-a-number-overflow_mul-place : bits-impl-Bits-a-number-overflow_mul-place-goal {𝓁}
-bits-impl-Bits-a-number-overflow_mul-place known =
-  let few : 2 ^ known.loop-i.i ≤ 2 ^ 15 = two-pow-le-two-pow known.loop-i.i 15 (omega (known.loop-i-test.is, known.requires)) in
-  omega (few, known.loop-i.invariant.1)
+from std.Option use some
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
 
 -- ---- Bytes and their bits
 
@@ -59,11 +42,6 @@ bytes-after bits bytes few small =
   let long = length-append bits (all_bits bytes) in let whole = eight-each bytes in
   let left : length bits ≡ length (bits ++ all_bits bytes) % 8 = omega (long, whole, few) in
   ap packed (drop-front bits (all_bits bytes) (length (bits ++ all_bits bytes) % 8) left) ∙ packs bytes small
-
-pub bits-impl-Bits-a-bytes-returns : bits-impl-Bits-a-bytes-returns-goal {𝓁}
-bits-impl-Bits-a-bytes-returns known =
-  let bits = known.args.self.now in let long = many-bits bits.left bits.byte in
-  sym (bytes-after (bits_in bits.left bits.byte) bits.rest.now (omega (long, known.ranges.self-invariant.few)) known.ranges.self-rest-items)
 
 -- ---- How much is left
 

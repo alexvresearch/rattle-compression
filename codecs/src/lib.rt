@@ -10,6 +10,7 @@ pub mod adler;
 mod bits;
 mod copies;
 pub mod crc;
+mod crc_tables;
 mod cursor;
 mod deflate;
 pub mod gzip;

@@ -38,7 +38,7 @@ fn stands(codes: &Codes, value: u16, width: u8, symbol: usize) -> bool
     let bytes = value.to_le_bytes();
     let mut bits = Bits::new(&bytes);
     match codes.symbol(&mut bits) {
-        Some(found) => found == symbol && bits.rest.len() <= 2 && bits.rest.len() * 8 + bits.left + width as usize == 16,
+        Some(found) => found == symbol && bits.input.len() - bits.pos <= 2 && (bits.input.len() - bits.pos) * 8 + bits.left + width as usize == 16,
         None => false,
     }
 }

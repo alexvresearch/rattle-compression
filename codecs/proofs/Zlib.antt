@@ -2,8 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Zlib {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.codecs.crate.needs as needs
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.codecs.crate.proofs.Lists {𝓁} use got, joined, no-more, opens, take-all
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.codecs.crate.proofs.Lists {𝓁} use got, joined, no-more, opens, same-drop, take-all
 from Rattle.codecs.crate.proofs.Members {𝓁} use next-member
 from Rattle.codecs.crate.proofs.Reading {𝓁} use bytes-after
 from Rattle.codecs.crate.proofs.Snappy {𝓁} use taken-front
@@ -13,9 +13,9 @@ from Rattle.codecs.specs.Snappy use Read, on_some
 from Rattle.codecs.specs.Zlib use adler32, adler_on, after_blocks, after_start, asks, big, big_in, exactly, good_start, plain_out, plain_step, room, zlib_out
 from Rattle.core.specs.Lemmas.Auto use auto
 from RattleGenerated.Prelude use Some
-from native.Bool use eqb, ltb
+from native.Bool use eqb
 from native.List use drop, drop_of_length-le, get_elem?, get_or, length, length-append, take
-from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Bool use cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -156,13 +156,6 @@ unfolding zlib_out after_blocks
 zlib-whole-returns known = grind auto
 
 -- ---- Blocks without a wrapper
-
-same-drop : {A : Type 0} (list : List A) (n far : ℕ) → n ≤ far → (n < far → length list ≤ n) → drop n list ≡ drop far list
-same-drop list n far less short = by (ltb n far) refl
-  where
-    by : (it : Bool) → ltb n far ≡ it → drop n list ≡ drop far list
-    by true is = (let more : n < far = grind only is in let end = short more in drop_of_length-le list {i = n} end ∙ sym (drop_of_length-le list {i = far} (omega (end, less))))
-    by false is = ap (λ n. drop n list) (let it : n ≡ far = (let no : ¬ (n < far) = grind only is in omega (no, less)) in it)
 
 pub raw-unpack-returns : needs.raw-unpack-returns-goal {𝓁}
 unfolding plain_step

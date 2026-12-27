@@ -9,7 +9,7 @@ from Rattle.codecs.crate.proofs.Lists {𝓁} use long-drop
 from Rattle.codecs.crate.proofs.Reading {𝓁} use bits-less, eight-each, packed-less
 from Rattle.codecs.crate.proofs.Snappy {𝓁} use held, never, number-less, taken-less
 from Rattle.codecs.specs.Deflate use added
-from Rattle.codecs.specs.Gzip use Pair, Rows, Steps, ahead, all_bits, block_step, blocks_from, bytes_left, code_of, coded_step, distance_steps, distances_now, dynamic_in, dynamic_with, fixed_pair, length_steps, number_bits, pair_in, pair_of, repeat_step, rows_now, small_widths, step_in, stored_step, symbol_in, symbol_step, symbols_from, width_order, width_run, widths_from
+from Rattle.codecs.specs.Gzip use Pair, Rows, Steps, ahead, all_bits, block_step, blocks_from, bytes_left, code_of, coded_step, distance_steps, distances_now, dynamic_in, dynamic_with, fixed_pair, length_steps, number_bits, pair_in, pair_of, repeat_step, rows_now, small_widths, step_in, stored_step, symbol_in, symbol_step, symbols_from, turned, width_order, width_run, widths_from
 from Rattle.codecs.specs.Snappy use Read, copied, number_in, on_some, taken
 from Rattle.codecs.specs.Zlib use room
 from Rattle.core.specs.Lemmas.Auto use auto
@@ -71,6 +71,17 @@ next-symbol zero limit start literals distances out bits symbol rest short is = 
 next-symbol (suc less) limit start literals distances out bits symbol rest short is =
   ( less, (let it = symbol-less literals 0 bits (symbol, rest) is in omega (it, short))
   , ap (λ it. on_some it (λ it. cond (eqb it.0 256) (some (out, it.1)) (on_some (symbol_step limit start distances out it.0 it.1) (λ it. symbols_from less limit start literals distances it.0 it.1)))) is )
+
+pub inflate-symbols-returns-in_err-symbol-clause-out : needs.inflate-symbols-returns-in_err-symbol-clause-out-goal {𝓁}
+inflate-symbols-returns-in_err-symbol-clause-out known =
+  let (_, (steps, _, same)) = known.loop-symbol.invariant in
+  let missing : symbol_in (rows_now known.args.literals.now) (ahead known.loop-symbol.bits) ≡ none = sym known.symbol-symbol.ensures.value ∙ ap (λ it. elim it as (λ _. Option (ℕ × List ℕ)) [ some it ↦ some (it, ahead known.borrow-symbol.new) | none ↦ none ]) known.in_err-symbol.is in
+  sym (same ∙ by steps missing)
+  where
+    by : (steps : ℕ) → symbol_in (rows_now known.args.literals.now) (ahead known.loop-symbol.bits) ≡ none
+      → symbols_from steps known.args.limit known.args.start (rows_now known.args.literals.now) (distances_now known.args.distances.now) known.loop-symbol.out (ahead known.loop-symbol.bits) ≡ none
+    by zero _ = refl
+    by (suc less) is = ap (λ it. on_some it (λ it. Rest less known.args.limit known.args.start (rows_now known.args.literals.now) (distances_now known.args.distances.now) known.loop-symbol.out it.0 it.1)) is
 
 pub inflate-symbols-returns-then-symbol-eq256-clause-out : needs.inflate-symbols-returns-then-symbol-eq256-clause-out-goal {𝓁}
 inflate-symbols-returns-then-symbol-eq256-clause-out known =
