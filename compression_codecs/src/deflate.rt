@@ -109,7 +109,7 @@ impl Writer {
     }
 
     /// Add a number of `width` bits, the lowest first.
-    #[inline]
+    #[inline(always)]
     fn low(&mut self, value: u32, width: u32)
         requires { (width ≤ 16) × (value < 2 ^ width) }
         ensures { specs.Wrote self.old self.new (specs.bits_in width value) }
@@ -135,7 +135,7 @@ impl Writer {
     }
 
     /// Add the code of a symbol, if it has one.
-    #[inline]
+    #[inline(always)]
     fn symbol(&mut self, table: &Table, symbol: usize) -> bool
         ensures good { result ≡ true → specs.Symbol table.now symbol self.old self.new }
         ensures bad { result ≡ false → self.new ≡ self.old }
@@ -147,6 +147,7 @@ impl Writer {
         true
     }
 
+    #[inline(always)]
     fn token(&mut self, literals: &Table, distances: &Table, token: &Token) -> bool
         ensures good { result ≡ true → specs.SpokeTokens literals.now distances.now (token.now ∷ []) self.old self.new }
         ensures longer { specs.Longer self.old self.new }

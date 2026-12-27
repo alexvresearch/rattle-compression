@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- Inline the DEFLATE writer's token, symbol and bit operations.
+  The [round trip](benches/workload-writer.md) also measures decoding.
+
 - Keep the previous match position in each two-byte DEFLATE link.
   The [gateway log comparison](benches/workload-links.md) measures
   encoding and decoding together.

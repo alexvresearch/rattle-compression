@@ -1,6 +1,8 @@
 # Archiving a gateway log batch
 
-[Latest comparison · Following DEFLATE matches across the 32 KiB window](workload-links.md)
+[Latest comparison · Writing DEFLATE tokens](workload-writer.md)
+
+[Previous comparison · Following DEFLATE matches across the 32 KiB window](workload-links.md)
 
 [Previous comparison · Computing the zlib checksum with byte weights](workload-adler.md)
 

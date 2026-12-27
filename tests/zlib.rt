@@ -54,6 +54,12 @@ fn match_choices() {
 // Copy from a dictionary on both sides of the short-distance cutoff.
 // A match longer than its distance also copies from its own output.
 fn code_boundaries() {
+    // A literal, then a 14-byte copy at distance 613. The fixed codes
+    // carry one extra length bit and eight extra distance bits.
+    let mut history = vec![0u8; 612];
+    history[..14].copy_from_slice(b"abcdefghijklmn");
+    assert_eq!(raw::encode_with(&history, b"!abcdefghijklmn", 6), &[83, 68, 77, 100, 0]);
+
     for back in [255usize, 256, 257, 384, 385, 512, 513, 16384, 16385, 32768] {
         let mut history = vec![0u8; back];
         history[..4].copy_from_slice(b"abcd");
