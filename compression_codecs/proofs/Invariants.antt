@@ -322,8 +322,9 @@ hybrid-decode = record {
 
 abbrev pub adler-part : goal.adler-part-given {0}
 adler-part = record {
-  loop-i = λ now. (now.i ≤ length now.bytes.now) × (now.a < 65521 + 256 * now.i) × (now.b < 65521 + 1038321 * now.i)
-    × (specs.adler_on (now.a % 65521) (now.b % 65521) (drop now.i now.bytes.now) ≡ specs.adler_on now.first now.second now.bytes.now);
+  loop-i = λ now. (now.i ≤ length now.bytes.now) × (now.a < 65521 + 256 * now.i) × (now.b < 249041521 + 969000 * now.i)
+    × (carry : ℕ) × (now.b ≡ carry + (length now.bytes.now - now.i) * now.a)
+    × (specs.adler_on (now.a % 65521) (carry % 65521) (drop now.i now.bytes.now) ≡ specs.adler_on now.first now.second now.bytes.now);
   loop-i-measure = λ now. length now.bytes - now.i;
 }
 

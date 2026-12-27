@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Zlib {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.compression_codecs.crate.needs as needs
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌-◌, ◌≤◌, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use got, joined, no-more, opens, same-drop, take-all
 from Rattle.compression_codecs.crate.proofs.Members {𝓁} use next-member
 from Rattle.compression_codecs.crate.proofs.Reading {𝓁} use bytes-after
@@ -13,6 +13,7 @@ from Rattle.compression_codecs.specs.Snappy use Read, on_some
 from Rattle.compression_codecs.specs.Zlib use adler32, adler_on, after_blocks, after_start, asks, big, big_in, exactly, good_start, plain_out, plain_step, room, zlib_out
 from Rattle.core.specs.Lemmas.Auto use auto
 from RattleGenerated.Prelude use Some
+from native.Nat use mul-le-mul_right, suc-mul
 from native.Bool use eqb
 from native.List use drop, drop_of_length-le, get_elem?, get_or, length, length-append, take
 from std.Bool use cond, false, true, ◌&&◌
@@ -26,27 +27,47 @@ adler-joined : (a b : ℕ) (x y : List ℕ) → adler_on a b (x ++ y) ≡ adler_
 adler-joined _ _ [] _ = refl
 adler-joined a b (byte ∷ x) y = adler-joined ((a + byte) % 65521) ((b + (a + byte)) % 65521) x y
 
-pub adler-part-loop-i-init : needs.adler-part-loop-i-init-goal {𝓁}
-adler-part-loop-i-init known =
-  let (_, a, b) = known.requires in
-  (omega, omega a, omega b, (λ i. adler_on ((let it : known.args.first % 65521 ≡ known.args.first = omega a in it) i) ((let it : known.args.second % 65521 ≡ known.args.second = omega b in it) i) known.args.bytes.now))
+-- carry is the serial second sum. The weighted accumulator also includes
+-- the current first sum once for each byte still to come.
+spread : (n a x : ℕ) → n * (a + x) ≡ n * a + n * x
+spread zero a x = omega
+spread (suc n) a x =
+  let step = suc-mul n (a + x) in let left = suc-mul n a in let right = suc-mul n x in
+  let prior = spread n a x in omega only (step, left, right, prior)
+
+weighted-step : (n a x : ℕ) → suc n * a + suc n * x ≡ a + x + n * (a + x)
+weighted-step n a x =
+  let left = suc-mul n a in let right = suc-mul n x in let product = spread n a x in
+  omega only (left, right, product)
 
 pub adler-part-loop-i-preserved : needs.adler-part-loop-i-preserved-goal {𝓁}
 adler-part-loop-i-preserved known =
-  let (inside, small-a, small-b, same) = known.loop-i.invariant in let bytes = known.args.bytes.now in let i = known.loop-i.i in let a = known.loop-i.a in let b = known.loop-i.b in let byte = known.element-bytes.value in
+  let (inside, small-a, small-b, carry, ahead-by, same) = known.loop-i.invariant in
+  let bytes = known.args.bytes.now in let i = known.loop-i.i in let a = known.loop-i.a in
+  let x = known.element-bytes.value in
   let (short, _, _) = known.requires in
-  let less : byte < 256 = known.ranges.bytes-items i byte known.element-bytes.is in
-  let next-a : (a % 65521 + byte) % 65521 ≡ known.a.result % 65521 = omega known.a.is in
-  let next-b : (b % 65521 + (a % 65521 + byte)) % 65521 ≡ known.b.result % 65521 = omega (known.a.is, known.b.is) in
+  let less : x < 256 = known.ranges.bytes-items i x known.element-bytes.is in
+  let next-a : (a % 65521 + x) % 65521 ≡ known.a.result % 65521 = omega only (known.a.is, known.byte.is) in
+  let next-b : (carry % 65521 + (a % 65521 + x)) % 65521 ≡ (carry + (a + x)) % 65521 = omega in
   let next : suc i ≡ known.i.result = omega known.i.is in
-  ( omega (known.i.is, known.loop-i-test.is, known.len.ensures.value), omega (known.i.is, known.a.is, small-a, less)
-  , omega (known.i.is, known.a.is, known.b.is, small-a, small-b, less, short, inside, known.loop-i-test.is, known.len.ensures.value)
-  , (λ j. adler_on (sym next-a j) (sym next-b j) (drop (sym next j) bytes)) ∙ sym (ap (adler_on (a % 65521) (b % 65521)) (opens bytes i known.element-bytes.is)) ∙ same )
-
-pub adler-part-returns-clause-sums : needs.adler-part-returns-clause-sums-goal {𝓁}
-adler-part-returns-clause-sums known =
-  let (inside, _, _, same) = known.loop-i.invariant in let bytes = known.args.bytes.now in
-  sym (ap (adler_on (known.loop-i.a % 65521) (known.loop-i.b % 65521)) (drop_of_length-le bytes {i = known.loop-i.i} (omega (known.loop-i-test.is, known.len.ensures.value)))) ∙ same
+  let left = length bytes - known.i.result in
+  let width : length bytes - i ≡ suc left = omega only (known.loop-i-test.is, known.len-2.ensures.value, next) in
+  let capped : (length bytes - i) * x ≤ 3800 * x =
+    mul-le-mul_right x (let bound : length bytes - i ≤ 3800 = omega short in bound) in
+  let more : known.b-2.result ≡ known.loop-i.b + (length bytes - i) * x =
+    known.b-2.is ∙ (λ t. known.loop-i.b + (known.len-3.ensures.value t - i) * known.byte.is t) in
+  let rule = weighted-step left a x in
+  let now : known.b-2.result ≡ carry + (a + x) + left * known.a.result =
+    let start = ahead-by ∙ ap (λ n. carry + n * a) width in
+    let stop = more ∙ ap (λ n. known.loop-i.b + n * x) width in
+    let first : known.a.result ≡ a + x = known.a.is ∙ ap (λ it. a + it) known.byte.is in
+    let total : known.b-2.result ≡ carry + (a + x) + left * (a + x) = omega only (start, stop, rule) in
+    total ∙ ap (λ it. carry + (a + x) + left * it) (sym first) in
+  ( omega only (next, known.loop-i-test.is, known.len-2.ensures.value)
+  , omega only (next, known.a.is, known.byte.is, small-a, less)
+  , omega only (next, more, small-b, capped, less)
+  , carry + (a + x), now
+  , (λ j. adler_on (sym next-a j) (sym next-b j) (drop (sym next j) bytes)) ∙ sym (ap (adler_on (a % 65521) (carry % 65521)) (opens bytes i known.element-bytes.is)) ∙ same )
 
 pub adler-adler32-loop-rest-preserved : needs.adler-adler32-loop-rest-preserved-goal {𝓁}
 adler-adler32-loop-rest-preserved known =

@@ -1,6 +1,8 @@
 # Archiving a gateway log batch
 
-[Latest comparison · Finding DEFLATE length and distance codes](workload-symbols.md)
+[Latest comparison · Computing the zlib checksum with byte weights](workload-adler.md)
+
+[Previous comparison · Finding DEFLATE length and distance codes](workload-symbols.md)
 
 [Previous comparison · Following DEFLATE match distances](workload-tuning.md)
 

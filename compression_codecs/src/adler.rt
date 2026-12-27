@@ -13,11 +13,15 @@ fn part(bytes: &[u8], first: u32, second: u32) -> (u32, u32)
     ensures small { (result.0 < 65521) × (result.1 < 65521) }
 {
     let mut a = first;
-    let mut b = second;
+    // Each input byte contributes once to the running sum and once for
+    // every remaining position (including its own) to the second sum.
+    // Weight it directly so the two sums can advance independently.
+    let mut b = second + bytes.len() as u32 * first;
     let mut i = 0;
     while i < bytes.len() {
-        a += bytes[i] as u32;
-        b += a;
+        let byte = bytes[i] as u32;
+        a += byte;
+        b += ((bytes.len() - i) as u32) * byte;
         i += 1;
     }
     (a % 65521, b % 65521)

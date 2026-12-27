@@ -1,6 +1,8 @@
 # Following DEFLATE match distances
 
-[Latest comparison · Finding DEFLATE length and distance codes](workload-symbols.md)
+[Latest comparison · Computing the zlib checksum with byte weights](workload-adler.md)
+
+[Previous comparison · Finding DEFLATE length and distance codes](workload-symbols.md)
 
 The writer now adds the distance stored in each link to the distance
 already travelled. It can stop as soon as that sum goes beyond the window

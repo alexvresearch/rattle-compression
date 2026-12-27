@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- Compute both Adler-32 sums independently. This speeds up the
+  [zlib round trip](benches/workload-adler.md) on the gateway log.
+
 - Start each DEFLATE length and distance lookup at a checked estimate.
   [Gateway log measurements](benches/workload-symbols.md) include both
   compression and decompression.

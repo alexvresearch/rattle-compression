@@ -1,5 +1,15 @@
 use compression::{adler::adler32, crc::{crc32, crc32c}};
 
+fn serial(bytes: &[u8]) -> u32 {
+    let mut a = 1u32;
+    let mut b = 0u32;
+    for byte in bytes {
+        a = (a + *byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    b * 65536 + a
+}
+
 fn main() {
     assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
     assert_eq!(crc32c(b"123456789"), 0xe306_9283);
@@ -7,6 +17,13 @@ fn main() {
     assert_eq!(crc32c(&[0; 32]), 0x8a91_36aa);
     assert_eq!(crc32c(&[255; 32]), 0x62a8_ab43);
     assert_eq!(adler32(b"123456789"), 0x091e_01de);
+    // Exercise both ends of a chunk and carry both sums across chunks.
+    for len in [0usize, 1, 2, 3799, 3800, 3801, 7599, 7600, 7601, 65521, 131073] {
+        let mut data = vec![255u8; len];
+        assert_eq!(adler32(&data), serial(&data));
+        for i in 0..len { data[i] = ((i * 37 + i / 13) % 256) as u8; }
+        assert_eq!(adler32(&data), serial(&data));
+    }
     // Every length around the blocks of eight, against one bit at a time.
     let mut bytes = Vec::new();
     for len in 0..100u32 {
