@@ -1,0 +1,51 @@
+use compression::zstd;
+
+fn checked(input: &[u8], level: u32) {
+    let mut frame = zstd::encode_at_with_checksum(input, level);
+    let plain = zstd::encode_at(input, level);
+    let end = frame.len();
+    assert_eq!(end, plain.len() + 4);
+    assert_eq!(plain[4] & 4, 0);
+    assert_eq!(frame[4], plain[4] | 4);
+    assert_eq!(&frame[5..end - 4], &plain[5..]);
+    assert_eq!(zstd::decode(&frame, input.len()).unwrap(), input);
+    assert_eq!(zstd::decode_within(&frame, input.len()).unwrap(), input);
+    assert!(zstd::decode(&frame, input.len() + 1).is_none());
+    if !input.is_empty() {
+        assert!(zstd::decode_within(&frame, input.len() - 1).is_none());
+    }
+    for i in end - 4..end {
+        assert!(zstd::decode(&frame[..i], input.len()).is_none());
+        frame[i] ^= 1;
+        assert!(zstd::decode_within(&frame, input.len()).is_none());
+        frame[i] ^= 1;
+    }
+}
+
+fn main() {
+    // Last four bytes from zstd 1.6.0 -q --check -c with empty input and "abc".
+    let empty = zstd::encode_with_checksum(b"");
+    assert_eq!(&empty[empty.len() - 4..], &[153, 233, 216, 81]);
+    let mut frame = zstd::encode_with_checksum(b"abc");
+    assert_eq!(frame, zstd::encode_at_with_checksum(b"abc", 3));
+    assert_eq!(&frame[frame.len() - 4..], &[153, 9, 119, 173]);
+    // The three-byte payload is stored verbatim. A changed byte still fits.
+    let mut damaged = frame.clone();
+    damaged[frame.len() - 5] ^= 1;
+    assert!(zstd::decode(&damaged, 3).is_none());
+
+    frame.extend_from_slice(&empty);
+    frame.extend_from_slice(&zstd::encode_with_checksum(b"def"));
+    assert_eq!(zstd::decode(&frame, 6).unwrap(), b"abcdef");
+    let end = frame.len();
+    frame[end - 1] ^= 1;
+    assert!(zstd::decode(&frame, 6).is_none());
+
+    for n in [0usize, 1, 31, 32, 255, 256, 65791, 65792, 131073] {
+        let data: Vec<u8> = (0..n).map(|i| (i % 251) as u8).collect();
+        checked(&data, 3);
+    }
+    checked(&vec![42; 300000], 1);
+    checked(b"north,12\nsouth,97\n", 9);
+    println!("ok Zstandard checksum vectors, sizes, concatenation and corruption");
+}

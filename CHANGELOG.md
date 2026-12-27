@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased on main
+
+- `zstd::encode_with_checksum` and `zstd::encode_at_with_checksum` write a
+  content checksum for each frame. Existing writers keep their original output.
+
 ## 0.1.0
 
 The first release.

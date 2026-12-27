@@ -41,8 +41,8 @@ bits-low-returns known =
     ap (λ it. bit_and known.args.word (it - 1)) known.power.ensures.value
       ∙ bit_and-two-pow-sub-one known.args.width known.args.word
 
-pub encode-encode_at-returns-then-eq : goal.encode-encode_at-returns-then-eq-goal
-encode-encode_at-returns-then-eq known =
+pub encode-write-returns-then-eq : goal.encode-write-returns-then-eq-goal
+encode-write-returns-then-eq known =
     let same : known.index.result.now ≡ known.args.input.now = list-same _ (λ x y is. grind (auto, is)) known.index.result.now known.args.input.now (sym known.eq.ensures.value ∙ known.if-eq.is) in
     let back : known.in-Some-decode.field-0 ≡ known.args.input.now = grind (auto, same, known.index.ensures.value, known.deref-in-Some.ensures.value) in
     grind (auto, back, known.decode.ensures.exact, known.in-Some-decode.is, known.deref.ensures.value, known.len.ensures.value)

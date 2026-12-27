@@ -4,14 +4,15 @@ mod Stored {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
-from Rattle.compression_zstd.crate.needs use encode-stored-loop-rest-init-goal, encode-stored-loop-rest-preserved-goal, encode-stored-returns-goal
+from Rattle.compression_zstd.crate.needs use encode-finish-returns-goal, encode-stored-loop-rest-init-goal, encode-stored-loop-rest-preserved-goal, encode-stored-returns-goal
 from Rattle.compression_zstd.crate.proofs.Decoding use chunks-step
 from Rattle.compression_zstd.crate.proofs.Listing use joined, no-more
-from Rattle.compression_zstd.specs use Header, Past, checked, chunk_in, chunk_with, chunks_in, decoded, fresh, frame_in, frames_in, header_in, number_in, on_some, size_in, stored_start, taken
+from Rattle.compression_zstd.specs use Header, Past, checked, chunk_in, chunk_with, chunks_in, decoded, fresh, frame_in, frames_in, header_in, number_in, on_some, size_in, stored_flags, stored_start, taken, trailer, xxh64_low
 from native.Bool use eqb, ltb
 from native.List use drop, length, length-append, length-drop, length-take, take, take-append-drop
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -47,10 +48,17 @@ raw-chunk text part rest head last past out end number size kind final few room 
     ∙ ap (λ it. on_some it (λ it. some ((last, past, out ++ it.0), it.1))) (taken-front part rest (length part) refl)
 
 -- The start of the frame reads as what it was written from.
-header-back : (size : ℕ) (rest : List ℕ) → size < 2 ^ 64
-  → header_in (192 ∷ (56 ∷ (little_endian 8 size ++ rest))) 0 size ≡ some ((131072, true, size, false), rest)
-header-back size rest small =
+header-flag : (summed : Bool) (size : ℕ) (rest : List ℕ)
+  → header_in (stored_flags summed ∷ (56 ∷ (little_endian 8 size ++ rest))) 0 size ≡ size_in (little_endian 8 size ++ rest) 8 131072 false summed 0 size
+header-flag false size rest =
   ap (λ it. on_some it (λ id. cond (eqb id.0 0) (size_in id.1 8 131072 false false 0 size) none)) (number-front [] (little_endian 8 size ++ rest) 0 0 refl refl)
+header-flag true size rest =
+  ap (λ it. on_some it (λ id. cond (eqb id.0 0) (size_in id.1 8 131072 false true 0 size) none)) (number-front [] (little_endian 8 size ++ rest) 0 0 refl refl)
+
+header-back : (summed : Bool) (size : ℕ) (rest : List ℕ) → size < 2 ^ 64
+  → header_in (stored_flags summed ∷ (56 ∷ (little_endian 8 size ++ rest))) 0 size ≡ some ((131072, true, size, summed), rest)
+header-back summed size rest small =
+  header-flag summed size rest
     ∙ ap (λ it. on_some it after) (number-front (little_endian 8 size) rest 8 size refl (let it : of_little_endian (little_endian 8 size) ≡ size = omega small in it))
     ∙ ap (λ it. cond (ltb it (size + 0)) none (head (0 + (size + 0)) rest)) (let it : size - 0 ≡ size = omega in it)
     ∙ ap (λ it. cond (ltb size it) none (head (0 + it) rest)) (let it : size + 0 ≡ size = omega in it)
@@ -58,23 +66,34 @@ header-back size rest small =
     ∙ ap (λ it. head it rest) (let it : 0 + size ≡ size = omega in it)
   where
     head : ℕ → List ℕ → Option (Header × List ℕ)
-    head end text = some ((131072, true, end, false), text)
+    head end text = some ((131072, true, end, summed), text)
     after : ℕ × List ℕ → Option (Header × List ℕ)
     after it = cond (ltb (size - 0) (it.0 + 0)) none (head (0 + (it.0 + 0)) it.1)
 
-checked-back : (out : List ℕ) (size : ℕ) → length out ≡ size → checked (131072, true, size, false) 0 out [] ≡ some (out, [])
-checked-back out size is = ap (λ it. cond (cond it false true) none (some (out, []))) (let it : eqb (length out) size ≡ true = grind only is in it)
+checked-back : (summed : Bool) (out : List ℕ)
+  → checked (131072, true, length out, summed) 0 out (trailer summed out) ≡ some (out, [])
+checked-back false out = ap (λ it. cond (cond it false true) none (some (out, []))) (let it : eqb (length out) (length out) ≡ true = grind in it)
+checked-back true out =
+  let value = xxh64_low out in
+  let bytes = little_endian 4 value in
+  let read : number_in 4 bytes ≡ some (value, []) =
+        ap (number_in 4) (sym (no-more bytes)) ∙ number-front bytes [] 4 value refl
+          (let small : value < 2 ^ 32 = omega in let fits : of_little_endian bytes ≡ value = omega only small in fits) in
+  let check = λ (sum : ℕ × List ℕ). cond (eqb sum.0 value) (some (out, sum.1)) none in
+  ap (λ it. cond (cond it false true) none (on_some (number_in 4 bytes) check)) (let it : eqb (length out) (length out) ≡ true = grind in it)
+    ∙ ap (λ it. on_some it check) read
+    ∙ ap (λ it. cond it (some (out, [])) none) (let it : eqb value value ≡ true = grind in it)
 
-frames-back : (input body : List ℕ) → length input < 2 ^ 64
-  → chunks_in (length body) body fresh [] 0 131072 (length input) ≡ some (input, [])
-  → decoded (stored_start (length input) ++ body) (length input) ≡ some input
-frames-back input body small same =
+frames-back : (summed : Bool) (input body : List ℕ) → length input < 2 ^ 64
+  → chunks_in (length body) body fresh [] 0 131072 (length input) ≡ some (input, trailer summed input)
+  → decoded (stored_start summed (length input) ++ body) (length input) ≡ some input
+frames-back summed input body small same =
   let size = length input in
-  let text = 192 ∷ (56 ∷ (little_endian 8 size ++ body)) in
+  let text = stored_flags summed ∷ (56 ∷ (little_endian 8 size ++ body)) in
   let whole : frame_in text [] size ≡ some (input, []) =
-        ap (λ it. on_some it (λ header. on_some (chunks_in (length header.1) header.1 fresh [] 0 header.0.0 header.0.2) (λ body. checked header.0 0 body.0 body.1))) (header-back size body small)
-          ∙ ap (λ it. on_some it (λ body. checked (131072, true, size, false) 0 body.0 body.1)) same
-          ∙ checked-back input size refl in
+        ap (λ it. on_some it (λ header. on_some (chunks_in (length header.1) header.1 fresh [] 0 header.0.0 header.0.2) (λ body. checked header.0 0 body.0 body.1))) (header-back summed size body small)
+          ∙ ap (λ it. on_some it (λ body. checked (131072, true, size, summed) 0 body.0 body.1)) same
+          ∙ checked-back summed input in
   let steps = length (181 ∷ (47 ∷ (253 ∷ text))) in
   let all : frames_in (suc steps) (40 ∷ (181 ∷ (47 ∷ (253 ∷ text)))) false [] size ≡ some input =
         ap (λ it. on_some it (λ magic. cond (eqb magic.0 4247762216) (on_some (frame_in magic.1 [] size) (λ after. frames_in steps after.1 true after.0 size))
@@ -84,12 +103,24 @@ frames-back input body small same =
   ap (λ it. on_some it (λ out. cond (eqb (length out) size) (some out) none)) all
     ∙ ap (λ it. cond it (some input) none) (let it : eqb size size ≡ true = grind in it)
 
+pub encode-finish-returns : encode-finish-returns-goal {𝓁}
+encode-finish-returns known =
+  let out = known.args.out.old in
+  let input = known.args.input.now in
+  elim known.if-summed.branch [
+    inl way ↦
+      let appended : known.args.out.new ≡ out ++ way.to_le_bytes.result = grind (auto, way.extend_from_slice.ensures.value) in
+      appended ∙ ap (λ it. out ++ it) (way.to_le_bytes.ensures.value ∙ ap (little_endian 4) way.checksum.ensures.value)
+        ∙ ap (λ it. out ++ trailer it input) (sym way.if-summed.is)
+  | inr way ↦ way.end-out ∙ sym (no-more out) ∙ ap (λ it. out ++ trailer it input) (sym way.if-summed.is)
+  ]
+
 pub encode-stored-loop-rest-init : encode-stored-loop-rest-init-goal {𝓁}
 encode-stored-loop-rest-init known =
-  let start : known.borrow-extend_from_slice.new ≡ (40 ∷ (181 ∷ (47 ∷ (253 ∷ (192 ∷ (56 ∷ [])))))) ++ known.to_le_bytes.result = grind (auto, known.extend_from_slice.ensures.value, known.vec!from_array-out.ensures.value) in
+  let start : known.borrow-extend_from_slice.new ≡ (40 ∷ (181 ∷ (47 ∷ (253 ∷ (stored_flags known.args.summed ∷ (56 ∷ [])))))) ++ known.to_le_bytes.result = grind (auto, known.extend_from_slice.ensures.value, known.vec!from_array-out.ensures.value, known.vec!stored_flags.ensures.value) in
   let bytes : known.to_le_bytes.result ≡ little_endian 8 (length known.args.input.now) = known.to_le_bytes.ensures.value ∙ ap (little_endian 8) known.len.ensures.value in
   ( [], [], refl
-  , start ∙ ap (λ it. 40 ∷ (181 ∷ (47 ∷ (253 ∷ (192 ∷ (56 ∷ it)))))) bytes ∙ sym (no-more (stored_start (length known.args.input.now)))
+  , start ∙ ap (λ it. 40 ∷ (181 ∷ (47 ∷ (253 ∷ (stored_flags known.args.summed ∷ (56 ∷ it)))))) bytes ∙ sym (no-more (stored_start known.args.summed (length known.args.input.now)))
   , (λ steps tail enough. (steps, enough, refl)) )
 
 pub encode-stored-loop-rest-preserved : encode-stored-loop-rest-preserved-goal {𝓁}
@@ -108,7 +139,7 @@ encode-stored-loop-rest-preserved known =
   , input-is ∙ ap (λ it. done ++ it) split ∙ sym (joined done part after)
   , (let last : known.borrow-extend_from_slice-3.new ≡ known.borrow-extend_from_slice-2.new ++ part = grind (auto, known.extend_from_slice-3.ensures.value) in
      let before : known.borrow-extend_from_slice-2.new ≡ known.loop-rest.out ++ (0 ∷ (0 ∷ (16 ∷ []))) = grind (auto, known.extend_from_slice-2.ensures.value) in
-     last ∙ ap (λ it. it ++ part) (before ∙ ap (λ it. it ++ (0 ∷ (0 ∷ (16 ∷ [])))) out-is) ∙ joined (stored_start size ++ body) (0 ∷ (0 ∷ (16 ∷ []))) part ∙ joined (stored_start size) body one)
+     last ∙ ap (λ it. it ++ part) (before ∙ ap (λ it. it ++ (0 ∷ (0 ∷ (16 ∷ [])))) out-is) ∙ joined (stored_start known.args.summed size ++ body) (0 ∷ (0 ∷ (16 ∷ []))) part ∙ joined (stored_start known.args.summed size) body one)
   , (λ steps tail enough.
       let moved = joined body one tail in
       let (less, room, was) = same steps (one ++ tail) (subst (λ it. length it ≤ steps) moved enough) in
@@ -130,14 +161,20 @@ encode-stored-returns known =
   let head-is : head ≡ length rest * 8 + 1 = known.head.is ∙ ap (λ it. it * 8 + 1) known.len-3.ensures.value in
   let whole : size ≡ length done + length rest = ap length input-is ∙ length-append done rest in
   let small : size < 2 ^ 64 = subst (λ it. size < it) known.wide_words.address_space (let doubled = known.ranges.input-length in omega only doubled) in
-  let text : known.borrow-extend_from_slice-5.new ≡ stored_start size ++ (body ++ (front ++ rest)) =
+  let text : known.borrow-extend_from_slice-5.new ≡ stored_start known.args.summed size ++ (body ++ (front ++ rest)) =
         (let last : known.borrow-extend_from_slice-5.new ≡ known.borrow-extend_from_slice-4.new ++ rest = grind (auto, known.extend_from_slice-5.ensures.value) in
          let before : known.borrow-extend_from_slice-4.new ≡ known.loop-rest.out ++ front = grind (auto, known.extend_from_slice-4.ensures.value) in
-         last ∙ ap (λ it. it ++ rest) (before ∙ ap (λ it. it ++ front) out-is) ∙ joined (stored_start size ++ body) front rest ∙ joined (stored_start size) body (front ++ rest)) in
-  let (less, room, was) = same (length (body ++ (front ++ rest))) (front ++ rest) (omega) in
-  let number : number_in 3 (front ++ rest) ≡ some (head, rest ++ []) =
-        number-front front rest 3 head refl (let it : head % 256 + 256 * (head / 256 % 256 + 256 * (head / 65536 + 256 * 0)) ≡ head = omega in it) ∙ ap (λ it. some (head, it)) (sym (no-more rest)) in
-  let chunk : chunk_in (front ++ rest) fresh done 0 131072 size ≡ some ((true, fresh, done ++ rest), []) =
-        raw-chunk (front ++ rest) rest [] head true fresh done size number (omega only head-is) (omega only head-is) (let odd : head % 2 ≡ 1 = omega only head-is in ap (λ it. eqb it 1) odd) few (omega only whole) in
-  let read = was ∙ chunks-step {𝓁} less (front ++ rest) fresh done 0 131072 size true fresh (done ++ rest) [] (omega only room) chunk ∙ ap (λ it. some (it, [])) (sym input-is) in
-  ap (λ it. decoded it size) text ∙ frames-back input (body ++ (front ++ rest)) small read
+         last ∙ ap (λ it. it ++ rest) (before ∙ ap (λ it. it ++ front) out-is) ∙ joined (stored_start known.args.summed size ++ body) front rest ∙ joined (stored_start known.args.summed size) body (front ++ rest)) in
+  let sum = trailer known.args.summed input in
+  let tail = front ++ (rest ++ sum) in
+  let start = stored_start known.args.summed size in
+  let final = known.finish.ensures.value ∙ ap (λ it. it ++ sum) text
+        ∙ joined start (body ++ (front ++ rest)) sum
+        ∙ ap (λ it. start ++ it) (joined body (front ++ rest) sum ∙ ap (λ it. body ++ it) (joined front rest sum)) in
+  let (less, room, was) = same (length (body ++ tail)) tail (omega) in
+  let number : number_in 3 tail ≡ some (head, rest ++ sum) =
+        number-front front (rest ++ sum) 3 head refl (let it : head % 256 + 256 * (head / 256 % 256 + 256 * (head / 65536 + 256 * 0)) ≡ head = omega in it) in
+  let chunk : chunk_in tail fresh done 0 131072 size ≡ some ((true, fresh, done ++ rest), sum) =
+        raw-chunk tail rest sum head true fresh done size number (omega only head-is) (omega only head-is) (let odd : head % 2 ≡ 1 = omega only head-is in ap (λ it. eqb it 1) odd) few (omega only whole) in
+  let read = was ∙ chunks-step {𝓁} less tail fresh done 0 131072 size true fresh (done ++ rest) sum (omega only room) chunk ∙ ap (λ it. some (it, sum)) (sym input-is) in
+  ap (λ it. decoded it size) final ∙ frames-back known.args.summed input (body ++ tail) small read

@@ -108,7 +108,8 @@ def tool_program(data):
 """
     source += """    let mut sink = io::stdout();
     for level in 1..10 {
-        for encoded in [zstd::encode_at(&original, level), lz4::encode_frame_at(&original, level)] {
+        for encoded in [zstd::encode_at(&original, level), lz4::encode_frame_at(&original, level),
+                        zstd::encode_at_with_checksum(&original, level)] {
             sink.write_all(&(encoded.len() as u32).to_le_bytes()).unwrap();
             sink.write_all(&encoded).unwrap();
         }
@@ -217,6 +218,7 @@ def main():
         app.write_text(tool_program(data))
         result = subprocess.check_output([ROOT / "run", app])
     print("ok lz4 and zstd files at", sum(map(len, TOOLS.values())), "settings, without a known size")
+    reference = subprocess.check_output(["zstd", "-q", "--check", "-c"], input=data)
     sizes = {"zstd": [], "lz4": []}
     for level in range(1, 10):
         for tool in sizes:
@@ -225,6 +227,13 @@ def main():
             if subprocess.check_output([tool, "-q", "-d", "-c"], input=frame) != data:
                 raise ValueError(f"{tool} level {level} changed the original bytes")
             sizes[tool].append(size)
+        size, = struct.unpack("<I", result[:4])
+        frame, result = result[4:4 + size], result[4 + size:]
+        if len(frame) != size or not frame[4] & 4 or frame[-4:] != reference[-4:]:
+            raise ValueError(f"Wrong Zstandard content checksum at level {level}")
+        if subprocess.check_output(["zstd", "-q", "-d", "-c"], input=frame) != data:
+            raise ValueError(f"Checksummed Zstandard level {level} changed the original bytes")
+    print("ok checksummed levels 1 to 9, read by zstd and compared to zstd --check")
     if result:
         raise ValueError("Unexpected trailing output")
     for tool, found in sizes.items():

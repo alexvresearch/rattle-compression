@@ -1,0 +1,13 @@
+// Write a sensor log with a content checksum and check it on receipt.
+use compression::zstd;
+
+fn main() {
+    let log = b"Oslo,18\nLima,21\n";
+    let mut packed = zstd::encode_with_checksum(log);
+    assert_eq!(zstd::decode_within(&packed, 4096).unwrap(), log);
+
+    let last = packed.len() - 1;
+    packed[last] ^= 1;
+    assert!(zstd::decode_within(&packed, 4096).is_none());
+    println!("Rejected the damaged frame");
+}

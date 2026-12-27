@@ -33,6 +33,15 @@ and can't fail, except as noted for Snappy.
 - `zstd` refuses files with a window above 512 MiB.
 - Only the last 32 KiB of a `zlib` or `raw` dictionary are of use. Reading needs the same one.
 
+## Zstandard content checksums (unreleased on main)
+
+Use `zstd::encode_with_checksum(input)` for level 3 or
+`zstd::encode_at_with_checksum(input, level)` for levels 1 to 9. Each frame
+ends with the low 32 bits of XXH64 of its uncompressed bytes, in little-endian
+order. Both readers check the value when present and return `None` for a
+missing or incorrect trailer on a flagged frame. The original `encode` and
+`encode_at` still omit the checksum. See the [working example](examples/zstd_checksum.rt).
+
 ## Checksums
 
 | Call | Used by |

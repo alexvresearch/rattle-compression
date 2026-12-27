@@ -5,6 +5,7 @@
 use crate::MAX_BLOCK;
 use crate::bits::{log2, power};
 use crate::decode::decode;
+use crate::checksum::checksum;
 use crate::fit::{fitted, weight, Codes, Coder};
 use crate::fse::Fse;
 use crate::out::Bits;
@@ -386,56 +387,73 @@ fn block(out: &mut Vec<u8>, places: &mut Places, input: &[u8], start: usize, end
 }
 
 /// The start of a frame that says how large its content is.
-fn header(out: &mut Vec<u8>, size: usize, window: usize)
+fn header(out: &mut Vec<u8>, size: usize, window: usize, summed: bool)
     requires { window ≤ 31 }
     ensures { specs.Follows 6 out.old out.new }
 {
     number(out, 0xfd2f_b528, 4);
+    let flag = if summed { 4u8 } else { 0 };
     if size <= power(window) || size < 256 {
-        if size < 256 { out.push(0x20); number(out, size, 1); }
-        else if size < 65792 { out.push(0x60); number(out, size - 256, 2); }
-        else if size <= 0xffff_ffff { out.push(0xa0); number(out, size, 4); }
-        else { out.push(0xe0); number(out, size, 8); }
+        if size < 256 { out.push(0x20 | flag); number(out, size, 1); }
+        else if size < 65792 { out.push(0x60 | flag); number(out, size - 256, 2); }
+        else if size <= 0xffff_ffff { out.push(0xa0 | flag); number(out, size, 4); }
+        else { out.push(0xe0 | flag); number(out, size, 8); }
         return;
     }
-    if size < 65792 { out.push(0x40); } else if size <= 0xffff_ffff { out.push(0x80); } else { out.push(0xc0); }
+    if size < 65792 { out.push(0x40 | flag); } else if size <= 0xffff_ffff { out.push(0x80 | flag); } else { out.push(0xc0 | flag); }
     out.push((window.saturating_sub(10) * 8) as u8);
     if size < 65792 { number(out, size - 256, 2); } else if size <= 0xffff_ffff { number(out, size, 4); } else { number(out, size, 8); }
 }
 
-fn frame(out: &mut Vec<u8>, input: &[u8], level: u32) -> Option<()>
+/// Each frame covers only its own uncompressed bytes.
+fn finish(out: &mut Vec<u8>, input: &[u8], summed: bool)
+    ensures { out.new ≡ out.old ++ specs.trailer summed input.now }
+{
+    if summed { out.extend_from_slice(&checksum(input).to_le_bytes()); }
+}
+
+fn frame(out: &mut Vec<u8>, input: &[u8], level: u32, summed: bool) -> Option<()>
     ensures { result ≡ Some tt → specs.Follows 9 out.old out.new }
 {
     let mut places = Places::new(input.len(), level);
-    header(out, input.len(), places.window);
+    header(out, input.len(), places.window, summed);
     let mut start = 0usize;
     loop {
         let end = start.saturating_add(MAX_BLOCK).min(input.len());
         block(out, &mut places, input, start, end)?;
-        if end == input.len() { return Some(()); }
+        if end == input.len() {
+            finish(out, input, summed);
+            return Some(());
+        }
         start = end;
     }
 }
 
 /// One frame for each gigabyte.
-fn packed(input: &[u8], level: u32) -> Option<Vec<u8>>
+fn packed(input: &[u8], level: u32, summed: bool) -> Option<Vec<u8>>
     ensures { (it : _) → result ≡ Some it → 9 ≤ length it }
 {
     let mut out = Vec::new();
     let mut rest = input;
     loop {
         let (part, after) = rest.split_at(rest.len().min(0x4000_0000));
-        frame(&mut out, part, level)?;
+        frame(&mut out, part, level, summed)?;
         if after.is_empty() { return Some(out); }
         rest = after;
     }
 }
 
+fn stored_flags(summed: bool) -> u8
+    ensures { result ≡ specs.stored_flags summed }
+{
+    if summed { 0xc4 } else { 0xc0 }
+}
+
 /// One frame of stored blocks.
-fn stored(input: &[u8]) -> Vec<u8>
+fn stored(input: &[u8], summed: bool) -> Vec<u8>
     ensures { specs.decoded result (length input.now) ≡ Some input.now }
 {
-    let mut out = vec![0x28, 0xb5, 0x2f, 0xfd, 0xc0, 0x38];
+    let mut out = vec![0x28, 0xb5, 0x2f, 0xfd, stored_flags(summed), 0x38];
     out.extend_from_slice(&(input.len() as u64).to_le_bytes());
     let mut rest = input;
     while rest.len() > MAX_BLOCK {
@@ -447,7 +465,19 @@ fn stored(input: &[u8]) -> Vec<u8>
     let head = rest.len() * 8 + 1;
     out.extend_from_slice(&[(head % 256) as u8, (head / 256 % 256) as u8, (head / 65536) as u8]);
     out.extend_from_slice(rest);
+    finish(&mut out, input, summed);
     out
+}
+
+fn write(input: &[u8], level: u32, summed: bool) -> Vec<u8>
+    ensures { specs.decoded result (length input.now) ≡ Some input.now }
+{
+    if let Some(out) = packed(input, level, summed) {
+        if let Some(back) = decode(&out, input.len()) {
+            if back[..] == *input { return out; }
+        }
+    }
+    stored(input, summed)
 }
 
 /// Zstandard frames that hold the input. The level goes from 1, the fastest,
@@ -455,12 +485,7 @@ fn stored(input: &[u8]) -> Vec<u8>
 pub fn encode_at(input: &[u8], level: u32) -> Vec<u8>
     ensures { specs.decoded result (length input.now) ≡ Some input.now }
 {
-    if let Some(out) = packed(input, level) {
-        if let Some(back) = decode(&out, input.len()) {
-            if back[..] == *input { return out; }
-        }
-    }
-    stored(input)
+    write(input, level, false)
 }
 
 /// Level 3.
@@ -468,4 +493,18 @@ pub fn encode(input: &[u8]) -> Vec<u8>
     ensures { specs.decoded result (length input.now) ≡ Some input.now }
 {
     encode_at(input, 3)
+}
+
+/// Zstandard at the requested level with a content checksum on each frame.
+pub fn encode_at_with_checksum(input: &[u8], level: u32) -> Vec<u8>
+    ensures { specs.decoded result (length input.now) ≡ Some input.now }
+{
+    write(input, level, true)
+}
+
+/// Level 3 with a content checksum on each frame.
+pub fn encode_with_checksum(input: &[u8]) -> Vec<u8>
+    ensures { specs.decoded result (length input.now) ≡ Some input.now }
+{
+    encode_at_with_checksum(input, 3)
 }

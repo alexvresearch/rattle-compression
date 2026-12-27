@@ -207,7 +207,7 @@ sequences-sequences = record {
 
 abbrev pub encode-stored : goal.encode-stored-given {0}
 encode-stored = record {
-  loop-rest = λ now. (done : List ℕ) × (body : List ℕ) × (now.input.now ≡ done ++ now.rest.now) × (now.out ≡ specs.stored_start (length now.input.now) ++ body)
+  loop-rest = λ now. (done : List ℕ) × (body : List ℕ) × (now.input.now ≡ done ++ now.rest.now) × (now.out ≡ specs.stored_start now.args.summed (length now.input.now) ++ body)
     × ((steps : ℕ) (tail : List ℕ) → length (body ++ tail) ≤ steps → (less : ℕ) × (length tail ≤ less)
       × (specs.chunks_in steps (body ++ tail) specs.fresh [] 0 131072 (length now.input.now) ≡ specs.chunks_in less tail specs.fresh done 0 131072 (length now.input.now)));
   loop-rest-measure = λ now. length now.rest;

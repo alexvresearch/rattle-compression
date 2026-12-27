@@ -3,6 +3,7 @@ from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from Rattle.compression_zstd.types use out-Bits
 from RattleGenerated.Prelude use ⊤
 from native.List use length
+from std.Bool use Bool, cond
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
@@ -48,5 +49,11 @@ Wrote old new before after fields = Fit fields × ((more : List ℕ) × (after �
   × ((rest : ℕ) → written more new.word new.used rest ≡ old.word + 2 ^ old.used * number_with fields rest))
 
 -- What stored frames start with: the magic number, the flags for a size of eight bytes, a window of 128 KiB and the size.
-abbrev pub stored_start : (size : ℕ) → List ℕ
-stored_start size = 40 ∷ (181 ∷ (47 ∷ (253 ∷ (192 ∷ (56 ∷ little_endian 8 size)))))
+abbrev pub stored_flags : Bool → ℕ
+stored_flags summed = cond summed 196 192
+
+abbrev pub stored_start : Bool → (size : ℕ) → List ℕ
+stored_start summed size = 40 ∷ (181 ∷ (47 ∷ (253 ∷ (stored_flags summed ∷ (56 ∷ little_endian 8 size)))))
+
+abbrev pub trailer : Bool → List ℕ → List ℕ
+trailer summed input = cond summed (little_endian 4 (xxh64_low input)) []
