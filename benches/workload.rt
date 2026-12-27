@@ -1,0 +1,24 @@
+//! Archive one batch of gateway logs and recover all records.
+use compression::zlib;
+use std::{fs, time::Instant};
+
+fn archive(data: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let packed = zlib::encode_at(data, 6);
+    let restored = zlib::decode(&packed, data.len()).unwrap();
+    (packed, restored)
+}
+
+fn main() {
+    let data = fs::read("gateway.ndjson").unwrap();
+    {
+        let (_, restored) = archive(&data);
+        assert_eq!(restored, data);
+    }
+    let start = Instant::now();
+    let (packed, restored) = archive(&data);
+    let elapsed = start.elapsed().as_nanos();
+    println!("{elapsed}");
+    println!("{} {}", packed.len(), restored.len());
+    fs::write("gateway.zlib", &packed).unwrap();
+    fs::write("restored.ndjson", &restored).unwrap();
+}

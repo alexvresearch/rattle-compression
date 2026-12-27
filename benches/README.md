@@ -1,5 +1,7 @@
 # Benchmarks
 
+[Archive and recover a gateway log batch with Rattle and Python zlib](workload.md)
+
 Four million bytes of lines like `17,Oslo,804`, on one core. Lower is better.
 
 | Format | Size | Write | Read |

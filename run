@@ -14,8 +14,10 @@ compile() {
     COPYFILE_DISABLE=1 tar -cf - src compression_* -C "$main" main.rt |
         with_rattle sh -ec '
             tar --no-same-owner --warning=no-unknown-keyword -xf -
+            mode=$1
             set -- build --unproved --table-space 16777216 --crate-name app --output "$PWD/app" \
                 --library-crates core,os,access,heap,global,alloc,std
+            if [ "$mode" = build-workload ]; then set -- "$@" -O3; fi
             for dep in core os access heap global alloc std; do
                 set -- "$@" "$dep=$RATTLE_HOME/lib/std/$dep/$dep.rti"
             done
@@ -26,8 +28,9 @@ compile() {
             rattle "$@" "compression_pages=$PWD/compression_pages/src/lib.rt,core,os,std,$parts" \
                 "compression=$PWD/src/lib.rt,core,os,std,$parts,compression_pages" \
                 "app=$PWD/main.rt,core,os,std,compression" >&2
+            if [ "$mode" = build-workload ]; then exec cat "$PWD/app"; fi
             exec timeout -k 3s 300s "$PWD/app"
-        '
+        ' sh "${2-run}"
     rm -rf "$main"
 }
 
@@ -49,11 +52,12 @@ prove() {
 }
 
 case "${1-example}" in
+    build-workload) compile benches/workload.rt build-workload ;;
     example) compile examples/quickstart.rt ;;
     test) for file in tests/*.rt; do compile "$file"; done ;;
     interop) exec python3 tests/interop.py ;;
     prove) prove ;;
     check) ./run test; for file in examples/*.rt; do ./run "$file"; done; exec ./run prove ;;
     *.rt) compile "$1" ;;
-    *) echo "usage: ./run [example|test|interop|prove|check|path/to/program.rt]" >&2; exit 2 ;;
+    *) echo "usage: ./run [example|test|interop|prove|check|build-workload|path/to/program.rt]" >&2; exit 2 ;;
 esac
