@@ -331,3 +331,31 @@ inflate-inflate-loop-last-preserved known =
   let smaller = block_step-left limit start known.loop-last.out known.in_ok-kind.field-0 (ahead known.borrow-number-2.new) after goes in
   ( known.block.ensures.room, (less, omega (shorter, smaller), same ∙ step ∙ ap (λ it. on_some it (Finish less limit start last)) goes
     ∙ ap (λ it. cond it (blocks_from less limit start after.0 after.1) (some after)) (let it : eqb last 0 ≡ true = grind only known.if-last-ne0.is in it)) )
+
+-- ---- Every loop ends, since each round reads a bit or more
+
+pub inflate-symbols-loop-symbol-smaller : needs.inflate-symbols-loop-symbol-smaller-goal {𝓁}
+inflate-symbols-loop-symbol-smaller known =
+  let limit = known.args.limit in let start = known.args.start in let distances = distances_now known.args.distances.now in
+  let symbol = known.in_ok-symbol.field-0 in let rest = ahead known.borrow-symbol.new in let out = known.loop-symbol.out in
+  let one = symbol-less (rows_now known.args.literals.now) 0 (ahead known.loop-symbol.bits) (symbol, rest) (grind auto) in
+  let goes : symbol_step limit start distances out symbol rest ≡ some (known.if-symbol-lt256.out, ahead known.if-symbol-lt256.bits) = elim known.if-symbol-lt256.branch [ inl way ↦ grind auto | inr way ↦ grind auto ] in
+  let two = symbol_step-left limit start distances out symbol rest (known.if-symbol-lt256.out, ahead known.if-symbol-lt256.bits) goes in omega only (one, two)
+
+pub inflate-widths-loop-made-smaller : needs.inflate-widths-loop-made-smaller-goal {𝓁}
+inflate-widths-loop-made-smaller known =
+  let made = known.loop-made.made in let run = known.in_ok-width.field-0 in let rest = ahead known.borrow-width_run.new in
+  let has : known.deref.result.now ≡ made = grind auto in
+  let goes : width_run known.in_ok-symbol.field-0 made (ahead known.borrow-symbol.new) ≡ some (run, rest) =
+        ap (λ it. width_run known.in_ok-symbol.field-0 it (ahead known.borrow-symbol.new)) (sym has) ∙ sym known.width_run-width.ensures.run ∙ grind only known.in_ok-width.is in
+  let one = symbol-less (rows_now known.args.codes.now) 0 (ahead known.loop-made.bits) (known.in_ok-symbol.field-0, ahead known.borrow-symbol.new) (grind auto) in
+  let two = run-left known.in_ok-symbol.field-0 made (ahead known.borrow-symbol.new) (run, rest) goes in omega only (one, two)
+
+pub inflate-inflate-loop-last-smaller : needs.inflate-inflate-loop-last-smaller-goal {𝓁}
+inflate-inflate-loop-last-smaller known =
+  let start = known.args.start in let limit = known.args.limit in let kind = known.in_ok-kind.field-0 in
+  let after : List ℕ × List ℕ = (known.borrow-block.new, ahead known.borrow-block-2.new) in
+  let one = bits-less 1 (ahead known.loop-last.bits) (known.in_ok-last.field-0, ahead known.borrow-number.new) (grind auto) in
+  let two = bits-less 2 (ahead known.borrow-number.new) (kind, ahead known.borrow-number-2.new) (grind auto) in
+  let goes : block_step limit start known.loop-last.out kind (ahead known.borrow-number-2.new) ≡ some after = grind auto in
+  let three = block_step-left limit start known.loop-last.out kind (ahead known.borrow-number-2.new) after goes in omega only (one, two, three)

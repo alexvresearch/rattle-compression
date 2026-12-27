@@ -4,7 +4,7 @@ mod Frames {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Numbers.Bits use little_endian
-from Rattle.lz4.crate.needs use decode-chunk-returns-clause-more-goal, decode-frame-loop-src-preserved-goal, decode-header-returns-clause-read-goal, encode-chunk-returns-goal, encode-encode_frame-loop-pos-preserved-goal, encode-encode_frame-returns-goal
+from Rattle.lz4.crate.needs use decode-chunk-returns-clause-more-goal, decode-frame-loop-src-preserved-goal, decode-header-returns-clause-read-goal, encode-chunk-returns-goal, encode-frame-loop-pos-preserved-goal, encode-frame-returns-goal
 from Rattle.lz4.crate.proofs.Blocks {𝓁} use cut, joined, long-drop, no-more, opens, take-all, take-on
 from Rattle.lz4.crate.proofs.Reading {𝓁} use copied-long
 from Rattle.lz4.crate.proofs.Steps {𝓁} use chunk-step
@@ -223,7 +223,7 @@ some-bytes block after (pieces, literals, low, _, block-is, _, _, _) =
 pub encode-chunk-returns : encode-chunk-returns-goal {𝓁}
 encode-chunk-returns known =
   let block = known.args.block.now in
-  let packed = known.encode_block-packed.result in
+  let packed = known.encode_block_at-packed.result in
   let (least, most) = known.requires.size in
   elim known.if-len-len.branch [
     inl way ↦
@@ -233,7 +233,7 @@ encode-chunk-returns known =
       let second : known.args.out.new ≡ way.borrow-extend_from_slice.new ++ packed = grind (auto, way.extend_from_slice-then-len-len.ensures.value, way.deref.ensures.value) in
       ( false, packed
       , second ∙ ap (λ it. it ++ packed) first ∙ joined known.args.out.old way.to_le_bytes.result packed ∙ (λ i. known.args.out.old ++ (sym tag i ++ sym (no-more packed) i))
-      , (λ before. (inr (some-bytes packed block known.encode_block-packed.ensures.value), omega (shorter, most), (let it = length-append before block in omega (it, most)), block-after before packed block known.encode_block-packed.ensures.value)) )
+      , (λ before. (inr (some-bytes packed block known.encode_block_at-packed.ensures.value), omega (shorter, most), (let it = length-append before block in omega (it, most)), block-after before packed block known.encode_block_at-packed.ensures.value)) )
   | inr way ↦
       let tag : little_endian 4 (length block + 2147483648) ≡ way.to_le_bytes-else-len-len.result = sym (way.to_le_bytes-else-len-len.ensures.value ∙ ap (λ n. little_endian 4 (n + 2147483648)) way.len-else-len-len.ensures.value) in
       let first : way.borrow-extend_from_slice-else-len-len.new ≡ known.args.out.old ++ way.to_le_bytes-else-len-len.result = grind (auto, way.extend_from_slice-else-len-len.ensures.value) in
@@ -243,14 +243,14 @@ encode-chunk-returns known =
       , (λ before. (inl refl, most, (let it = length-append before block in omega (it, most)), refl)) )
   ]
 
-pub encode-encode_frame-loop-pos-preserved : encode-encode_frame-loop-pos-preserved-goal {𝓁}
-encode-encode_frame-loop-pos-preserved known =
+pub encode-frame-loop-pos-preserved : encode-frame-loop-pos-preserved-goal {𝓁}
+encode-frame-loop-pos-preserved known =
   let input = known.args.input.now in
   let (inside, (chunks, out-is, good, read)) = known.loop-pos.invariant in
   let pos = known.loop-pos.pos in
   let end = known.end.result in
   let block = known.index.result.now in
-  let header = header_bytes 108 64 (length input) in
+  let header = header_bytes 108 known.args.code (length input) in
   let step : known.min.result ≤ length input - pos = grind only (known.min.ensures.value, known.len-3.ensures.value) in
   let slice : block ≡ take (end - pos) (drop pos input) = grind (auto, known.index.ensures.value, cut input pos end (omega (known.end.is))) in
   let (stored, body, added, good-one) = known.chunk.ensures.value in
@@ -259,7 +259,7 @@ encode-encode_frame-loop-pos-preserved known =
   ( omega (known.end.is, step, inside)
   , ( chunks ++ [ chunk ]
     , added ∙ ap (λ it. it ++ chunk_bytes false chunk) out-is ∙ joined header (chunks_bytes false chunks) (chunk_bytes false chunk) ∙ ap (λ it. header ++ it) (sym (chunks-more false chunks chunk))
-    , good-more true 65536 [] chunks chunk good (subst (λ it. GoodChunk true 65536 it chunk) (sym read) (good-one (take pos input)))
+    , good-more true known.args.max [] chunks chunk good (subst (λ it. GoodChunk true known.args.max it chunk) (sym read) (good-one (take pos input)))
     , end-more [] chunks chunk ∙ next ) )
 
 take-past : (list : List ℕ) (n : ℕ) → length list ≤ n → take n list ≡ list
@@ -268,18 +268,18 @@ take-past [] (suc _) _ = refl
 take-past (_ ∷ _) zero is = absurd (omega is)
 take-past (x ∷ rest) (suc n) is = ap (λ it. x ∷ it) (take-past rest n (omega is))
 
-pub encode-encode_frame-returns : encode-encode_frame-returns-goal {𝓁}
-encode-encode_frame-returns known =
+pub encode-frame-returns : encode-frame-returns-goal {𝓁}
+encode-frame-returns known =
   let input = known.args.input.now in
   let (_, (chunks, out-is, good, read)) = known.loop-pos.invariant in
-  let header = header_bytes 108 64 (length input) in
+  let header = header_bytes 108 known.args.code (length input) in
   let zeros = little_endian 4 0 in
   let sum = little_endian 4 (xxh32 input) in
   let first : known.borrow-extend_from_slice.new ≡ known.loop-pos.out ++ zeros = grind (auto, known.extend_from_slice.ensures.value, known.to_le_bytes.ensures.value) in
   let last : known.to_le_bytes-2.result ≡ sum = known.to_le_bytes-2.ensures.value ∙ ap (little_endian 4) known.checksum.ensures.value in
   let second : known.borrow-extend_from_slice-2.new ≡ known.borrow-extend_from_slice.new ++ known.to_le_bytes-2.result = grind (auto, known.extend_from_slice-2.ensures.value) in
   let done : length input ≤ known.loop-pos.pos = subst (λ n. n ≤ known.loop-pos.pos) known.len-2.ensures.value known.loop-pos-test.is in
-  ( 108, 64, 65536, chunks, (refl, refl), refl
+  ( 108, known.args.code, known.args.max, chunks, (refl, refl), known.requires.max
   , second ∙ (λ i. first i ++ last i) ∙ joined known.loop-pos.out zeros sum ∙ ap (λ it. it ++ (zeros ++ sum)) out-is ∙ joined header (chunks_bytes false chunks) (zeros ++ sum)
   , good
   , sym (read ∙ take-past input known.loop-pos.pos done) )

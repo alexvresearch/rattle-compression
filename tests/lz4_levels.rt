@@ -1,0 +1,68 @@
+use compression::lz4::{decode_block, decode_frame, encode_block_at, encode_frame_at};
+
+fn noise(len: usize, kinds: u32, seed: u32) -> Vec<u8> {
+    let mut state = seed;
+    let mut out = Vec::new();
+    while out.len() < len {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        out.push((state / 0x1_0000 % kinds) as u8);
+    }
+    out
+}
+
+/// Every byte occurs, but some far more often than others.
+fn uneven(len: usize, high: u32) -> Vec<u8> {
+    let mut state = 3u32;
+    let mut out = Vec::new();
+    while out.len() < len {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let n = state / 0x1_0000;
+        let shift = (n % 9) as u32;
+        out.push((n / 16 % 256 >> shift) as u8 ^ high as u8);
+    }
+    out
+}
+
+fn text(len: usize) -> Vec<u8> {
+    let mut state = 1u32;
+    let mut out = Vec::new();
+    let words = ["Oslo", "Lima", "Quito", "north", "south", "42", ", ", "\n", "\u{e5}\u{f8}"];
+    while out.len() < len {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        out.extend_from_slice(words[(state / 0x1_0000 % 9) as usize].as_bytes());
+    }
+    out.truncate(len);
+    out
+}
+
+fn check(name: &str, input: &[u8]) {
+    for level in 0..11 {
+        let block = encode_block_at(input, level);
+        assert_eq!(decode_block(&block, input.len()).as_deref(), Some(input), "{name} {} {level}", input.len());
+        let frame = encode_frame_at(input, level);
+        assert_eq!(decode_frame(&frame, input.len()).as_deref(), Some(input), "{name} {} {level}", input.len());
+        assert!(frame.len() <= input.len() + 23 + 4 * (input.len() / 65536 + 1), "{name} {} {level}", input.len());
+    }
+}
+
+fn main() {
+    for len in 0..70 {
+        for kinds in [1, 2, 3, 20, 256] { check("noise", &noise(len, kinds, 5)); }
+        check("text", &text(len));
+    }
+    for len in [255, 256, 257, 300, 700, 1023, 1024, 1025, 5_000, 16_384, 65_535, 65_792, 131_071, 131_072, 131_073, 300_000] {
+        for kinds in [1, 2, 3, 5, 20, 100, 130, 256] { check("noise", &noise(len, kinds, 9)); }
+        for high in [0, 128, 255] { check("uneven", &uneven(len, high)); }
+        check("text", &text(len));
+    }
+    // Copies from the farthest places, and across blocks.
+    let mut far = noise(400_000, 256, 1);
+    far.extend_from_within(1..150_000);
+    far.extend_from_slice(&[7; 200_000]);
+    far.extend_from_within(300_000..500_000);
+    check("far", &far);
+    let same = text(200_000);
+    let sizes: Vec<usize> = (1..10).map(|level| encode_frame_at(&same, level).len()).collect();
+    assert!(sizes[8] < sizes[4] && sizes[4] < sizes[1] && sizes[1] < sizes[0], "{sizes:?}");
+    println!("ok LZ4 at every level");
+}

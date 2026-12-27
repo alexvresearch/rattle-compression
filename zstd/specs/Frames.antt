@@ -73,9 +73,9 @@ frames_in (suc steps) (first ∷ more) found out expected = on_some (number_in 4
   cond (eqb magic.0 4247762216) (on_some (frame_in magic.1 out expected) (λ after. frames_in steps after.1 true after.0 expected))
     (cond (eqb (magic.0 / 16) 25481893) (on_some (number_in 4 magic.1) (λ size. on_some (taken size.0 size.1) (λ it. frames_in steps it.1 found out expected))) none))
 
--- What the bytes stand for, if they are whole frames with at most `limit` bytes of content, and never more than 512 MiB.
+-- What the bytes stand for, if they are whole frames with at most `limit` bytes of content.
 abbrev pub decoded_within : List ℕ → (limit : ℕ) → Option (List ℕ)
-decoded_within input limit = frames_in (length input) input false [] (min limit 536870912)
+decoded_within input limit = frames_in (length input) input false [] limit
 
 -- The same with exactly `expected` bytes.
 abbrev pub decoded : List ℕ → (expected : ℕ) → Option (List ℕ)

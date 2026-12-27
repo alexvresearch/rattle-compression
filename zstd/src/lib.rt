@@ -2,18 +2,21 @@
 
 #![targets("x86_64-linux")]
 #![never_panics]
+#![total]
 
 mod bits;
 mod checksum;
 mod decode;
 mod encode;
+mod fit;
 mod fse;
 mod huffman;
+mod out;
+mod search;
 mod sequences;
-mod symbols;
 
 pub use decode::{decode, decode_within};
-pub use encode::encode;
+pub use encode::{encode, encode_at};
 
 const MAGIC: usize = 0xfd2f_b528;
 const MAX_BLOCK: usize = 128 * 1024;

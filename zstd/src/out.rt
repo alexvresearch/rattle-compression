@@ -1,0 +1,59 @@
+//! Bits on their way out.
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from std.List use [], ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+#[inline(always)]
+fn lowest(value: u32, width: u32) -> u32
+    requires short { width < 32 }
+    ensures { result ≡ value % 2 ^ width }
+{
+    value & ((1 << width) - 1)
+}
+
+/// Bits that don't fill a byte yet. Fields fill each byte from its lowest bit.
+#[derive(Drop)]
+pub(crate) struct Bits {
+    word: u32,
+    used: u32,
+    ghost partial: { used < 8 },
+    ghost small: { word < 2 ^ used },
+}
+
+impl Bits {
+    pub(crate) fn new() -> Bits
+        ensures { (result.word ≡ 0) × (result.used ≡ 0) }
+    {
+        Bits { word: 0, used: 0 }
+    }
+
+    /// Add the lowest `width` bits of `value`.
+    #[inline]
+    pub(crate) fn low(&mut self, out: &mut Vec<u8>, value: u32, width: u32)
+        requires short { width ≤ 17 }
+        ensures { specs.Wrote self.old self.new out.old out.new [ (width, value % 2 ^ width) ] }
+    {
+        let mut all = self.word + (lowest(value, width) << self.used);
+        let mut left = self.used + width;
+        while left >= 8 {
+            out.push((all % 256) as u8);
+            all /= 256;
+            left -= 8;
+        }
+        self.word = all;
+        self.used = left;
+    }
+
+    /// Follow the last field with a set bit.
+    pub(crate) fn finish(self, out: &mut Vec<u8>)
+        ensures { out.new ≡ out.old ++ [ self.word + 2 ^ self.used ] }
+    {
+        out.push((self.word + (1 << self.used)) as u8);
+    }
+
+    /// Fill the last byte with zeros.
+    pub(crate) fn end(self, out: &mut Vec<u8>) {
+        if self.used > 0 { out.push(self.word as u8); }
+    }
+}

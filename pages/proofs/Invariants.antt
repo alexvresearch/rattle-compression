@@ -11,12 +11,14 @@ from std.Path use ◌≡◌
 abbrev pub in_range : goal.in_range-given {0}
 in_range = record {
   loop-rest = λ now. specs.in_range now.max_level now.levels.now ≡ specs.in_range now.max_level now.rest.now;
+  loop-rest-measure = λ now. length now.rest;
 }
 
 abbrev pub present : goal.present-given {0}
 present = record {
   loop-rest = λ now. (now.n + length now.rest.now ≤ length now.levels.now)
     × (now.n + specs.present now.rest.now ≡ specs.present now.levels.now);
+  loop-rest-measure = λ now. length now.rest;
 }
 
 abbrev pub required_i32 : goal.required_i32-given {0}
@@ -25,6 +27,7 @@ required_i32 = record {
     × (specs.null_count now.rows ≡ 0)
     × (length now.bytes.now ≡ 4 * now.left)
     × (specs.required_i32 now.count now.input.now [] ≡ specs.required_i32 now.left now.bytes.now now.rows);
+  loop-left-measure = λ now. now.left;
 }
 
 abbrev pub optional_i32 : goal.optional_i32-given {0}
@@ -33,6 +36,7 @@ optional_i32 = record {
     × (specs.null_count now.rows + specs.present now.levels.now ≡ length now.rows + specs.present now.rest.now)
     × (length now.bytes.now ≡ 4 * specs.present now.rest.now)
     × (specs.optional_i32 now.levels.now now.input.now [] ≡ specs.optional_i32 now.rest.now now.bytes.now now.rows);
+  loop-rest-measure = λ now. length now.rest;
 }
 
 abbrev pub byte_rows : goal.byte_rows-given {0}
@@ -42,4 +46,5 @@ byte_rows = record {
     × (specs.null_count now.rows + length now.rest.now + specs.present now.levels.now
       ≡ length now.levels.now + specs.present now.rest.now)
     × (specs.byte_rows now.count now.levels.now now.input.now [] ≡ specs.byte_rows now.left now.rest.now now.bytes.now now.rows);
+  loop-left-measure = λ now. now.left;
 }

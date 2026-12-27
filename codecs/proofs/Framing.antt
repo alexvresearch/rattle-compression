@@ -297,3 +297,7 @@ snappy_frames-encode-returns known =
   let ends : known.loop-rest.rest.now ≡ [] = grind auto in
   let done-is : done ≡ known.args.input.now = sym (input-is ∙ ap (λ it. done ++ it) ends ∙ no-more done) in
   ap (λ it. cond (eqb it 255) (chunks_from (length out) limit [] out) none) start ∙ ap (λ it. chunks_from (length it) limit [] it) (sym (no-more out)) ∙ reads limit [] omega ∙ ap some done-is
+
+pub snappy_frames-decode_within-loop-cursor-smaller : needs.snappy_frames-decode_within-loop-cursor-smaller-goal {𝓁}
+snappy_frames-decode_within-loop-cursor-smaller known =
+  let less = chunk-less known.loop-cursor.cursor.rest.now ((known.in_ok-kind.field-0.0, known.in_ok-kind.field-0.1.now), known.borrow-chunk.new.rest.now) (grind auto) in omega only less

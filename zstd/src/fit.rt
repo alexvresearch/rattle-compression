@@ -1,0 +1,431 @@
+//! Tables that fit the data: Huffman codes for literals, and counts for the
+//! tables of section 4.1. Any choice is allowed here. The reader checks them.
+
+use crate::bits::{log2, power};
+use crate::fse::Fse;
+use crate::out::Bits;
+
+ghost { from Prim.Native.Nat use min };
+ghost { from std.Path use ◌≡◌ };
+
+/// The longest Huffman code.
+const DEEPEST: usize = 11;
+
+/// 256 times the logarithm to base two, roughly.
+pub(crate) fn weight(n: u32) -> usize {
+    if n == 0 { return 0; }
+    let whole = log2(n as usize);
+    256 * whole + (n as usize * 256 >> whole) - 256
+}
+
+/// As much as fits.
+pub(crate) fn small(n: usize) -> u32
+    ensures { result ≡ min n 4294967295 }
+{
+    n.min(0xffff_ffff) as u32
+}
+
+fn at(list: &[u32], i: usize) -> u32 {
+    match list.get(i) { Some(it) => *it, None => 0 }
+}
+
+fn put(list: &mut Vec<u32>, i: usize, value: u32) {
+    if let Some(it) = list.get_mut(i) { *it = value; }
+}
+
+/// The symbols that occur, the rarest first.
+fn order(counts: &[u32]) -> Vec<u32> {
+    let mut order: Vec<u32> = Vec::new();
+    let mut symbol = 0usize;
+    while symbol < counts.len() {
+        if at(counts, symbol) != 0 {
+            order.push(small(symbol));
+            let mut i = order.len() - 1;
+            while i > 0 && at(counts, at(&order, i - 1) as usize) > at(counts, symbol) {
+                let before = at(&order, i - 1);
+                put(&mut order, i, before);
+                i -= 1;
+            }
+            put(&mut order, i, small(symbol));
+        }
+        symbol += 1;
+    }
+    order
+}
+
+/// How deep each of these counts lies in a tree that joins the two rarest
+/// again and again.
+fn depths(sums: Vec<u32>) -> Vec<u32> {
+    let mut sums = sums;
+    let leaves = sums.len();
+    let mut parents = vec![0u32; leaves];
+    let mut leaf = 0usize;
+    let mut inner = leaves;
+    // Each round joins two and adds one.
+    let mut rounds = leaves.saturating_sub(1);
+    while rounds > 0 {
+        let mut sum = 0u32;
+        let mut picked = 0usize;
+        while picked < 2 {
+            let i = if inner >= sums.len() || leaf < leaves && at(&sums, leaf) <= at(&sums, inner) {
+                leaf = leaf.saturating_add(1);
+                leaf.saturating_sub(1)
+            } else {
+                inner = inner.saturating_add(1);
+                inner.saturating_sub(1)
+            };
+            sum = sum.saturating_add(at(&sums, i));
+            put(&mut parents, i, small(sums.len()));
+            picked += 1;
+        }
+        sums.push(sum);
+        parents.push(0);
+        rounds -= 1;
+    }
+    let mut depths = vec![0u32; sums.len()];
+    let mut i = sums.len().saturating_sub(1);
+    while i > 0 {
+        i -= 1;
+        let depth = at(&depths, at(&parents, i) as usize).saturating_add(1);
+        put(&mut depths, i, depth);
+    }
+    depths
+}
+
+/// The share of the longest codes that a code of this length takes.
+fn share(length: u32) -> usize { power(DEEPEST - (length as usize).min(DEEPEST)) }
+
+/// Code lengths that fill the table exactly, from one to eleven.
+fn lengths(counts: &[u32]) -> Vec<u32> {
+    let order = order(counts);
+    let mut sums = Vec::new();
+    let mut i = 0usize;
+    while i < order.len() { sums.push(at(counts, at(&order, i) as usize)); i += 1; }
+    let mut lengths = depths(sums);
+    let full = power(DEEPEST);
+    let mut used = 0usize;
+    i = 0;
+    while i < order.len() {
+        let length = at(&lengths, i).min(DEEPEST as u32);
+        put(&mut lengths, i, length);
+        used = used.saturating_add(share(length));
+        i += 1;
+    }
+    // Too full: the rarest codes that can still grow do. Then the most
+    // frequent ones take what is free.
+    i = 0;
+    while used > full && i < order.len() {
+        let mut length = at(&lengths, i) as usize;
+        while used > full && length < DEEPEST {
+            length += 1;
+            used = used.saturating_sub(share(small(length)));
+        }
+        put(&mut lengths, i, small(length));
+        i += 1;
+    }
+    i = order.len();
+    while i > 0 {
+        i -= 1;
+        let mut length = at(&lengths, i);
+        while length > 1 && used < full && share(length) <= full - used {
+            used = used.saturating_add(share(length));
+            length -= 1;
+        }
+        put(&mut lengths, i, length);
+    }
+    let mut by_symbol = vec![0u32; counts.len()];
+    i = 0;
+    while i < order.len() { put(&mut by_symbol, at(&order, i) as usize, at(&lengths, i)); i += 1; }
+    by_symbol
+}
+
+/// A code for each byte, and the description that lets a reader build them.
+#[derive(Drop)]
+pub(crate) struct Codes {
+    pub(crate) header: Vec<u8>,
+    codes: Vec<u32>,
+    lengths: Vec<u32>,
+}
+
+impl Codes {
+    /// For two or more different bytes.
+    pub(crate) fn new(counts: &[u32]) -> Option<Codes> {
+        let lengths = lengths(counts);
+        let mut depth = 0u32;
+        let mut symbols = 0usize;
+        let mut i = 0usize;
+        while i < lengths.len() {
+            let length = at(&lengths, i);
+            depth = depth.max(length);
+            if length != 0 { symbols = i; }
+            i += 1;
+        }
+        if depth == 0 || depth > 11 { return None; }
+        let mut weights = Vec::new();
+        i = 0;
+        while i < lengths.len() {
+            let length = at(&lengths, i);
+            weights.push(if length == 0 { 0 } else { (depth + 1).saturating_sub(length) });
+            i += 1;
+        }
+        // Each length's codes follow those of the length above it.
+        let mut codes = vec![0u32; lengths.len()];
+        let mut place = 0usize;
+        let mut rank = 0u32;
+        while rank < depth {
+            i = 0;
+            while i < weights.len() {
+                if at(&weights, i) == rank + 1 {
+                    put(&mut codes, i, small(place >> rank as usize));
+                    place = place.saturating_add(power(rank as usize));
+                }
+                i += 1;
+            }
+            rank += 1;
+        }
+        weights.truncate(symbols);
+        Some(Codes { header: describe(&weights)?, codes, lengths })
+    }
+
+    #[inline(always)]
+    pub(crate) fn length(&self, byte: usize) -> usize { at(&self.lengths, byte) as usize }
+
+    /// These bytes as one stream. The reader starts with what is written last.
+    pub(crate) fn stream(&self, bytes: &[u8], out: &mut Vec<u8>) {
+        let mut bits = Bits::new();
+        let mut i = bytes.len();
+        while i > 0 {
+            i -= 1;
+            let byte = match bytes.get(i) { Some(it) => *it as usize, None => 0 };
+            bits.low(out, at(&self.codes, byte), at(&self.lengths, byte).min(11));
+        }
+        bits.finish(out);
+    }
+}
+
+/// The weights but the last, which the reader can work out.
+fn describe(weights: &[u32]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    if let Some(packed) = packed(weights) {
+        if packed.len() < 128 && (weights.len() > 128 || packed.len() < (weights.len() + 1) / 2) {
+            out.push(packed.len() as u8);
+            out.extend_from_slice(&packed);
+            return Some(out);
+        }
+    }
+    if weights.len() > 128 || weights.is_empty() { return None; }
+    out.push((127 + weights.len()) as u8);
+    let mut i = 0usize;
+    while i < weights.len() {
+        out.push((at(weights, i) % 16 * 16 + at(weights, i + 1) % 16) as u8);
+        i += 2;
+    }
+    Some(out)
+}
+
+/// The weights with a table of their own. Two states take turns.
+fn packed(weights: &[u32]) -> Option<Vec<u8>> {
+    if weights.len() < 3 { return None; }
+    let mut counts = vec![0u32; 13];
+    let mut i = 0usize;
+    while i < weights.len() {
+        let weight = at(weights, i) as usize;
+        let count = at(&counts, weight).saturating_add(1);
+        put(&mut counts, weight, count);
+        i += 1;
+    }
+    let mut out = Vec::new();
+    let coder = Coder::new(&fitted(&counts, 6)?, &mut out)?;
+    let mut bits = Bits::new();
+    i = weights.len() - 1;
+    let mut other = coder.first(at(weights, i) as usize)?;
+    i -= 1;
+    let mut next = coder.widest(at(weights, i) as usize)?;
+    while i > 0 {
+        i -= 1;
+        let (state, width) = coder.previous(at(weights, i) as usize, other)?;
+        bits.low(&mut out, other, width.min(9));
+        other = next;
+        next = state;
+    }
+    bits.low(&mut out, other, coder.log.min(9));
+    bits.low(&mut out, next, coder.log.min(9));
+    bits.finish(&mut out);
+    Some(out)
+}
+
+/// Counts for a table of two to the `log` states: one more than each
+/// symbol's number of states.
+#[derive(Drop)]
+pub(crate) struct Counts {
+    pub(crate) codes: Vec<u16>,
+    pub(crate) log: usize,
+}
+
+/// Counts in the same proportion, for a table of at most `most` bits. None
+/// for fewer than two symbols.
+pub(crate) fn fitted(counts: &[u32], most: usize) -> Option<Counts> {
+    let mut total = 0u32;
+    let mut different = 0u32;
+    let mut i = 0usize;
+    while i < counts.len() {
+        total = total.saturating_add(at(counts, i));
+        if at(counts, i) != 0 { different = different.saturating_add(1); }
+        i += 1;
+    }
+    if different < 2 { return None; }
+    let least = if different > 32 { 6 } else { 5 };
+    let log = log2((total as usize).max(1)).saturating_sub(2).max(least).min(most).min(9);
+    let size = power(log);
+    let mut given = 0usize;
+    let mut slots = Vec::new();
+    i = 0;
+    while i < counts.len() {
+        let count = at(counts, i) as usize;
+        let slot = if count == 0 { 0 } else { (count * 512 / (total as usize).max(1) * size / 512).max(1).min(512) };
+        slots.push(slot as u32);
+        given = given.saturating_add(slot);
+        i += 1;
+    }
+    // One state at a time goes where it saves or costs the most or the least.
+    let mut tries = 2048usize;
+    while given != size && tries > 0 {
+        let more = given < size;
+        let mut best = 0usize;
+        let mut best_count = 0u32;
+        let mut best_slot = 1u32;
+        i = 0;
+        while i < slots.len() {
+            let count = at(counts, i);
+            let slot = at(&slots, i).saturating_sub(if more { 0 } else { 1 });
+            if count != 0 && slot != 0 {
+                let (here, there) = (count as usize * best_slot as usize, best_count as usize * slot as usize);
+                if best_count == 0 || (if more { here > there } else { here < there }) { best = i; best_count = count; best_slot = slot; }
+            }
+            i += 1;
+        }
+        let slot = at(&slots, best);
+        put(&mut slots, best, if more { slot.saturating_add(1) } else { slot.saturating_sub(1) });
+        given = if more { given + 1 } else { given.saturating_sub(1) };
+        tries -= 1;
+    }
+    let mut codes = Vec::new();
+    i = 0;
+    while i < slots.len() { codes.push((at(&slots, i).min(512) + 1) as u16); i += 1; }
+    // Nothing follows the last symbol that occurs.
+    let mut end = codes.len();
+    while end > 0 && codes.get(end - 1) == Some(&1) { end -= 1; }
+    codes.truncate(end);
+    Some(Counts { codes, log })
+}
+
+/// The states of each symbol, for a writer that goes backward.
+#[derive(Drop)]
+pub(crate) struct Coder {
+    pub(crate) log: u32,
+    firsts: Vec<u32>,
+    counts: Vec<u32>,
+    states: Vec<u32>,
+}
+
+impl Coder {
+    /// Also write the counts for the reader.
+    pub(crate) fn new(counts: &Counts, out: &mut Vec<u8>) -> Option<Coder> {
+        write_counts(counts, out)?;
+        Coder::of(&Fse::new(&counts.codes, counts.log)?, counts.log)
+    }
+
+    /// One symbol alone needs no bits.
+    pub(crate) fn alone(symbol: usize) -> Coder {
+        let mut firsts = vec![0u32; symbol.min(255)];
+        let mut counts = vec![0u32; symbol.min(255)];
+        firsts.push(0);
+        counts.push(1);
+        Coder { log: 0, firsts, counts, states: vec![0] }
+    }
+
+    pub(crate) fn of(table: &Fse, log: usize) -> Option<Coder> {
+        if log > 9 { return None; }
+        let size = power(log);
+        let mut firsts = Vec::new();
+        let mut counts = Vec::new();
+        let mut states = Vec::new();
+        let mut symbol = 0usize;
+        while symbol < 256 && states.len() < size {
+            firsts.push(small(states.len()));
+            let before = states.len();
+            let mut state = 0usize;
+            while state < size {
+                if table.symbol(state)? == symbol { states.push(small(state)); }
+                state += 1;
+            }
+            counts.push(small(states.len().saturating_sub(before)));
+            symbol += 1;
+        }
+        Some(Coder { log: small(log), firsts, counts, states })
+    }
+
+    /// A state with this symbol.
+    pub(crate) fn first(&self, symbol: usize) -> Option<u32> {
+        if at(&self.counts, symbol) == 0 { return None; }
+        Some(*self.states.get(at(&self.firsts, symbol) as usize)?)
+    }
+
+    /// The one that takes the most bits to leave.
+    fn widest(&self, symbol: usize) -> Option<u32> { self.first(symbol) }
+
+    /// The state with this symbol that comes before `next`, and how many of
+    /// the lowest bits of `next` lead there.
+    #[inline(always)]
+    pub(crate) fn previous(&self, symbol: usize, next: u32) -> Option<(u32, u32)> {
+        let count = at(&self.counts, symbol) as usize;
+        let target = power(self.log.min(9) as usize) + next as usize;
+        if count == 0 || target < count { return None; }
+        let width = log2(target / count);
+        let row = (target >> width).saturating_sub(count);
+        Some((*self.states.get(at(&self.firsts, symbol) as usize + row)?, width as u32))
+    }
+}
+
+/// How many symbols in a row from this one on don't occur.
+fn zeros(codes: &[u16], from: usize) -> usize {
+    let mut n = 0usize;
+    while codes.get(from.saturating_add(n)) == Some(&1) { n += 1; }
+    n
+}
+
+/// Section 4.1.1, from the lowest bit on.
+fn write_counts(counts: &Counts, out: &mut Vec<u8>) -> Option<()> {
+    if counts.log < 5 || counts.log > 9 { return None; }
+    let mut bits = Bits::new();
+    bits.low(out, (counts.log - 5) as u32, 4);
+    let mut left = power(counts.log);
+    let mut i = 0usize;
+    while left > 0 {
+        if left > 512 { return None; }
+        let code = *counts.codes.get(i)? as usize;
+        if code == 0 || code > left + 1 { return None; }
+        let width = log2(left + 1).min(9);
+        let half = power(width);
+        let short = (2 * half).saturating_sub(left + 2);
+        if code < short {
+            bits.low(out, code as u32, width as u32);
+        } else if code < half {
+            bits.low(out, code as u32, width as u32 + 1);
+        } else {
+            bits.low(out, (code - half + short + half) as u32, width as u32 + 1);
+        }
+        left -= code - 1;
+        i += 1;
+        if code == 1 {
+            // Groups of three more symbols that don't occur.
+            let more = zeros(&counts.codes, i);
+            let mut run = more;
+            while run >= 3 { bits.low(out, 3, 2); run -= 3; }
+            bits.low(out, small(run), 2);
+            i = i.saturating_add(more);
+        }
+    }
+    bits.end(out);
+    Some(())
+}

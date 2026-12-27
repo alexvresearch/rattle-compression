@@ -248,7 +248,7 @@ Encodes Format.Gzip input bytes = gzip_out (length input) bytes ≡ some input
 Encodes Format.Snappy input bytes = snappy_out (length input) bytes ≡ some input
 Encodes Format.Lz4Block input bytes = lz4.IsBlock 0 [] bytes input
 Encodes Format.Lz4Frame input bytes = lz4.IsFrame bytes input
-Encodes Format.Zstd input bytes = zstd.IsFrame bytes input
+Encodes Format.Zstd input bytes = zstd.decoded bytes (length input) ≡ some input
 
 abbrev pub Room : Encoder → ℕ → Type 0
 Room old size = (size ≤ old.max_page) × (size ≤ old.remaining)

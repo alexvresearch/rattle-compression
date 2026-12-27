@@ -106,7 +106,15 @@ def tool_program(data):
     assert_eq!({call}(&frame, original.len() - 1), None);
     assert_eq!({call}(&frame[..frame.len() - 1], original.len()), None);
 """
-    return "use compression::{lz4, zstd};\n" + source + "}\n"
+    source += """    let mut sink = io::stdout();
+    for level in 1..10 {
+        for encoded in [zstd::encode_at(&original, level), lz4::encode_frame_at(&original, level)] {
+            sink.write_all(&(encoded.len() as u32).to_le_bytes()).unwrap();
+            sink.write_all(&encoded).unwrap();
+        }
+    }
+"""
+    return "use compression::{lz4, zstd};\nuse std::io::{self, Write};\n" + source + "}\n"
 
 
 def program(frames):
@@ -205,9 +213,24 @@ def main():
         raise ValueError("Unexpected trailing output")
     with tempfile.TemporaryDirectory() as tmp:
         app = Path(tmp) / "tools.rt"
-        app.write_text(tool_program(mixed()))
-        subprocess.check_output([ROOT / "run", app])
+        data = mixed()
+        app.write_text(tool_program(data))
+        result = subprocess.check_output([ROOT / "run", app])
     print("ok lz4 and zstd files at", sum(map(len, TOOLS.values())), "settings, without a known size")
+    sizes = {"zstd": [], "lz4": []}
+    for level in range(1, 10):
+        for tool in sizes:
+            size, = struct.unpack("<I", result[:4])
+            frame, result = result[4:4 + size], result[4 + size:]
+            if subprocess.check_output([tool, "-q", "-d", "-c"], input=frame) != data:
+                raise ValueError(f"{tool} level {level} changed the original bytes")
+            sizes[tool].append(size)
+    if result:
+        raise ValueError("Unexpected trailing output")
+    for tool, found in sizes.items():
+        if max(found) > len(data) * 7 // 8:
+            raise ValueError(f"Unexpected {tool} sizes {found}")
+        print(f"ok levels 1 to 9, read by the {tool} tool. Sizes:", *found)
 
 
 if __name__ == "__main__":

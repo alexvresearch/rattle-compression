@@ -1,220 +1,124 @@
-//! Greedy matches with the predefined tables. Each block starts a new match
-//! history. This bounds both the match table and the decoder's window even
-//! when the frame holds many blocks.
+//! A writer that fits its tables to the data. Whatever it chooses, the
+//! reader goes over the result, and bytes that don't come back are stored as
+//! they are instead.
 
 use crate::MAX_BLOCK;
 use crate::bits::{log2, power};
-use crate::symbols::{Symbol, LITERALS, MATCHES, OFFSETS};
+use crate::decode::decode;
+use crate::fit::{fitted, weight, Codes, Coder};
+use crate::fse::Fse;
+use crate::out::Bits;
+use crate::search::{Places, Step};
+use crate::sequences::{LL, ML, OF};
 
-ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌ };
-ghost { from native.Bool use eqb };
-ghost { from native.List use drop, get_elem?, length, replicate, take };
+ghost { from Prim.Native.Nat use ◌+◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from native.List use length };
 ghost { from RattleGenerated.Prelude use Some };
-ghost { from std.Bool use Bool, cond, false, true };
-ghost { from std.List use List, [], ◌++◌, ◌∷◌ };
+ghost { from std.List use ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
-/// The magic number, the flags and the size of the content.
-fn frame_header(out: &mut Vec<u8>, len: usize)
-    ensures {
-        (form : ℕ) × (single : Bool) × (form ≤ 3) × specs.Says form single len
-          × (out.new ≡ out.old ++ specs.header_bytes form single 56 len)
-          × (cond single len 131072 ≤ specs.window_of single 56 len)
-    }
-{
-    out.extend_from_slice(&0xfd2f_b528u32.to_le_bytes());
-    // Single segment for short inputs. Larger frames use a 128 KiB window (0x38).
-    if len < 256 {
-        out.push(0x20);
-        out.push(len as u8);
-    } else if len < 65792 {
-        out.push(0x60);
-        out.extend_from_slice(&((len - 256) as u16).to_le_bytes());
-    } else if len <= 0xffff_ffff {
-        out.extend_from_slice(&[0x80, 0x38]);
-        out.extend_from_slice(&(len as u32).to_le_bytes());
-    } else {
-        out.extend_from_slice(&[0xc0, 0x38]);
-        out.extend_from_slice(&(len as u64).to_le_bytes());
+/// The lowest bytes of a number.
+fn number(out: &mut Vec<u8>, n: usize, count: usize) {
+    let mut n = n;
+    let mut left = count;
+    while left > 0 {
+        out.push((n % 256) as u8);
+        n /= 256;
+        left -= 1;
     }
 }
 
-/// Literals, then a match that copies from `distance` bytes back.
-#[derive(Drop)]
-struct Sequence {
-    literals: u32,
-    matched: u32,
-    distance: u32,
-    ghost long: { 4 ≤ matched },
-    ghost inside: { literals + matched ≤ 131072 },
-    ghost near: { distance ≤ 131068 },
-}
-
-#[inline(always)]
-fn tag(data: &[u8], i: usize) -> u32
-    requires room { i + 4 ≤ length data.now }
-    ensures bytes { specs.low_bytes 4 result ≡ take 4 (drop i data.now) }
-{
-    u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]])
-}
-
-/// Greedy four-byte matches, including overlapping copies. A hash collision
-/// only replaces an older match candidate. Every hit checks the original
-/// bytes. Return the number of literals.
-fn parse(data: &[u8], slots: &mut Vec<u32>, matches: &mut Vec<Sequence>) -> usize
-    requires some { 8 ≤ length data.now }
-    requires block { length data.now ≤ 131072 }
-    ensures literals { result ≤ length data.now }
-    ensures inside { specs.reach matches.new ≤ length data.now }
-    ensures few { 4 * length matches.new ≤ length data.now }
-    ensures found { specs.Found data.now 0 matches.new }
-    ensures count { result ≡ specs.loose matches.new + (length data.now - specs.reach matches.new) }
-{
-    matches.clear();
-    let bits = (log2(data.len() - 1) + 1).min(16);
-    let size = power(bits);
-    slots.clear();
-    slots.resize(size, u32::MAX);
-    let shift = 32 - bits;
+fn counts_of(symbols: &[u8]) -> Vec<u32> {
+    let mut counts = vec![0u32; 256];
     let mut i = 0usize;
-    let mut start = 0usize;
-    let mut literals = 0usize;
-    while i + 4 <= data.len() {
-        let word = tag(data, i);
-        let hash = (word.wrapping_mul(0x9e37_79b1) >> shift) as usize;
-        let old = slots[hash] as usize;
-        slots[hash] = i as u32;
-        if old >= i || tag(data, old) != word {
-            i += 1;
-            continue;
-        }
-        let distance = i - old;
-        let mut end = i + 4;
-        while end < data.len() && data[end] == data[end - distance] { end += 1; }
-        literals += i - start;
-        matches.push(Sequence {
-            literals: (i - start) as u32,
-            matched: (end - i) as u32,
-            distance: distance as u32,
-        });
-        start = end;
-        i = end;
-    }
-    literals + (data.len() - start)
-}
-
-fn literals_header(out: &mut Vec<u8>, count: usize)
-    requires block { count ≤ 131072 }
-    ensures { out.new ≡ out.old ++ specs.literals_header count }
-{
-    if count < 32 {
-        out.push((count * 8) as u8);
-    } else if count < 4096 {
-        out.extend_from_slice(&((count * 16 + 4) as u16).to_le_bytes());
-    } else {
-        three(out, count * 16 + 12);
-    }
-}
-
-/// The three lowest bytes of a number.
-#[inline]
-fn three(out: &mut Vec<u8>, n: usize)
-    requires small { n < 2 ^ 24 }
-    ensures { out.new ≡ out.old ++ specs.low_bytes 3 n }
-{
-    out.push((n % 256) as u8);
-    out.push((n / 256 % 256) as u8);
-    out.push((n / 256 / 256 % 256) as u8);
-}
-
-fn write_literals(out: &mut Vec<u8>, data: &[u8], matches: &[Sequence], count: usize)
-    requires block { count ≤ 131072 }
-    requires inside { specs.reach matches.now ≤ length data.now }
-    ensures { out.new ≡ out.old ++ (specs.literals_header count ++ specs.between data.now 0 matches.now) }
-{
-    literals_header(out, count);
-    let mut start = 0usize;
-    let mut i = 0usize;
-    while i < matches.len() {
-        let end = start + matches[i].literals as usize;
-        out.extend_from_slice(&data[start..end]);
-        start = end + matches[i].matched as usize;
+    while i < symbols.len() {
+        if let Some(count) = counts.get_mut(symbols[i] as usize) { *count = count.saturating_add(1); }
         i += 1;
     }
-    out.extend_from_slice(&data[start..]);
+    counts
 }
 
-#[inline(always)]
-fn lowest(value: u32, width: u32) -> u32
-    requires short { width < 32 }
-    ensures { result ≡ value % 2 ^ width }
-{
-    value & ((1 << width) - 1)
+fn different(counts: &[u32]) -> usize {
+    let mut n = 0usize;
+    let mut i = 0usize;
+    while i < counts.len() { if counts[i] != 0 { n = n.saturating_add(1); } i += 1; }
+    n
 }
 
-/// Bits that don't fill a byte yet. Fields fill each byte from its lowest bit.
-#[derive(Drop)]
-struct Bits {
-    word: u32,
-    used: u32,
-    ghost partial: { used < 8 },
-    ghost small: { word < 2 ^ used },
+// ---- Literals, section 3.1.1.3.1
+
+fn plain_literals(out: &mut Vec<u8>, literals: &[u8], same: bool) {
+    let count = literals.len() % 0x10_0000;
+    let kind = if same { 1 } else { 0 };
+    if count < 32 {
+        number(out, count * 8 + kind, 1);
+    } else if count < 4096 {
+        number(out, count * 16 + 4 + kind, 2);
+    } else {
+        number(out, count * 16 + 12 + kind, 3);
+    }
 }
 
-impl Bits {
-    /// Add the lowest `width` bits of `value`.
-    #[inline]
-    fn low(&mut self, out: &mut Vec<u8>, value: u32, width: u32)
-        requires short { width ≤ 17 }
-        ensures { specs.Wrote self.old self.new out.old out.new [ (width, value % 2 ^ width) ] }
-    {
-        let mut all = self.word + (lowest(value, width) << self.used);
-        let mut left = self.used + width;
-        while left >= 8 {
-            out.push((all % 256) as u8);
-            all /= 256;
-            left -= 8;
+/// In four parts, so that a reader can take all of them at once.
+fn coded_literals(literals: &[u8], codes: &Codes) -> Option<Vec<u8>> {
+    let mut body = Vec::new();
+    body.extend_from_slice(&codes.header);
+    if literals.len() < 256 {
+        codes.stream(literals, &mut body);
+        return Some(body);
+    }
+    let part = literals.len() / 4 + if literals.len() % 4 == 0 { 0 } else { 1 };
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    let mut left = 3usize;
+    while left > 0 {
+        let before = parts.len();
+        codes.stream(literals.get(start..start.saturating_add(part))?, &mut parts);
+        let size = parts.len().saturating_sub(before);
+        if size > 65535 { return None; }
+        number(&mut body, size, 2);
+        start = start.saturating_add(part);
+        left -= 1;
+    }
+    codes.stream(literals.get(start..)?, &mut parts);
+    body.extend_from_slice(&parts);
+    Some(body)
+}
+
+fn write_literals(out: &mut Vec<u8>, literals: &[u8]) {
+    let counts = counts_of(literals);
+    let kinds = different(&counts);
+    if kinds == 1 && literals.len() > 1 {
+        plain_literals(out, literals, true);
+        out.push(literals[0]);
+        return;
+    }
+    if kinds > 1 && literals.len() >= 32 && literals.len() <= MAX_BLOCK {
+        if let Some(codes) = Codes::new(&counts) {
+            if let Some(body) = coded_literals(literals, &codes) {
+                let (count, size) = (literals.len(), body.len());
+                let most = count.max(size);
+                if size.saturating_add(size / 64) < count {
+                    if count < 256 {
+                        number(out, 2 + count * 16 + (size % 1024) * 0x4000, 3);
+                    } else if most < 1024 {
+                        number(out, 2 + 4 + count * 16 + (size % 1024) * 0x4000, 3);
+                    } else if most < 16384 {
+                        number(out, 2 + 8 + count * 16 + (size % 16384) * 0x4_0000, 4);
+                    } else {
+                        number(out, 2 + 12 + count * 16 + (size % 0x4_0000) * 0x40_0000, 5);
+                    }
+                    out.extend_from_slice(&body);
+                    return;
+                }
+            }
         }
-        self.word = all;
-        self.used = left;
     }
-
-    /// Follow the last field with a set bit.
-    fn finish(self, out: &mut Vec<u8>)
-        ensures { out.new ≡ out.old ++ [ self.word + 2 ^ self.used ] }
-    {
-        out.push((self.word + (1 << self.used)) as u8);
-    }
+    plain_literals(out, literals, false);
+    out.extend_from_slice(literals);
 }
 
-impl Symbol {
-    /// Invert the decoder transition. Its row index plus the symbol frequency
-    /// is the prefix of size + next. Only the remaining low bits go on the wire.
-    #[inline]
-    fn previous(&self, size: u32, next: u32) -> (u32, u32)
-        requires some { 4 ≤ size }
-        requires small { size + next < 2 ^ 16 }
-        ensures width { result.1 ≤ 16 }
-        ensures row {
-            (row : ℕ) × (row < self.now.count) × (result.0 ≡ specs.state_of self.now row)
-              × ((self.now.count + row) * 2 ^ result.1 + (size + next) % 2 ^ result.1 ≡ size + next)
-        }
-    {
-        let target = size + next;
-        let width = log(target / self.count);
-        let row = (target >> width) - self.count;
-        (self.states[row as usize] as u32, width)
-    }
-}
-
-/// The logarithm to base two, rounded down.
-#[inline(always)]
-fn log(n: u32) -> u32
-    requires some { 1 ≤ n }
-    ensures { (2 ^ result ≤ n) × (n < 2 ^ result * 2) × (result < 32) }
-{
-    n.ilog2()
-}
+// ---- Sequences, section 3.1.1.3.2
 
 // The low bits of each length are its delta from the respective code base.
 fn literal_code(n: u32) -> (usize, u32)
@@ -228,7 +132,7 @@ fn literal_code(n: u32) -> (usize, u32)
     if n < 32 { return (20 + ((n - 24) / 4) as usize, 2); }
     if n < 48 { return (22 + ((n - 32) / 8) as usize, 3); }
     if n < 64 { return (24, 4); }
-    let width = log(n);
+    let width = log2(n as usize) as u32;
     (19 + width as usize, width)
 }
 
@@ -244,181 +148,264 @@ fn match_code(n: u32) -> (usize, u32)
     if n < 64 { return (38 + ((n - 48) / 8) as usize, 3); }
     if n < 96 { return (40 + ((n - 64) / 16) as usize, 4); }
     if n < 128 { return (42, 5); }
-    let width = log(n);
+    let width = log2(n as usize) as u32;
     (36 + width as usize, width)
 }
 
-/// The symbols of a sequence, and how many more bits its lengths take.
+/// The symbols of a sequence, and the bits that go with them.
 #[derive(Clone, Copy)]
-struct Codes {
+struct Parts {
     literal: usize,
     literal_bits: u32,
     matched: usize,
     matched_bits: u32,
-    offset: u32,
+    offset: usize,
 }
 
-fn codes(sequence: &Sequence) -> Codes
-    requires some { 1 ≤ sequence.now.distance }
-    ensures { specs.CodesOf sequence.now result }
-{
-    let (literal, literal_bits) = literal_code(sequence.literals);
-    let (matched, matched_bits) = match_code(sequence.matched - 3);
-    // Explicit distances do not depend on earlier blocks' repeat history.
-    Codes { literal, literal_bits, matched, matched_bits, offset: log(sequence.distance + 3) }
+fn parts_of(step: &Step) -> Option<Parts> {
+    if step.literals >= 131072 || step.matched < 3 || step.matched > 131072 || step.offset == 0 { return None; }
+    let (literal, literal_bits) = literal_code(step.literals);
+    let (matched, matched_bits) = match_code(step.matched - 3);
+    Some(Parts { literal, literal_bits, matched, matched_bits, offset: log2(step.offset as usize) })
 }
 
-/// States that give these symbols. Any will do for the sequence that is read last.
-fn last_states(codes: Codes) -> (u32, u32, u32)
-    requires inside { (codes.literal < 36) × (codes.matched < 53) × (codes.offset < 18) }
-    ensures { specs.InStates (result.0, result.1, result.2) codes }
-{
-    (LITERALS[codes.literal].states[0] as u32, MATCHES[codes.matched].states[0] as u32, OFFSETS[codes.offset as usize].states[0] as u32)
+/// How to write one of the three kinds of symbols: the mode, what the reader
+/// needs to know first, and the states.
+#[derive(Drop)]
+struct Stream {
+    mode: u8,
+    header: Vec<u8>,
+    coder: Coder,
 }
 
-/// The states before these ones, for a sequence with these symbols.
-#[inline(always)]
-fn step(bits: &mut Bits, out: &mut Vec<u8>, codes: Codes, next: (u32, u32, u32)) -> (u32, u32, u32)
-    requires inside { (codes.literal < 36) × (codes.matched < 53) × (codes.offset < 18) }
-    requires next { (next.0 < 64) × (next.1 < 64) × (next.2 < 32) }
-    ensures states { specs.InStates (result.0, result.1, result.2) codes }
-    ensures {
-        (l : specs.Field) × (m : specs.Field) × (o : specs.Field)
-          × specs.IsStep specs.literal_states result.0 next.0 l × specs.IsStep specs.match_states result.1 next.1 m
-          × specs.IsStep specs.offset_states result.2 next.2 o
-          × specs.Wrote bits.old bits.new out.old out.new (o ∷ (m ∷ (l ∷ [])))
+/// 256 times the number of bits that these symbols take, or None if the
+/// table lacks one of them.
+fn cost(counts: &[u32], codes: &[u16], log: usize) -> Option<usize> {
+    let mut sum = 0usize;
+    let mut i = 0usize;
+    while i < counts.len() {
+        let count = counts[i];
+        if count != 0 {
+            let code = *codes.get(i)? as u32;
+            if code == 1 { return None; }
+            let states = if code == 0 { 1 } else { code - 1 };
+            sum = sum.saturating_add((count as usize).saturating_mul((log.min(9) * 256).saturating_sub(weight(states))));
+        }
+        i += 1;
     }
-{
-    let (o, offset_bits) = OFFSETS[codes.offset as usize].previous(32, next.2);
-    let (m, matched_bits) = MATCHES[codes.matched].previous(64, next.1);
-    let (l, literal_bits) = LITERALS[codes.literal].previous(64, next.0);
-    bits.low(out, 32 + next.2, offset_bits);
-    bits.low(out, 64 + next.1, matched_bits);
-    bits.low(out, 64 + next.0, literal_bits);
-    (l, m, o)
+    Some(sum)
 }
 
-/// The rest of the lengths and the distance.
-#[inline(always)]
-fn extras(bits: &mut Bits, out: &mut Vec<u8>, sequence: &Sequence, codes: Codes)
-    requires codes { specs.CodesOf sequence.now codes }
-    ensures {
-        specs.Wrote bits.old bits.new out.old out.new
-          ((codes.literal_bits, sequence.now.literals % 2 ^ codes.literal_bits)
-            ∷ ((codes.matched_bits, (sequence.now.matched - 3) % 2 ^ codes.matched_bits)
-            ∷ ((codes.offset, (sequence.now.distance + 3) % 2 ^ codes.offset) ∷ [])))
+/// The cheapest of the predefined table, one symbol alone and a table that fits.
+fn stream_for(counts: &[u32], known: &[u16], log: usize, most: usize) -> Option<Stream> {
+    let mut one = 0usize;
+    let mut i = 0usize;
+    while i < counts.len() { if counts[i] != 0 { one = i; } i += 1; }
+    if different(counts) == 1 { return Some(Stream { mode: 1, header: vec![(one % 256) as u8], coder: Coder::alone(one) }); }
+    let plain = cost(counts, known, log);
+    if let Some(fit) = fitted(counts, most) {
+        let mut header = Vec::new();
+        if let Some(coder) = Coder::new(&fit, &mut header) {
+            let own = cost(counts, &fit.codes, fit.log)?.saturating_add(header.len().saturating_mul(2048));
+            let better = match plain { Some(plain) => own < plain, None => true };
+            if better { return Some(Stream { mode: 2, header, coder }); }
+        }
     }
-{
-    bits.low(out, sequence.literals, codes.literal_bits);
-    bits.low(out, sequence.matched - 3, codes.matched_bits);
-    bits.low(out, sequence.distance + 3, codes.offset);
+    plain?;
+    Some(Stream { mode: 0, header: Vec::new(), coder: Coder::of(&Fse::new(known, log)?, log)? })
 }
 
-fn sequence_count(out: &mut Vec<u8>, n: usize)
-    requires few { n ≤ 65536 }
-    ensures { out.new ≡ out.old ++ specs.count_bytes n }
-{
+/// A field of any width.
+#[inline(always)]
+fn wide(bits: &mut Bits, out: &mut Vec<u8>, value: usize, width: usize) {
+    if width <= 16 {
+        bits.low(out, (value % 0x1_0000) as u32, width as u32);
+    } else {
+        bits.low(out, (value % 0x1_0000) as u32, 16);
+        bits.low(out, (value / 0x1_0000 % 0x1_0000) as u32, (width - 16).min(16) as u32);
+    }
+}
+
+fn extras(bits: &mut Bits, out: &mut Vec<u8>, step: &Step, parts: Parts) {
+    wide(bits, out, step.literals as usize, parts.literal_bits as usize);
+    wide(bits, out, step.matched.saturating_sub(3) as usize, parts.matched_bits as usize);
+    wide(bits, out, step.offset as usize, parts.offset);
+}
+
+fn write_sequences(out: &mut Vec<u8>, steps: &[Step]) -> Option<()> {
+    let n = steps.len();
     if n < 128 {
-        out.push(n as u8);
+        number(out, n, 1);
     } else if n < 0x7f00 {
         out.push((128 + n / 256) as u8);
         out.push((n % 256) as u8);
     } else {
         out.push(255);
-        out.extend_from_slice(&((n - 0x7f00) as u16).to_le_bytes());
+        number(out, n - 0x7f00, 2);
     }
-}
+    if n == 0 { return Some(()); }
+    let mut parts = Vec::new();
+    let mut literals = vec![0u32; 36];
+    let mut matches = vec![0u32; 53];
+    let mut offsets = vec![0u32; 32];
+    let mut i = 0usize;
+    while i < n {
+        let part = parts_of(&steps[i])?;
+        let count = literals.get_mut(part.literal)?;
+        *count = count.saturating_add(1);
+        let count = matches.get_mut(part.matched)?;
+        *count = count.saturating_add(1);
+        let count = offsets.get_mut(part.offset)?;
+        *count = count.saturating_add(1);
+        parts.push(part);
+        i += 1;
+    }
+    let ll = stream_for(&literals, &LL, 6, 9)?;
+    let of = stream_for(&offsets, &OF, 5, 8)?;
+    let ml = stream_for(&matches, &ML, 6, 9)?;
+    out.push(ll.mode % 4 * 64 + of.mode % 4 * 16 + ml.mode % 4 * 4);
+    out.extend_from_slice(&ll.header);
+    out.extend_from_slice(&of.header);
+    out.extend_from_slice(&ml.header);
 
-fn write_sequences(out: &mut Vec<u8>, sequences: &[Sequence])
-    requires some { 1 ≤ length sequences.now }
-    requires few { length sequences.now ≤ 65536 }
-    requires away { specs.Away sequences.now }
-    ensures { (packed : List ℕ) × (out.new ≡ out.old ++ packed) × specs.IsSequences packed sequences.now }
-{
-    let n = sequences.len();
-    sequence_count(out, n);
-    out.push(0); // All three symbol streams use predefined tables.
-    let mut bits = Bits { word: 0, used: 0 };
-    let mut i = n - 1;
-    let last = codes(&sequences[i]);
-    let mut states = last_states(last);
-    extras(&mut bits, out, &sequences[i], last);
+    let mut bits = Bits::new();
+    i = n - 1;
+    let last = *parts.get(i)?;
+    let mut l = ll.coder.first(last.literal)?;
+    let mut m = ml.coder.first(last.matched)?;
+    let mut o = of.coder.first(last.offset)?;
+    extras(&mut bits, out, steps.get(i)?, last);
     while i > 0 {
         i -= 1;
-        let codes = codes(&sequences[i]);
-        states = step(&mut bits, out, codes, states);
-        extras(&mut bits, out, &sequences[i], codes);
+        let part = *parts.get(i)?;
+        let (state, width) = of.coder.previous(part.offset, o)?;
+        wide(&mut bits, out, o as usize, width as usize);
+        o = state;
+        let (state, width) = ml.coder.previous(part.matched, m)?;
+        wide(&mut bits, out, m as usize, width as usize);
+        m = state;
+        let (state, width) = ll.coder.previous(part.literal, l)?;
+        wide(&mut bits, out, l as usize, width as usize);
+        l = state;
+        extras(&mut bits, out, steps.get(i)?, part);
     }
-    bits.low(out, states.1, 6);
-    bits.low(out, states.2, 5);
-    bits.low(out, states.0, 6);
+    wide(&mut bits, out, m as usize, ml.coder.log as usize);
+    wide(&mut bits, out, o as usize, of.coder.log as usize);
+    wide(&mut bits, out, l as usize, ll.coder.log as usize);
     bits.finish(out);
+    Some(())
 }
 
-fn uniform(data: &[u8]) -> bool
-    requires some { 1 ≤ length data.now }
-    ensures { (byte : ℕ) → result ≡ true → get_elem? data.now 0 ≡ Some byte → data.now ≡ replicate (length data.now) byte }
-{
+// ---- Blocks and frames
+
+fn uniform(data: &[u8]) -> bool {
     // One byte repeated is the same as itself moved by one.
-    data[1..] == data[..data.len() - 1]
+    !data.is_empty() && data[1..] == data[..data.len() - 1]
 }
 
-/// Matches and what is between them, or false if that isn't shorter.
-fn pack(packed: &mut Vec<u8>, data: &[u8], slots: &mut Vec<u32>, matches: &mut Vec<Sequence>) -> bool
-    requires block { length data.now ≤ 131072 }
-    ensures short { result ≡ true → length packed.new < length data.now }
-    ensures value { result ≡ true → (window : ℕ) → (before : List ℕ) → length data.now ≤ window → specs.Stands 2 window before packed.new (before ++ data.now) (length packed.new) }
-{
-    if data.len() < 8 { return false; }
-    let count = parse(data, slots, matches);
-    if matches.is_empty() { return false; }
-    packed.clear();
-    write_literals(packed, data, matches, count);
-    write_sequences(packed, matches);
-    packed.len() < data.len()
-}
-
-/// Write one block in the shortest of the three forms that the search gives.
-fn block(out: &mut Vec<u8>, data: &[u8], last: bool, packed: &mut Vec<u8>, slots: &mut Vec<u32>, matches: &mut Vec<Sequence>)
-    requires size { (1 ≤ length data.now) × (length data.now ≤ 131072) }
-    ensures {
-        (kind : ℕ) × (size : ℕ) × (body : List ℕ)
-          × (out.new ≡ out.old ++ specs.block_bytes (cond last 1 0) (kind, size, body, []))
-          × ((window : ℕ) → (before : List ℕ) → length data.now ≤ window → specs.GoodBlock window before (kind, size, body, before ++ data.now))
-    }
-{
-    let mark = if last { 1 } else { 0 };
-    if data.len() > 1 && uniform(data) {
-        three(out, data.len() * 8 + 2 + mark);
+/// Write a block in the shortest of its three forms.
+fn block(out: &mut Vec<u8>, places: &mut Places, input: &[u8], start: usize, end: usize) -> Option<()> {
+    let data = input.get(start..end)?;
+    let last = if end == input.len() { 1 } else { 0 };
+    let size = data.len() % 0x20_0000;
+    if data.len() > 3 && uniform(data) {
+        number(out, size * 8 + 2 + last, 3);
         out.push(data[0]);
-    } else if pack(packed, data, slots, matches) {
-        three(out, packed.len() * 8 + 4 + mark);
-        out.extend_from_slice(packed);
+        return Some(());
+    }
+    let before = places.recent;
+    let (literals, steps) = places.steps(input, start, end)?;
+    let mut packed = Vec::new();
+    write_literals(&mut packed, &literals);
+    write_sequences(&mut packed, &steps)?;
+    if packed.len() < data.len() {
+        number(out, packed.len() % 0x20_0000 * 8 + 4 + last, 3);
+        out.extend_from_slice(&packed);
     } else {
-        three(out, data.len() * 8 + mark);
+        // The reader learns no offsets from a stored block.
+        places.recent = before;
+        number(out, size * 8 + last, 3);
         out.extend_from_slice(data);
     }
+    Some(())
 }
 
-/// Emit a dictionary-free Zstandard frame with the original content size.
-/// Reading it gives the input back.
-pub fn encode(input: &[u8]) -> Vec<u8>
-    ensures { specs.IsFrame result input.now }
+/// The start of a frame that says how large its content is.
+fn header(out: &mut Vec<u8>, size: usize, window: usize)
+    requires { window ≤ 31 }
 {
-    let mut out = Vec::new();
-    frame_header(&mut out, input.len());
-    if input.is_empty() {
-        three(&mut out, 1);
-        return out;
+    number(out, 0xfd2f_b528, 4);
+    if size <= power(window) || size < 256 {
+        if size < 256 { out.push(0x20); number(out, size, 1); }
+        else if size < 65792 { out.push(0x60); number(out, size - 256, 2); }
+        else if size <= 0xffff_ffff { out.push(0xa0); number(out, size, 4); }
+        else { out.push(0xe0); number(out, size, 8); }
+        return;
     }
-    let mut slots = Vec::new();
-    let mut matches = Vec::new();
-    let mut packed = Vec::new();
+    if size < 65792 { out.push(0x40); } else if size <= 0xffff_ffff { out.push(0x80); } else { out.push(0xc0); }
+    out.push((window.saturating_sub(10) * 8) as u8);
+    if size < 65792 { number(out, size - 256, 2); } else if size <= 0xffff_ffff { number(out, size, 4); } else { number(out, size, 8); }
+}
+
+fn frame(out: &mut Vec<u8>, input: &[u8], level: u32) -> Option<()> {
+    let mut places = Places::new(input.len(), level);
+    header(out, input.len(), places.window);
     let mut start = 0usize;
-    while start < input.len() {
-        let end = start + (input.len() - start).min(MAX_BLOCK);
-        block(&mut out, &input[start..end], end == input.len(), &mut packed, &mut slots, &mut matches);
+    loop {
+        let end = start.saturating_add(MAX_BLOCK).min(input.len());
+        block(out, &mut places, input, start, end)?;
+        if end == input.len() { return Some(()); }
         start = end;
     }
+}
+
+/// One frame for each gigabyte.
+fn packed(input: &[u8], level: u32) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut rest = input;
+    loop {
+        let (part, after) = rest.split_at(rest.len().min(0x4000_0000));
+        frame(&mut out, part, level)?;
+        if after.is_empty() { return Some(out); }
+        rest = after;
+    }
+}
+
+/// One frame of stored blocks.
+fn stored(input: &[u8]) -> Vec<u8>
+    ensures { specs.decoded result (length input.now) ≡ Some input.now }
+{
+    let mut out = vec![0x28, 0xb5, 0x2f, 0xfd, 0xc0, 0x38];
+    out.extend_from_slice(&(input.len() as u64).to_le_bytes());
+    let mut rest = input;
+    while rest.len() > MAX_BLOCK {
+        let (part, after) = rest.split_at(MAX_BLOCK);
+        out.extend_from_slice(&[0, 0, 16]);
+        out.extend_from_slice(part);
+        rest = after;
+    }
+    let head = rest.len() * 8 + 1;
+    out.extend_from_slice(&[(head % 256) as u8, (head / 256 % 256) as u8, (head / 65536) as u8]);
+    out.extend_from_slice(rest);
     out
+}
+
+/// Zstandard frames that hold the input. The level goes from 1, the fastest,
+/// to 9, the smallest.
+pub fn encode_at(input: &[u8], level: u32) -> Vec<u8>
+    ensures { specs.decoded result (length input.now) ≡ Some input.now }
+{
+    if let Some(out) = packed(input, level) {
+        if let Some(back) = decode(&out, input.len()) {
+            if back[..] == *input { return out; }
+        }
+    }
+    stored(input)
+}
+
+/// Level 3.
+pub fn encode(input: &[u8]) -> Vec<u8>
+    ensures { specs.decoded result (length input.now) ≡ Some input.now }
+{
+    encode_at(input, 3)
 }

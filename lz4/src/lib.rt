@@ -5,13 +5,15 @@
 
 #![targets("x86_64-linux")]
 #![never_panics]
+#![total]
 
 mod checksum;
 mod decode;
 mod encode;
+mod search;
 
 pub use decode::{decode_block, decode_frame, decode_frame_within};
-pub use encode::{encode_block, encode_frame};
+pub use encode::{encode_block, encode_block_at, encode_frame, encode_frame_at};
 
 const MAGIC: u32 = 0x184d_2204;
 const STORED: u32 = 0x8000_0000;

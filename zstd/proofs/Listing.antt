@@ -2,7 +2,8 @@
 mod Listing where
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.zstd.specs use SameRun, copied
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.zstd.specs use copied
 from native.Bool use eqb
 from native.List use drop, get_elem?, get_or, length, length-append, take
 from std.Bool use Bool, false, true
@@ -193,23 +194,19 @@ take-past [] (suc _) _ = refl
 take-past (_ ∷ _) zero is = absurd (omega is)
 take-past (x ∷ rest) (suc n) is = ap (λ it. x ∷ it) (take-past rest n (omega is))
 
--- Copying bytes that are the same as the next ones of the input reads those.
-pub copied-on : (input : List ℕ) (offset at count : ℕ) → 1 ≤ offset → at + offset + count ≤ length input → SameRun input at (at + offset) count → copied offset count (take (at + offset) input) ≡ take (at + offset + count) input
-copied-on input offset at zero _ _ _ = ap (λ n. take n input) (let it : at + offset ≡ at + offset + 0 = omega in it)
-copied-on input offset at (suc count) far room same =
-  let n = at + offset in
-  let long : length (take n input) - offset ≡ at = (let it = long-take input n (omega room) in omega it) in
-  let next : get_or (take n input) (length (take n input) - offset) 0 ≡ get_or input n 0 =
-        ap (λ k. get_or (take n input) k 0) long ∙ got-take input n at (omega far) ∙ subst (λ k. get_or input k 0 ≡ get_or input n 0) (let it : at + 0 ≡ at = omega in it) (subst (λ k. get_or input (at + 0) 0 ≡ get_or input k 0) (let it : n + 0 ≡ n = omega in it) (same 0 (omega))) in
-  let moved : take n input ++ [ get_or (take n input) (length (take n input) - offset) 0 ] ≡ take (at + 1 + offset) input =
-        ap (λ it. take n input ++ [ it ]) next ∙ take-next input n (omega room) ∙ ap (λ k. take k input) (let it : suc n ≡ at + 1 + offset = omega in it) in
-  let later : SameRun input (at + 1) (at + 1 + offset) count = λ i small.
-        transport (λ k. get_or input ((let it : at + suc i ≡ at + 1 + i = omega in it) k) 0 ≡ get_or input ((let it : n + suc i ≡ at + 1 + offset + i = omega in it) k) 0) (same (suc i) (omega small)) in
-  ap (copied offset count) moved ∙ copied-on input offset (at + 1) count far (omega room) later ∙ ap (λ k. take k input) (let it : at + 1 + offset + count ≡ n + suc count = omega in it)
-
 pub past-end : {A : Type 0} (list : List A) (i : ℕ) → length list ≤ i → drop i list ≡ []
 past-end [] zero _ = refl
 past-end [] (suc _) _ = refl
 past-end (_ ∷ _) zero is = absurd (omega is)
 past-end (_ ∷ rest) (suc i) is = past-end rest i (omega is)
 
+-- ---- Comparing
+
+pub list-same : (eq : ℕ → ℕ → Bool) → ((x y : ℕ) → eq x y ≡ true → x ≡ y) → (a b : List ℕ) → list_eq eq a b ≡ true → a ≡ b
+list-same _ _ [] [] _ = refl
+list-same _ _ [] (_ ∷ _) is = absurd (grind only is)
+list-same _ _ (_ ∷ _) [] is = absurd (grind only is)
+list-same eq sound (x ∷ a) (y ∷ b) is =
+  let first : eq x y ≡ true = grind only is in
+  let rest : list_eq eq a b ≡ true = grind only is in
+  (λ i. sound x y first i ∷ list-same eq sound a b rest i)

@@ -4,43 +4,22 @@ mod Fields {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Numbers.Bits use of_little_endian
-from Rattle.zstd.crate.needs use encode-extras-returns-goal, encode-impl-Bits-low-loop-left-init-goal, encode-impl-Bits-low-loop-left-preserved-goal, encode-log-returns-goal, encode-lowest-overflow_sub-result-goal, encode-lowest-returns-goal, encode-tag-returns-clause-bytes-goal, encode-three-returns-goal
-from Rattle.zstd.crate.proofs.Listing use four, joined, no-more
+from Rattle.zstd.crate.needs use out-impl-Bits-low-loop-left-init-goal, out-impl-Bits-low-loop-left-preserved-goal, out-lowest-overflow_sub-result-goal, out-lowest-returns-goal
+from Rattle.zstd.crate.proofs.Listing use joined, no-more
 from Rattle.zstd.crate.proofs.Powers use shifted-one
-from Rattle.zstd.specs use Field, Fit, Wrote, number_with, written
-from Rattle.zstd.types use encode-Bits
 from native.Bits use bit_and-two-pow-sub-one, two-pow-le-two-pow, two-pow-pos
 from native.List use length, length-append
 from native.Nat use mod-eq_of_lt, mod-lt, mul-le-mul_right, pow-add
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-pub encode-tag-returns-clause-bytes : encode-tag-returns-clause-bytes-goal {𝓁}
-encode-tag-returns-clause-bytes known =
-  known.from_le_bytes.ensures.value.1 ∙ sym (four known.args.«data».now known.args.i known.element-data.is known.element-data-2.is known.element-data-3.is known.element-data-4.is)
-
-pub encode-three-returns : encode-three-returns-goal {𝓁}
-encode-three-returns known =
-  let n = known.args.n in
-  let old = known.args.out.old in
-  known.push-3.ensures.value ∙ ap (λ it. it ++ [ n / 256 / 256 % 256 ]) (known.push-2.ensures.value ∙ ap (λ it. it ++ [ n / 256 % 256 ]) known.push.ensures.value)
-    ∙ joined (old ++ [ n % 256 ]) [ n / 256 % 256 ] [ n / 256 / 256 % 256 ] ∙ joined old [ n % 256 ] (n / 256 % 256 ∷ (n / 256 / 256 % 256 ∷ []))
-
-pub encode-lowest-overflow_sub-result : encode-lowest-overflow_sub-result-goal {𝓁}
-encode-lowest-overflow_sub-result known =
+pub out-lowest-overflow_sub-result : out-lowest-overflow_sub-result-goal {𝓁}
+out-lowest-overflow_sub-result known =
   subst (λ it. 1 ≤ it) (sym (shifted-one known.args.width 32 known.requires.short)) (two-pow-pos known.args.width)
 
-pub encode-lowest-returns : encode-lowest-returns-goal {𝓁}
-encode-lowest-returns known =
+pub out-lowest-returns : out-lowest-returns-goal {𝓁}
+out-lowest-returns known =
   ap (λ it. bit_and known.args.value (it - 1)) (shifted-one known.args.width 32 known.requires.short) ∙ bit_and-two-pow-sub-one known.args.width known.args.value
-
-pub encode-log-returns : encode-log-returns-goal {𝓁}
-encode-log-returns known =
-  let width = known.ilog2.result in
-  let (_, reached, under) = known.ilog2.ensures.value in
-  let range : known.args.n < 4294967296 = known.ranges.n in
-  let no : (32 ≤ width) → ⊥ = λ more. (let up : 4294967296 ≤ 2 ^ width = two-pow-le-two-pow 32 width more in omega only (up, reached, range)) in
-  (reached, under, omega only no)
 
 -- ---- Adding a field
 
@@ -69,8 +48,8 @@ below-power word low p q one two =
   let turned : q * p ≡ p * q = grind in
   omega only (one, room, same, turned)
 
-pub encode-impl-Bits-low-loop-left-init : encode-impl-Bits-low-loop-left-init-goal {𝓁}
-encode-impl-Bits-low-loop-left-init known =
+pub out-impl-Bits-low-loop-left-init : out-impl-Bits-low-loop-left-init-goal {𝓁}
+out-impl-Bits-low-loop-left-init known =
   let word = known.args.self.old.word in
   let used = known.args.self.old.used in
   let width = known.args.width in
@@ -90,8 +69,8 @@ encode-impl-Bits-low-loop-left-init known =
   , ( [], sym (no-more known.args.out.old)
     , (λ rest. (λ i. 0 + 1 * (all-is i + left-is i * rest)) ∙ start-sum word low (2 ^ used) (2 ^ width) rest) ) )
 
-pub encode-impl-Bits-low-loop-left-preserved : encode-impl-Bits-low-loop-left-preserved-goal {𝓁}
-encode-impl-Bits-low-loop-left-preserved known =
+pub out-impl-Bits-low-loop-left-preserved : out-impl-Bits-low-loop-left-preserved-goal {𝓁}
+out-impl-Bits-low-loop-left-preserved known =
   let (small, few, (more, out-is, same)) = known.loop-left.invariant in
   let all = known.loop-left.all in
   let left = known.loop-left.left in
@@ -108,35 +87,3 @@ encode-impl-Bits-low-loop-left-preserved known =
         (λ i. of-joined more [ byte ] i + power i * (known.all-2.is i + 2 ^ known.left-2.is i * rest))
           ∙ next-sum (of_little_endian more) k byte above (2 ^ (left - 8)) rest
           ∙ (λ i. of_little_endian more + k * (split i + sym whole i * rest)) ∙ same rest) ) )
-
--- ---- Fields together
-
-pub number-joined : (first second : List Field) (rest : ℕ) → number_with (first ++ second) rest ≡ number_with first (number_with second rest)
-number-joined [] _ _ = refl
-number-joined (field ∷ first) second rest = ap (λ it. field.1 + 2 ^ field.0 * it) (number-joined first second rest)
-
-pub fit-joined : (first second : List Field) → Fit first → Fit second → Fit (first ++ second)
-fit-joined [] _ _ more = more
-fit-joined (_ ∷ first) second (one, rest) more = (one, fit-joined first second rest more)
-
-pub written-joined : (a b : List ℕ) (word used rest : ℕ) → written (a ++ b) word used rest ≡ of_little_endian a + 256 ^ length a * written b word used rest
-written-joined a b word used rest =
-  let power : 256 ^ length (a ++ b) ≡ 256 ^ length a * 256 ^ length b = ap (λ it. 256 ^ it) (length-append a b) ∙ pow-add 256 (length a) (length b) in
-  (λ i. of-joined a b i + power i * (word + 2 ^ used * rest)) ∙ both-sums (of_little_endian a) (256 ^ length a) (of_little_endian b) (256 ^ length b) (word + 2 ^ used * rest)
-
-pub wrote-then : (a b c : encode-Bits) (x y z : List ℕ) (first second : List Field) → Wrote a b x y first → Wrote b c y z second → Wrote a c x z (first ++ second)
-wrote-then a b c x y z first second (fit, (one, y-is, same)) (fit', (two, z-is, same')) =
-  ( fit-joined first second fit fit'
-  , ( one ++ two, z-is ∙ ap (λ it. it ++ two) y-is ∙ joined x one two
-    , (λ rest. written-joined one two c.word c.used rest ∙ ap (λ it. of_little_endian one + 256 ^ length one * it) (same' rest) ∙ same (number_with second rest)
-        ∙ ap (λ it. a.word + 2 ^ a.used * it) (sym (number-joined first second rest))) ) )
-
-pub encode-extras-returns : encode-extras-returns-goal {𝓁}
-encode-extras-returns known =
-  let sequence = known.args.sequence.now in
-  let codes = known.args.codes in
-  let l : Field = (codes.literal_bits, sequence.literals % 2 ^ codes.literal_bits) in
-  let m : Field = (codes.matched_bits, (sequence.matched - 3) % 2 ^ codes.matched_bits) in
-  let o : Field = (codes.offset, (sequence.distance + 3) % 2 ^ codes.offset) in
-  wrote-then known.args.bits.old known.borrow-low.new known.args.bits.new known.args.out.old known.borrow-low-2.new known.args.out.new [ l ] (m ∷ (o ∷ [])) known.low.ensures.value
-    (wrote-then known.borrow-low.new known.borrow-low-3.new known.args.bits.new known.borrow-low-2.new known.borrow-low-4.new known.args.out.new [ m ] [ o ] known.low-2.ensures.value known.low-3.ensures.value)

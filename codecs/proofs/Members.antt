@@ -158,3 +158,8 @@ gzip-member-returns-clause-out known =
     ∙ ap (λ it. on_some it (λ size. cond (eqb sum (crc32 (drop start out)) && eqb size.0 ((length out - start) % 2 ^ 32)) (some (out, size.1)) none)) four
     ∙ ap (λ it. cond it (some (out, known.args.cursor.new.rest.now)) none) (let it : (eqb sum (crc32 (drop start out)) && eqb size ((length out - start) % 2 ^ 32)) ≡ true = grind only (sum-is, size-is) in it)
     ∙ ap (λ it. some (it, known.args.cursor.new.rest.now)) (sym known.end-out))
+
+pub gzip-decode_within-loop-cursor-smaller : needs.gzip-decode_within-loop-cursor-smaller-goal {𝓁}
+gzip-decode_within-loop-cursor-smaller known =
+  let after = known.borrow-member-2.new in let rest = known.borrow-member.new.rest.now in
+  let less = member-less known.args.limit known.loop-cursor.out known.loop-cursor.cursor.rest.now (after, rest) (grind auto) in omega only less

@@ -3,7 +3,7 @@ mod Decoding {𝓁} ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.zstd.crate.needs use decode-whole-loop-source-preserved-goal, decode-blocks-returns-in_err-block-clause-exact-goal, decode-blocks-returns-then-block-clause-exact-goal, decode-blocks-loop-source-preserved-goal, sequences-grow-returns-clause-grown-goal, sequences-sequences-loop-left-preserved-goal, decode-block-returns-then-kind-eq1-clause-exact-goal
+from Rattle.zstd.crate.needs use decode-decode_within-loop-source-preserved-goal, decode-blocks-returns-in_err-block-clause-exact-goal, decode-blocks-returns-then-block-clause-exact-goal, decode-blocks-loop-source-preserved-goal, sequences-grow-returns-clause-grown-goal, sequences-sequences-loop-left-preserved-goal, decode-block-returns-then-kind-eq1-clause-exact-goal
 from Rattle.zstd.crate.proofs.Listing use copied-long, take-past
 from Rattle.zstd.specs use frame_in, frames_in, taken, Chunk, Coding, Past, Recent, Rest, Step, Turn, byte_in, chunk_in, chunk_with, chunks_in, coding_now, grown_by, number_in, on_some, past_now, step_in, steps_from, turn_after
 from Rattle.core.specs.Numbers.Bits use of_little_endian
@@ -36,7 +36,7 @@ chunks-none : (steps : ℕ) (text : List ℕ) (past : Past) (out : List ℕ) (st
 chunks-none zero _ _ _ _ _ _ _ = refl
 chunks-none (suc steps) text past out start window end is = ap (λ it. on_some it (λ chunk. cond chunk.0.0 (some (chunk.0.2, chunk.1)) (chunks_in steps chunk.1 chunk.0.1 chunk.0.2 start window end))) is
 
-chunks-step : (steps : ℕ) (text : List ℕ) (past : Past) (out : List ℕ) (start window end : ℕ) (last : Bool) (after : Past) (grown rest : List ℕ) → 0 < steps
+pub chunks-step : (steps : ℕ) (text : List ℕ) (past : Past) (out : List ℕ) (start window end : ℕ) (last : Bool) (after : Past) (grown rest : List ℕ) → 0 < steps
   → chunk_in text past out start window end ≡ some ((last, after, grown), rest)
   → chunks_in steps text past out start window end ≡ cond last (some (grown, rest)) (chunks_in (steps - 1) rest after grown start window end)
 chunks-step zero _ _ _ _ _ _ _ _ _ _ one _ = absurd (omega one)
@@ -204,8 +204,8 @@ another (suc less) limit magic found out (first ∷ more) rest _ short is =
   , ap (λ it. on_some it (λ magic. cond (eqb magic.0 4247762216) (on_some (frame_in magic.1 out limit) (λ after. frames_in less after.1 true after.0 limit))
       (cond (eqb (magic.0 / 16) 25481893) (on_some (number_in 4 magic.1) (λ size. on_some (taken size.0 size.1) (λ it. frames_in less it.1 found out limit))) none))) is )
 
-pub decode-whole-loop-source-preserved : decode-whole-loop-source-preserved-goal {𝓁}
-decode-whole-loop-source-preserved known =
+pub decode-decode_within-loop-source-preserved : decode-decode_within-loop-source-preserved-goal {𝓁}
+decode-decode_within-loop-source-preserved known =
   let (room, (steps, short, same)) = known.loop-source.invariant in let text = known.loop-source.source.rest.now in let limit = known.args.limit in let out = known.loop-source.out in let found = known.loop-source.found in
   let magic = known.in_ok-magic.field-0 in let rest = known.borrow-number.new.rest.now in
   let some-it : 0 < length text = grind only (known.is_empty.ensures.value, known.loop-source-test.is) in
