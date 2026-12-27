@@ -1,0 +1,116 @@
+//! Framed Snappy: any number of blocks of up to 64 KiB, each with a checksum.
+//!
+//! <https://github.com/google/snappy/blob/main/framing_format.txt>
+
+use crate::crc::crc32c;
+use crate::cursor::Cursor;
+use crate::snappy;
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.List use length };
+ghost { from std.List use ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// The checksum as a file holds it.
+fn masked(crc: u32) -> u32
+    ensures { result ≡ specs.masked crc }
+{
+    (crc / 0x8000 + crc % 0x8000 * 0x2_0000).wrapping_add(0xa282_ead8)
+}
+
+/// What the first chunk holds.
+fn named(body: &[u8]) -> bool
+    ensures { result ≡ specs.named body.now }
+{
+    body.len() == 6 && body[0] == 115 && body[1] == 78 && body[2] == 97 && body[3] == 80 && body[4] == 112 && body[5] == 89
+}
+
+fn chunk<'a>(cursor: &mut Cursor<'a>) -> Option<(u8, &'a [u8])>
+    ensures { elim result [ Some it ↦ Some ((it.0, it.1.now), cursor.new.rest.now) | None ↦ None ] ≡ specs.chunk_in cursor.old.rest.now }
+{
+    let kind = cursor.byte()?;
+    let size = cursor.number(3)?;
+    let body = cursor.take(size as usize)?;
+    Some((kind, body))
+}
+
+/// The bytes of a chunk, if there are at most `room`.
+fn content(kind: u8, body: &[u8], room: usize) -> Option<Vec<u8>>
+    ensures exact { result ≡ specs.content kind body.now room }
+    ensures small { (it : _) → result ≡ Some it → length it ≤ room }
+{
+    if kind == 1 { return if body.len() <= room { Some(body.to_vec()) } else { None }; }
+    let mut cursor = Cursor { rest: body };
+    let size = snappy::size(&mut cursor)? as usize;
+    if size > room { return None; }
+    snappy::decode(body, size)
+}
+
+fn add(out: &mut Vec<u8>, kind: u8, body: &[u8], limit: usize) -> Option<()>
+    requires { length out.old ≤ limit }
+    ensures exact { elim result [ Some _ ↦ Some out.new | None ↦ None ] ≡ specs.chunk_step limit out.old kind body.now }
+    ensures room { length out.new ≤ limit }
+{
+    if kind == 255 { return if named(body) { Some(()) } else { None }; }
+    // Readers go past the kinds that are free for others to use.
+    if kind > 127 { return Some(()); }
+    if kind > 1 { return None; }
+    let mut cursor = Cursor { rest: body };
+    let sum = cursor.number(4)?;
+    let bytes = content(kind, cursor.rest, (limit - out.len()).min(65536))?;
+    if masked(crc32c(&bytes)) != sum { return None; }
+    out.extend_from_slice(&bytes);
+    Some(())
+}
+
+/// The bytes, if there are at most `limit` and every checksum is right.
+pub fn decode_within(input: &[u8], limit: usize) -> Option<Vec<u8>>
+    ensures { result ≡ specs.snappy_frames limit input.now }
+{
+    if input.is_empty() || input[0] != 255 { return None; }
+    let mut cursor = Cursor { rest: input };
+    let mut out = Vec::new();
+    while !cursor.rest.is_empty() {
+        let (kind, body) = chunk(&mut cursor)?;
+        add(&mut out, kind, body, limit)?;
+    }
+    Some(out)
+}
+
+/// The same, if there are exactly `expected`.
+pub fn decode(input: &[u8], expected: usize) -> Option<Vec<u8>>
+    ensures { result ≡ specs.exactly expected (specs.snappy_frames expected input.now) }
+{
+    let out = decode_within(input, expected)?;
+    if out.len() == expected { Some(out) } else { None }
+}
+
+/// One chunk. Bytes that don't get smaller stay as they are.
+fn write(out: &mut Vec<u8>, part: &[u8])
+    requires { length part.now ≤ 65536 }
+    ensures { specs.Adds out.old out.new (specs.Chunk part.now) }
+{
+    let sum = masked(crc32c(part));
+    let small = snappy::encode(part);
+    let less = small.len() < part.len();
+    let body: &[u8] = if less { &small } else { part };
+    let size = body.len() + 4;
+    out.extend_from_slice(&[if less { 0 } else { 1 }, (size % 256) as u8, (size / 256 % 256) as u8, (size / 65536) as u8]);
+    out.extend_from_slice(&sum.to_le_bytes());
+    out.extend_from_slice(body);
+}
+
+/// Decoding gives the input back.
+pub fn encode(input: &[u8]) -> Vec<u8>
+    ensures { specs.snappy_frames (length input.now) result ≡ Some input.now }
+{
+    let mut out = vec![255, 6, 0, 0, 115, 78, 97, 80, 112, 89];
+    let mut rest = input;
+    while !rest.is_empty() {
+        let (part, after) = rest.split_at(rest.len().min(65536));
+        write(&mut out, part);
+        rest = after;
+    }
+    out
+}

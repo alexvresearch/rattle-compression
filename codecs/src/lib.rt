@@ -20,5 +20,6 @@ mod inflate;
 mod matches;
 pub mod raw;
 pub mod snappy;
+pub mod snappy_frames;
 mod widths;
 pub mod zlib;

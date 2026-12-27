@@ -320,6 +320,7 @@ All bytes of that group must be present, including unused bits.
 | [`codecs::zlib::{encode, encode_at, encode_with, decode, decode_within, decode_with}`](codecs/src/zlib.rt) | A zlib stream with its Adler-32 checksum. The `_with` functions take a dictionary, and `decode_within` takes a limit when the size is not known. |
 | [`codecs::raw`](codecs/src/raw.rt) | The same functions for DEFLATE without a wrapper, as in ZIP files. |
 | [`codecs::snappy::{encode, decode}`](codecs/src/snappy.rt) | Raw Snappy blocks. Input to the encoder must be shorter than 4 GiB. Larger inputs return an empty vector. |
+| [`codecs::snappy_frames::{encode, decode, decode_within}`](codecs/src/snappy_frames.rt) | Framed Snappy streams of any length, with a CRC32C checksum for each 64 KiB. |
 | [`codecs::crc::crc32`](codecs/src/crc.rt) | CRC32 over a byte slice. |
 | [`codecs::hybrid::{decode, flags}`](codecs/src/hybrid.rt) | Parquet run-length and bit-packed values. `decode` accepts a value count up to 2³¹ and a width up to 32 bits. Use `flags` only for one-bit values and counts from 1 through 2³¹. |
 

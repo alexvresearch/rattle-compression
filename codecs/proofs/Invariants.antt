@@ -4,7 +4,7 @@ use Rattle.codecs.crate.given {𝓁} as goal
 use Rattle.codecs.specs as specs
 from Prim.Native.Nat use zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌≤◌, ◌%◌, ◌<◌, ◌^◌
 from RattleGenerated.Prelude use Some
-from native.List use drop, get_elem?, length, replicate, set, take
+from native.List use drop, get_elem?, get_or, length, replicate, set, take
 from std.Option use none
 from std.Bool use false, true
 from std.List use List, [], ◌++◌
@@ -280,4 +280,16 @@ adler-part = record {
 abbrev pub adler-adler32 : goal.adler-adler32-given {0}
 adler-adler32 = record {
   loop-rest = λ now. (now.a < 65521) × (now.b < 65521) × (specs.adler_on now.a now.b now.rest.now ≡ specs.adler_on 1 0 now.bytes.now);
+}
+
+abbrev pub snappy_frames-decode_within : goal.snappy_frames-decode_within-given {0}
+snappy_frames-decode_within = record {
+  loop-cursor = λ now. (length now.out ≤ now.limit) × ((steps : ℕ) × (length now.cursor.rest.now ≤ steps)
+    × (specs.chunks_from (length now.input.now) now.limit [] now.input.now ≡ specs.chunks_from steps now.limit now.out now.cursor.rest.now));
+}
+
+abbrev pub snappy_frames-encode : goal.snappy_frames-encode-given {0}
+snappy_frames-encode = record {
+  loop-rest = λ now. (done : List ℕ) × (now.input.now ≡ done ++ now.rest.now) × (get_or now.out 0 0 ≡ 255)
+    × ((limit : ℕ) (rest : List ℕ) → length now.input.now ≤ limit → specs.chunks_from (length (now.out ++ rest)) limit [] (now.out ++ rest) ≡ specs.chunks_from (length rest) limit done rest);
 }

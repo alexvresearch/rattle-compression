@@ -1,0 +1,48 @@
+use compression::{crc::crc32c, snappy, snappy_frames::{decode, decode_within, encode}};
+
+const START: [u8; 10] = [255, 6, 0, 0, 115, 78, 97, 80, 112, 89];
+
+fn chunk(out: &mut Vec<u8>, kind: u8, body: &[u8], bytes: &[u8]) {
+    let crc = crc32c(bytes);
+    let sum = crc.rotate_right(15).wrapping_add(0xa282_ead8);
+    out.push(kind);
+    out.extend_from_slice(&(body.len() as u32 + 4).to_le_bytes()[..3]);
+    out.extend_from_slice(&sum.to_le_bytes());
+    out.extend_from_slice(body);
+}
+
+fn main() {
+    assert_eq!(encode(b""), START.to_vec());
+    let mut noise = Vec::new();
+    let mut state = 7u32;
+    for _ in 0..70_000 { state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); noise.push((state / 0x100_0000) as u8); }
+    for len in [0, 1, 5, 65_535, 65_536, 65_537, 70_000] {
+        for bytes in [&noise[..len], &b"north,12\n".repeat(8_000)[..len]] {
+            let framed = encode(bytes);
+            assert_eq!(decode(&framed, len), Some(bytes.to_vec()));
+            assert_eq!(decode_within(&framed, len + 9), Some(bytes.to_vec()));
+            assert_eq!(decode(&framed, len + 1), None);
+            if len > 0 { assert_eq!(decode_within(&framed, len - 1), None); }
+        }
+    }
+
+    // Both kinds, a chunk to skip, padding and a second start.
+    let mut mixed = START.to_vec();
+    chunk(&mut mixed, 1, b"Oslo\n", b"Oslo\n");
+    mixed.extend_from_slice(&[0x80, 2, 0, 0, 1, 2, 0xfe, 1, 0, 0, 0]);
+    mixed.extend_from_slice(&START);
+    chunk(&mut mixed, 0, &snappy::encode(b"Lima\n"), b"Lima\n");
+    assert_eq!(decode_within(&mixed, 100), Some(b"Oslo\nLima\n".to_vec()));
+    // Every cut inside a chunk is an error, and so is every changed byte of a checksum.
+    let whole = [10, 23, 29, 34, 44, mixed.len()];
+    for end in 0..mixed.len() { assert_eq!(decode_within(&mixed[..end], 100).is_some(), whole.contains(&end)); }
+    for i in 14..18 { let mut bad = mixed.clone(); bad[i] ^= 1; assert_eq!(decode_within(&bad, 100), None); }
+    // A kind that readers may not skip, and a chunk with too many bytes.
+    let mut bad = START.to_vec();
+    bad.extend_from_slice(&[2, 0, 0, 0]);
+    assert_eq!(decode_within(&bad, 100), None);
+    let mut bad = START.to_vec();
+    chunk(&mut bad, 1, &noise[..65_537], &noise[..65_537]);
+    assert_eq!(decode_within(&bad, 100_000), None);
+    println!("ok framed Snappy, skipped chunks, checksums and limits");
+}

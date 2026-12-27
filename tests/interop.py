@@ -13,6 +13,60 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = b"north,12\nsouth,97\n" * 7300
 
 
+def crc32c(data):
+    crc = 0xffffffff
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = crc >> 1 ^ (0x82f63b78 if crc & 1 else 0)
+    return crc ^ 0xffffffff
+
+
+def snappy_block(block):
+    size = shift = at = 0
+    while True:
+        size |= (block[at] & 127) << shift
+        shift, at = shift + 7, at + 1
+        if block[at - 1] < 128:
+            break
+    out = bytearray()
+    while at < len(block):
+        tag, at = block[at], at + 1
+        if tag & 3 == 0:
+            count = tag >> 2
+            if count > 59:
+                wide = count - 59
+                count, at = int.from_bytes(block[at:at + wide], "little"), at + wide
+            out += block[at:at + count + 1]
+            at += count + 1
+            continue
+        if tag & 3 == 1:
+            count, back, at = (tag >> 2 & 7) + 4, tag >> 5 << 8 | block[at], at + 1
+        else:
+            wide = 2 if tag & 3 == 2 else 4
+            count, back, at = (tag >> 2) + 1, int.from_bytes(block[at:at + wide], "little"), at + wide
+        for _ in range(count):
+            out.append(out[-back])
+    if len(out) != size:
+        raise ValueError("Snappy block has another size")
+    return bytes(out)
+
+
+def snappy_frames(stream):
+    if stream[:10] != b"\xff\x06\0\0sNaPpY":
+        raise ValueError("No Snappy stream")
+    out, at = b"", 10
+    while at < len(stream):
+        kind, size = stream[at], int.from_bytes(stream[at + 1:at + 4], "little")
+        body, at = stream[at + 4:at + 4 + size], at + 4 + size
+        data = snappy_block(body[4:]) if kind == 0 else body[4:]
+        crc = crc32c(data)
+        if (crc >> 15 | crc << 17 & 0xffffffff) + 0xa282ead8 & 0xffffffff != int.from_bytes(body[:4], "little"):
+            raise ValueError("Wrong Snappy checksum")
+        out += data
+    return out
+
+
 def reference_frames():
     return {
         "gzip": gzip.compress(DATA, mtime=0),
@@ -24,7 +78,7 @@ def reference_frames():
 def program(frames):
     # The single-file runner reads its source from a tar stream. Embed the
     # reference bytes so this check also works with a remote Docker daemon.
-    source = r'''use compression::{gzip, raw, zlib};
+    source = r'''use compression::{gzip, raw, snappy_frames, zlib};
 use pages::{Decoder, Descriptor, Encoder, Format, Reader};
 use std::io::{self, Write};
 
@@ -60,6 +114,9 @@ fn main() {
     }
     let Ok(()) = reader.finish() else { panic!(); };
     assert_eq!(reader.remaining(), 0);
+    let framed = snappy_frames::encode(&original);
+    sink.write_all(&(framed.len() as u32).to_le_bytes()).unwrap();
+    sink.write_all(&framed).unwrap();
     for level in 0..10u32 {
         let encoded = gzip::encode_at(&original, level);
         sink.write_all(&(encoded.len() as u32).to_le_bytes()).unwrap();
@@ -92,6 +149,11 @@ def main():
         if decoded != DATA:
             raise ValueError(f"{name} changed the original bytes")
         print(f"ok {name} in both directions, {len(DATA)} bytes")
+    size, = struct.unpack("<I", result[:4])
+    framed, result = result[4:4 + size], result[4 + size:]
+    if snappy_frames(framed) != DATA:
+        raise ValueError("Framed Snappy changed the original bytes")
+    print("ok framed Snappy, read by the reader in this file")
     readers = {
         "gzip": lambda: zlib.decompressobj(31),
         "zlib with a dictionary": lambda: zlib.decompressobj(15, b"south,97\nnorth,12\n"),
