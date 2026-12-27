@@ -97,16 +97,6 @@ pub fn encode_block(input: &[u8]) -> Vec<u8>
     out
 }
 
-/// Whether the four bytes at `pos` can come from `at`.
-#[inline(always)]
-fn fits(input: &[u8], at: usize, pos: usize) -> bool
-    requires room { pos + 4 ≤ length input.now }
-    ensures { result ≡ true → (at < pos) × (pos ≤ at + 65535) × specs.SameRun input.now at pos 4 }
-{
-    if at >= pos || pos - at > 65535 { return false; }
-    word(input, at) == word(input, pos)
-}
-
 /// Encode a block. The level goes from 1, the fastest, to 9, the smallest.
 /// Reading it gives the input back.
 pub fn encode_block_at(input: &[u8], level: u32) -> Vec<u8>
@@ -121,7 +111,7 @@ pub fn encode_block_at(input: &[u8], level: u32) -> Vec<u8>
         let mut pos = 0;
         while pos <= input.len() - 12 {
             let Some((start, at)) = places.find(input, pos) else { pos += 1; continue; };
-            if start < pos || start > input.len() - 12 || !fits(input, at, start) { pos += 1; continue; }
+            if start > input.len() - 12 { pos += 1; continue; }
             let len = run(input, at, start);
             piece(&mut out, &input[anchor..start], (start - at) as u16, len - 4);
             pos = start + len;

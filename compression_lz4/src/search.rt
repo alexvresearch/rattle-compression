@@ -1,5 +1,13 @@
-//! A search for longer copies. Its answers are only hints: the writer checks
-//! each one before it uses it.
+//! A search for longer copies.
+
+use crate::word;
+
+ghost { from Prim.Native.Nat use ℕ, max, min, ◌-◌, ◌+◌, ◌≤◌, ◌<◌, ◌^◌ };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from native.List use get_or, length, replicate, set };
+ghost { from std.Logic use ◌⊎◌ };
+ghost { from std.List use List };
+ghost { from std.Path use ◌≡◌ };
 
 /// The last place of each hash, and for each place the one before with the
 /// same hash. Both count from one, and zero is none.
@@ -12,9 +20,27 @@ pub(crate) struct Places {
     tries: usize,
 }
 
+#[inline(always)]
+fn at(list: &[u32], i: usize) -> u32
+    ensures { result ≡ get_or list.now i 0 }
+{
+    if i < list.len() { list[i] } else { 0 }
+}
+
+/// A place past the end takes nothing.
+#[inline(always)]
+fn put(list: &mut Vec<u32>, i: usize, value: u32)
+    ensures { list.new ≡ set list.old i value }
+{
+    if i < list.len() { list[i] = value; }
+}
+
 /// How many bytes from both places on are the same, up to five bytes before the end.
 #[inline(always)]
-fn same(input: &[u8], at: usize, pos: usize) -> usize {
+fn same(input: &[u8], at: usize, pos: usize) -> usize
+    ensures bytes { specs.SameRun input.now at pos result }
+    ensures room { (result ≡ 0) ⊎ (pos + result + 5 ≤ length input.now) }
+{
     if at > pos || input.len() < 5 { return 0; }
     let end = input.len() - 5;
     let mut n = 0usize;
@@ -23,50 +49,58 @@ fn same(input: &[u8], at: usize, pos: usize) -> usize {
 }
 
 impl Places {
-    pub(crate) fn new(level: u32) -> Places {
+    pub(crate) fn new(level: u32) -> Places
+        ensures empty { (result.last ≡ replicate 65536 0) × (result.before ≡ replicate 65536 0) × (result.next ≡ 0) }
+        ensures tries { result.tries ≡ 2 ^ min level 9 }
+    {
         Places { last: vec![0; 65536], before: vec![0; 65536], next: 0, tries: 1usize << level.min(9) }
     }
 
     #[inline(always)]
-    fn slot(&self, input: &[u8], pos: usize) -> usize {
-        let Some(four) = input.get(pos..pos.saturating_add(4)) else { return 0; };
-        if four.len() < 4 { return 0; }
-        let word = u32::from_le_bytes([four[0], four[1], four[2], four[3]]);
-        (word.wrapping_mul(0x9e37_79b1) >> 16) as usize
+    fn slot(&self, input: &[u8], pos: usize) -> usize
+        ensures { result ≡ specs.slot_of input.now pos }
+    {
+        if input.len() < 4 || pos > input.len() - 4 { return 0; }
+        (word(input, pos).wrapping_mul(0x9e37_79b1) / 65536) as usize
     }
 
     /// Put all places below this one in the lists.
     #[inline(always)]
-    fn fill(&mut self, input: &[u8], pos: usize) {
+    fn fill(&mut self, input: &[u8], pos: usize)
+        ensures lists { (self.new.last, self.new.before) ≡ specs.listed (pos - self.old.next) input.now self.old.next (self.old.last, self.old.before) }
+        ensures next { self.new.next ≡ max self.old.next pos }
+        ensures tries { self.new.tries ≡ self.old.tries }
+    {
         while self.next < pos {
             let slot = self.slot(input, self.next);
             let place = self.next % 65536;
             self.next += 1;
-            if let Some(last) = self.last.get_mut(slot) {
-                if let Some(before) = self.before.get_mut(place) { *before = *last; }
-                *last = self.next.min(0xffff_ffff) as u32;
-            }
+            let last = at(&self.last, slot);
+            put(&mut self.before, place, last);
+            put(&mut self.last, slot, self.next.min(0xffff_ffff) as u32);
         }
     }
 
     /// The longest copy for this place, and where it comes from. A copy of
     /// less than four bytes is none.
     #[inline(always)]
-    fn best(&mut self, input: &[u8], pos: usize) -> (usize, usize) {
+    fn best(&mut self, input: &[u8], pos: usize) -> (usize, usize)
+        ensures { (result.0 ≡ 3) ⊎ specs.IsCopy input.now result.1 pos result.0 }
+    {
         self.fill(input, pos);
         let mut size = 3usize;
         let mut from = 0usize;
-        let mut next = match self.last.get(self.slot(input, pos)) { Some(it) => *it as usize, None => 0 };
+        let mut next = at(&self.last, self.slot(input, pos)) as usize;
         let mut left = self.tries;
         while left > 0 && next != 0 && next <= pos && pos - (next - 1) < 65536 {
-            let at = next - 1;
+            let from_here = next - 1;
             if pos.saturating_add(size) >= input.len() { break; }
             // Only a longer copy is of use.
-            if input[at + size] == input[pos + size] {
-                let found = same(input, at, pos);
-                if found > size { size = found; from = at; }
+            if input[from_here + size] == input[pos + size] {
+                let found = same(input, from_here, pos);
+                if found > size { size = found; from = from_here; }
             }
-            next = match self.before.get(at % 65536) { Some(it) => *it as usize, None => 0 };
+            next = at(&self.before, from_here % 65536) as usize;
             left -= 1;
         }
         (size, from)
@@ -74,7 +108,9 @@ impl Places {
 
     /// A copy from this place on or soon after it: where it goes and where it comes from.
     #[inline(always)]
-    pub(crate) fn find(&mut self, input: &[u8], pos: usize) -> Option<(usize, usize)> {
+    pub(crate) fn find(&mut self, input: &[u8], pos: usize) -> Option<(usize, usize)>
+        ensures { (it : _) → result ≡ Some it → (pos ≤ it.0) × ((size : ℕ) × specs.IsCopy input.now it.1 it.0 size) }
+    {
         let (mut size, mut from) = self.best(input, pos);
         if size < 4 { return None; }
         let mut start = pos;

@@ -1,0 +1,130 @@
+# Parquet V2 data pages
+
+[Guide](README.md) · [API reference](../API.md) · [Pages under a limit](pages.md)
+
+Run `./run examples/parquet_v2.rt` to [rebuild eight nullable INT32 rows](../examples/parquet_v2.rt)
+from definition levels and Snappy-compressed PLAIN values.
+
+```rust
+use compression::pages::{FlatColumn, Format, Reader, V2Descriptor};
+
+fn main() {
+    let input = [3, 0xad, 20, 12, 7, 0, 0, 0, 62, 4, 0];
+    let page = V2Descriptor {
+        format: Some(Format::Snappy), compressed_size: 11, size: 22,
+        repetition_size: 0, definition_size: 2,
+    };
+    let mut reader = Reader::new(&input, 64, 256);
+    let Ok(body) = reader.read_v2(page) else { panic!(); };
+    let column = FlatColumn { optional: true, num_rows: 8, num_values: 8, num_nulls: 3 };
+    let Ok(rows) = body.plain_i32(column, 16) else { panic!(); };
+    assert_eq!(rows, vec![Some(7), None, Some(7), Some(7), None, Some(7), None, Some(7)]);
+    assert_eq!(reader.remaining(), 234);
+}
+```
+
+Start the input just after the page header. Supply the following fields
+after checking the header for negative lengths.
+
+| `V2Descriptor` field | Source |
+| --- | --- |
+| `compressed_size` | `PageHeader.compressed_page_size`, including both level streams |
+| `size` | `PageHeader.uncompressed_page_size`, also including both streams |
+| `repetition_size` | `DataPageHeaderV2.repetition_levels_byte_length` |
+| `definition_size` | `DataPageHeaderV2.definition_levels_byte_length` |
+| `format` | `None` if the column is uncompressed or `is_compressed` is false. Otherwise use `Some(format)` for the column codec, including when the flag is absent. |
+
+Use `Format::Snappy`, `Gzip`, `Zstd` or `Lz4Block` for SNAPPY, GZIP,
+ZSTD or LZ4_RAW respectively. Reject unsupported compressed codecs
+when reading the header. Reserve `None` for raw values.
+
+`V2Payload` borrows `repetition` and `definition` in wire order.
+`values()` returns a slice of the uncompressed value bytes. Raw values
+borrow the input too. The payload owns any decompressed values.
+The caller handles the schema, header parsing, page checksums and
+selection of the value decoder.
+
+`read_v2` and `read` share one position and output budget. Both check
+truncation before limits. A level prefix that exceeds either total,
+a raw length mismatch or a codec failure returns
+`ReadError::Decode(Error::InvalidPage(i))`. All errors leave the input,
+position and budget unchanged. A successful V2 page consumes exactly
+`compressed_size` input bytes and charges `size` bytes.
+
+## Flat PLAIN INT32 columns
+
+Call `body.plain_i32(column, limit)` after checking for a flat
+INT32 leaf and PLAIN encoding. Set `FlatColumn.optional` from the schema
+and copy `num_rows`, `num_values` and `num_nulls` from `DataPageHeaderV2`
+after checking for negative counts. The result is a `Vec<Option<i32>>` in
+row order. Each present row consumes one signed little-endian word.
+Nulls consume no value bytes.
+
+Set a trusted row limit independently of the reader's byte budget.
+The method borrows the value bytes and allocates the output rows.
+Optional columns also use a temporary `Vec<u32>` of definition levels.
+An error leaves the payload available for another call. The successful
+`read_v2` has already advanced the reader and charged the page.
+
+| Error in check order | Cause |
+| --- | --- |
+| `PlainError::Limit` | `num_rows` exceeds `limit`. |
+| `PlainError::InvalidCount` | The row count exceeds `i32::MAX`, the value count differs from the row count, nulls exceed rows or a required column declares nulls. |
+| `PlainError::InvalidValues` | The value length differs from `4 * (num_rows - num_nulls)`. |
+| `PlainError::InvalidLevels` | Repetition bytes are present, a required column has definition bytes, or optional definitions fail to encode exactly the declared rows and nulls. |
+
+## Flat PLAIN BYTE_ARRAY columns
+
+Call `body.plain_bytes(column, limit)` for a flat BYTE_ARRAY leaf
+with PLAIN encoding. Use the same `FlatColumn` counts and trusted row
+limit as for INT32. Run `./run examples/parquet_binary.rt` to
+[count attachments and sum their sizes](../examples/parquet_binary.rt).
+
+The result is a `Vec<Option<&[u8]>>` in row order. Each present value
+borrows a slice from `body.values()`, so keep the payload alive while
+using the rows. An empty attachment consumes a four-byte zero length
+and returns `Some(&[])`. A null consumes no bytes and returns `None`.
+The method accepts arbitrary binary data without checking UTF-8.
+
+The checks run in this order.
+
+1. `Limit` and `InvalidCount` have the same conditions as for INT32.
+2. `InvalidLevels` rejects unexpected repetition or definition bytes,
+   malformed flags and a mismatch between flags and header counts.
+3. `InvalidValues` rejects a missing or partial four-byte little-endian
+   length, a length above `i32::MAX`, a truncated value or trailing bytes.
+   Lengths are checked against the remaining bytes before taking a slice.
+
+Use the level streams directly for nested columns. Dictionary indices
+need a separate decoder and dictionary. The payload alone cannot identify
+the schema or value encoding.
+
+## Repetition and definition levels
+
+Run `./run examples/parquet_lists.rt` to [rebuild five list rows](../examples/parquet_lists.rt)
+from nine level pairs and six PLAIN values. The example distinguishes a
+null list, an empty list and a null element.
+
+Call `pages::decode_levels(input, max_level, count, limit)` separately for
+`body.repetition` and `body.definition`. Pass the maximum level from the
+schema as a `u32`. For both calls use the page's nonnegative
+`DataPageHeaderV2.num_values` as `count`, including nulls. A list can
+contribute several levels to a single row. The caller checks that the
+two streams describe valid rows and match the stored values.
+
+Set a trusted `limit` in levels per call. Each successful call returns
+a `Vec<u32>` with exactly `count` entries. Budget four bytes per entry
+plus spare capacity, separately from the reader's byte limits. A level
+error leaves the page consumed and the reader's byte charge unchanged.
+
+A maximum of zero requires an empty stream and yields all zeros. For
+positive maxima the decoder derives the bit width and reads
+[hybrid RLE and bit-packed runs](https://parquet.apache.org/docs/file-format/data-pages/encodings/)
+without a length prefix. Only the final packed group may have padding.
+All bytes of that group must be present, including unused bits.
+
+| Error in check order | Cause |
+| --- | --- |
+| `LevelError::Limit` | `count` exceeds `limit`. |
+| `LevelError::InvalidCount` | `count` exceeds `i32::MAX`, the Parquet header limit. |
+| `LevelError::InvalidStream` | A run is malformed, the stream has missing or extra bytes, or a decoded level exceeds the schema maximum. |

@@ -1,0 +1,71 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Bitstream {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.compression_zstd.crate.needs use encode-extras-returns-clause-fields-goal, encode-wide-returns-clause-fields-goal
+from Rattle.compression_zstd.crate.proofs.Fields {𝓁} use of-joined
+from Rattle.compression_zstd.crate.proofs.Listing use joined
+from Rattle.compression_zstd.specs use Field, Fit, Wrote, number_with, wide_fields, written
+from Rattle.compression_zstd.types use out-Bits
+from RattleGenerated.Prelude use inl, inr
+from native.Bool use leb
+from native.List use length, length-append
+from native.Nat use pow-add
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+fit-both : (a b : List Field) → Fit a → Fit b → Fit (a ++ b)
+fit-both [] _ _ good = good
+fit-both (_ ∷ a) b (one, more) good = (one, fit-both a b more good)
+
+number-both : (a b : List Field) (rest : ℕ) → number_with (a ++ b) rest ≡ number_with a (number_with b rest)
+number-both [] _ _ = refl
+number-both (field ∷ a) b rest = ap (λ n. field.1 + 2 ^ field.0 * n) (number-both a b rest)
+
+-- Fields written one after the other.
+pub wrote-both : (one two three : out-Bits) (a b c : List ℕ) (f g : List Field) → Wrote one two a b f → Wrote two three b c g → Wrote one three a c (f ++ g)
+wrote-both one two three a b c f g (fit, (more, is, same)) (fit', (more', is', same')) =
+  ( fit-both f g fit fit', ( more ++ more', is' ∙ ap (λ it. it ++ more') is ∙ joined a more more'
+  , (λ rest.
+      let j = 256 ^ length more in
+      let k = 256 ^ length more' in
+      let power : 256 ^ length (more ++ more') ≡ j * k = ap (λ n. 256 ^ n) (length-append more more') ∙ pow-add 256 (length more) (length more') in
+      let last = three.word + 2 ^ three.used * rest in
+      (λ i. of-joined more more' i + power i * last) ∙ regroup (of_little_endian more) j (of_little_endian more') k last
+        ∙ ap (λ it. of_little_endian more + j * it) (same' rest) ∙ same (number_with g rest) ∙ ap (λ n. one.word + 2 ^ one.used * n) (sym (number-both f g rest))) ) )
+  where
+    regroup : (a j b k last : ℕ) → a + j * b + j * k * last ≡ a + j * (b + k * last)
+    regroup a j b k last = grind
+
+pub encode-wide-returns-clause-fields : encode-wide-returns-clause-fields-goal {𝓁}
+encode-wide-returns-clause-fields known = elim known.if-width-le16.branch [
+    inl way ↦ subst (λ it. Wrote known.args.bits.old known.args.bits.new known.args.out.old known.args.out.new (cond it one two)) (sym (let it : leb width 16 ≡ true = grind only way.if-width-le16.is in it)) way.low.ensures.fields
+  | inr way ↦
+      let least : way.min.result ≡ width - 16 = grind only (way.min.ensures.value, known.requires) in
+      subst (λ it. Wrote known.args.bits.old known.args.bits.new known.args.out.old known.args.out.new (cond it one two)) (sym (let it : leb width 16 ≡ false = grind only way.if-width-le16.is in it))
+        (wrote-both known.args.bits.old way.borrow-low-else-width-le16.new known.args.bits.new known.args.out.old way.borrow-low-else-width-le16-2.new known.args.out.new [ (16, value % 65536) ] [ (width - 16, value / 65536 % 65536 % 2 ^ (width - 16)) ]
+          (subst (λ n. Wrote known.args.bits.old way.borrow-low-else-width-le16.new known.args.out.old way.borrow-low-else-width-le16-2.new [ (16, n) ]) (let it : value % 65536 % 65536 ≡ value % 65536 = omega in it) way.low-else-width-le16.ensures.fields)
+          (subst (λ n. Wrote way.borrow-low-else-width-le16.new known.args.bits.new way.borrow-low-else-width-le16-2.new known.args.out.new [ (n, value / 65536 % 65536 % 2 ^ n) ]) least way.low-else-width-le16-2.ensures.fields))
+  ]
+  where
+    width : ℕ
+    width = known.args.width
+    value : ℕ
+    value = known.args.value
+    one : List Field
+    one = [ (width, value % 65536 % 2 ^ width) ]
+    two : List Field
+    two = (16, value % 65536) ∷ [ (width - 16, value / 65536 % 65536 % 2 ^ (width - 16)) ]
+
+pub encode-extras-returns-clause-fields : encode-extras-returns-clause-fields-goal {𝓁}
+encode-extras-returns-clause-fields known =
+  let step = known.args.step.now in
+  let parts = known.args.parts in
+  let one = wide_fields step.literals parts.literal_bits in
+  let two = wide_fields (step.matched - 3) parts.matched_bits in
+  let three = wide_fields step.offset parts.offset in
+  wrote-both known.args.bits.old known.borrow-wide.new known.args.bits.new known.args.out.old known.borrow-wide-2.new known.args.out.new one (two ++ three) known.wide.ensures.fields
+    (wrote-both known.borrow-wide.new known.borrow-wide-3.new known.args.bits.new known.borrow-wide-2.new known.borrow-wide-4.new known.args.out.new two three (subst (λ n. Wrote known.borrow-wide.new known.borrow-wide-3.new known.borrow-wide-2.new known.borrow-wide-4.new (wide_fields n known.args.parts.matched_bits)) known.saturating_sub.ensures.value known.wide-2.ensures.fields) known.wide-3.ensures.fields)

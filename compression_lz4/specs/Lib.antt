@@ -2,7 +2,7 @@ from Prim.Native.Nat use bit_xor, min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian, rotate_left
 from RattleGenerated.Prelude use Some, ⊤
 from native.Bool use eqb, leb, ltb
-from native.List use drop, get_elem?, get_or, length, replicate, take
+from native.List use drop, get_elem?, get_or, length, replicate, set, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
@@ -87,6 +87,20 @@ IsBlock history before block after = (pieces : List Piece) × (literals : List �
 abbrev pub Begun : (input : List ℕ) → (anchor : ℕ) → (block : List ℕ) → Type 0
 Begun input anchor block = (pieces : List Piece) × (block ≡ pieces_bytes pieces) × Reaches 0 [] pieces × (replayed [] pieces ≡ take anchor input)
   × EndsWell (last_copy [] pieces) (length input - anchor) (length input)
+
+-- A copy of these many bytes for the place `pos`, from an earlier one that an offset can reach.
+abbrev pub IsCopy : List ℕ → (start pos count : ℕ) → Type 0
+IsCopy bytes start pos count = (start < pos) × (pos ≤ start + 65535) × (4 ≤ count) × (pos + count + 5 ≤ length bytes) × SameRun bytes start pos count
+
+-- Where the lists of places keep these four bytes.
+abbrev pub slot_of : List ℕ → (pos : ℕ) → ℕ
+slot_of bytes pos = cond (leb (pos + 4) (length bytes)) (word_at bytes pos * 2654435761 % 2 ^ 32 / 65536) 0
+
+-- The last place of each slot, and the one before each place, after these many more places.
+abbrev pub listed : (count : ℕ) → List ℕ → (next : ℕ) → List ℕ × List ℕ → List ℕ × List ℕ
+listed zero _ _ lists = lists
+listed (suc count) bytes next (last, before) =
+  listed count bytes (next + 1) (set last (slot_of bytes next) (min (next + 1) 4294967295), set before (next % 65536) (get_or last (slot_of bytes next) 0))
 
 -- ---- XXH32 with seed zero
 

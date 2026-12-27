@@ -1,0 +1,25 @@
+-- Writing only adds bytes.
+mod Adding where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.compression_zstd.crate.proofs.Listing use joined, no-more
+from Rattle.compression_zstd.specs.Writing use Keeps
+from native.List use length, length-append
+from std.List use List, [], ◌++◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub keeps-same : (a : List ℕ) → Keeps a a
+unfolding Keeps
+keeps-same a = ([], sym (no-more a))
+
+pub keeps-more : (a b more : List ℕ) → Keeps a b → Keeps a (b ++ more)
+unfolding Keeps
+keeps-more a b more (added, is) = (added ++ more, ap (λ it. it ++ more) is ∙ joined a added more)
+
+pub keeps-on : (a b c : List ℕ) → Keeps a b → Keeps b c → Keeps a c
+unfolding Keeps
+keeps-on a b c (one, is) (two, then) = (one ++ two, then ∙ ap (λ it. it ++ two) is ∙ joined a one two)
+
+pub keeps-as : (a b more : List ℕ) → b ≡ a ++ more → Keeps a b
+unfolding Keeps
+keeps-as _ _ more is = (more, is)

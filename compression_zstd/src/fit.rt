@@ -5,14 +5,21 @@ use crate::bits::{log2, power};
 use crate::fse::Fse;
 use crate::out::Bits;
 
-ghost { from Prim.Native.Nat use min };
+ghost { from Prim.Native.Nat use ℕ, min, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌^◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.Bool use eqb, ltb };
+ghost { from native.List use get_elem?, get_or, length, replicate, set };
+ghost { from std.Bool use cond, ◌||◌ };
+ghost { from std.List use [], ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// The longest Huffman code.
 const DEEPEST: usize = 11;
 
 /// 256 times the logarithm to base two, roughly.
-pub(crate) fn weight(n: u32) -> usize {
+pub(crate) fn weight(n: u32) -> usize
+    ensures { result ≡ specs.weight n }
+{
     if n == 0 { return 0; }
     let whole = log2(n as usize);
     256 * whole + (n as usize * 256 >> whole) - 256
@@ -25,16 +32,32 @@ pub(crate) fn small(n: usize) -> u32
     n.min(0xffff_ffff) as u32
 }
 
-fn at(list: &[u32], i: usize) -> u32 {
-    match list.get(i) { Some(it) => *it, None => 0 }
+#[inline(always)]
+pub(crate) fn at(list: &[u32], i: usize) -> u32
+    ensures { result ≡ get_or list.now i 0 }
+{
+    if i < list.len() { list[i] } else { 0 }
 }
 
-fn put(list: &mut Vec<u32>, i: usize, value: u32) {
-    if let Some(it) = list.get_mut(i) { *it = value; }
+/// The entry at this place, if there is one.
+#[inline(always)]
+fn picked(list: &[u32], i: usize) -> Option<u32>
+    ensures { result ≡ get_elem? list.now i }
+{ if i < list.len() { Some(list[i]) } else { None } }
+
+/// A place past the end takes nothing.
+#[inline(always)]
+pub(crate) fn put(list: &mut Vec<u32>, i: usize, value: u32)
+    ensures { list.new ≡ set list.old i value }
+{
+    if i < list.len() { list[i] = value; }
 }
 
 /// The symbols that occur, the rarest first.
-fn order(counts: &[u32]) -> Vec<u32> {
+fn order(counts: &[u32]) -> Vec<u32>
+    requires { length counts.now ≤ 256 }
+    ensures { specs.Occur counts.now result }
+{
     let mut order: Vec<u32> = Vec::new();
     let mut symbol = 0usize;
     while symbol < counts.len() {
@@ -55,7 +78,9 @@ fn order(counts: &[u32]) -> Vec<u32> {
 
 /// How deep each of these counts lies in a tree that joins the two rarest
 /// again and again.
-fn depths(sums: Vec<u32>) -> Vec<u32> {
+fn depths(sums: Vec<u32>) -> Vec<u32>
+    ensures { length result ≡ length sums + (length sums - 1) }
+{
     let mut sums = sums;
     let leaves = sums.len();
     let mut parents = vec![0u32; leaves];
@@ -93,10 +118,16 @@ fn depths(sums: Vec<u32>) -> Vec<u32> {
 }
 
 /// The share of the longest codes that a code of this length takes.
-fn share(length: u32) -> usize { power(DEEPEST - (length as usize).min(DEEPEST)) }
+fn share(length: u32) -> usize
+    ensures { result ≡ 2 ^ (11 - min length 11) }
+{ power(DEEPEST - (length as usize).min(DEEPEST)) }
 
 /// Code lengths that fill the table exactly, from one to eleven.
-fn lengths(counts: &[u32]) -> Vec<u32> {
+fn lengths(counts: &[u32]) -> Vec<u32>
+    requires { length counts.now ≤ 256 }
+    ensures size { length result ≡ length counts.now }
+    ensures short { specs.AtMost 11 result }
+{
     let order = order(counts);
     let mut sums = Vec::new();
     let mut i = 0usize;
@@ -135,7 +166,7 @@ fn lengths(counts: &[u32]) -> Vec<u32> {
     }
     let mut by_symbol = vec![0u32; counts.len()];
     i = 0;
-    while i < order.len() { put(&mut by_symbol, at(&order, i) as usize, at(&lengths, i)); i += 1; }
+    while i < order.len() { put(&mut by_symbol, at(&order, i) as usize, at(&lengths, i).min(11)); i += 1; }
     by_symbol
 }
 
@@ -149,7 +180,10 @@ pub(crate) struct Codes {
 
 impl Codes {
     /// For two or more different bytes.
-    pub(crate) fn new(counts: &[u32]) -> Option<Codes> {
+    pub(crate) fn new(counts: &[u32]) -> Option<Codes>
+        requires { length counts.now ≤ 256 }
+        ensures { (it : _) → result ≡ Some it → (length it.codes ≡ length counts.now) × (length it.lengths ≡ length counts.now) × specs.AtMost 11 it.lengths × (1 ≤ length it.header) }
+    {
         let lengths = lengths(counts);
         let mut depth = 0u32;
         let mut symbols = 0usize;
@@ -188,10 +222,14 @@ impl Codes {
     }
 
     #[inline(always)]
-    pub(crate) fn length(&self, byte: usize) -> usize { at(&self.lengths, byte) as usize }
+    pub(crate) fn length(&self, byte: usize) -> usize
+        ensures { result ≡ get_or self.now.lengths byte 0 }
+    { at(&self.lengths, byte) as usize }
 
     /// These bytes as one stream. The reader starts with what is written last.
-    pub(crate) fn stream(&self, bytes: &[u8], out: &mut Vec<u8>) {
+    pub(crate) fn stream(&self, bytes: &[u8], out: &mut Vec<u8>)
+        ensures { specs.Follows 1 out.old out.new }
+    {
         let mut bits = Bits::new();
         let mut i = bytes.len();
         while i > 0 {
@@ -204,7 +242,9 @@ impl Codes {
 }
 
 /// The weights but the last, which the reader can work out.
-fn describe(weights: &[u32]) -> Option<Vec<u8>> {
+fn describe(weights: &[u32]) -> Option<Vec<u8>>
+    ensures { (it : _) → result ≡ Some it → (1 ≤ length it) × (length it ≤ 128) }
+{
     let mut out = Vec::new();
     if let Some(packed) = packed(weights) {
         if packed.len() < 128 && (weights.len() > 128 || packed.len() < (weights.len() + 1) / 2) {
@@ -224,7 +264,9 @@ fn describe(weights: &[u32]) -> Option<Vec<u8>> {
 }
 
 /// The weights with a table of their own. Two states take turns.
-fn packed(weights: &[u32]) -> Option<Vec<u8>> {
+fn packed(weights: &[u32]) -> Option<Vec<u8>>
+    ensures { (it : _) → result ≡ Some it → 1 ≤ length it }
+{
     if weights.len() < 3 { return None; }
     let mut counts = vec![0u32; 13];
     let mut i = 0usize;
@@ -264,7 +306,10 @@ pub(crate) struct Counts {
 
 /// Counts in the same proportion, for a table of at most `most` bits. None
 /// for fewer than two symbols.
-pub(crate) fn fitted(counts: &[u32], most: usize) -> Option<Counts> {
+pub(crate) fn fitted(counts: &[u32], most: usize) -> Option<Counts>
+    requires { 5 ≤ most }
+    ensures { (it : _) → result ≡ Some it → (5 ≤ it.log) × (it.log ≤ most) × (it.log ≤ 9) × (length it.codes ≤ length counts.now) }
+{
     let mut total = 0u32;
     let mut different = 0u32;
     let mut i = 0usize;
@@ -330,13 +375,18 @@ pub(crate) struct Coder {
 
 impl Coder {
     /// Also write the counts for the reader.
-    pub(crate) fn new(counts: &Counts, out: &mut Vec<u8>) -> Option<Coder> {
+    pub(crate) fn new(counts: &Counts, out: &mut Vec<u8>) -> Option<Coder>
+        ensures { (it : _) → result ≡ Some it → (it.log ≡ counts.now.log) × (it.log ≤ 9) × specs.Follows 0 out.old out.new }
+    {
         write_counts(counts, out)?;
         Coder::of(&Fse::new(&counts.codes, counts.log)?, counts.log)
     }
 
     /// One symbol alone needs no bits.
-    pub(crate) fn alone(symbol: usize) -> Coder {
+    pub(crate) fn alone(symbol: usize) -> Coder
+        ensures states { (result.log ≡ 0) × (result.states ≡ [ 0 ]) }
+        ensures first { (result.firsts ≡ replicate (min symbol 255) 0 ++ [ 0 ]) × (result.counts ≡ replicate (min symbol 255) 0 ++ [ 1 ]) }
+    {
         let mut firsts = vec![0u32; symbol.min(255)];
         let mut counts = vec![0u32; symbol.min(255)];
         firsts.push(0);
@@ -344,7 +394,9 @@ impl Coder {
         Coder { log: 0, firsts, counts, states: vec![0] }
     }
 
-    pub(crate) fn of(table: &Fse, log: usize) -> Option<Coder> {
+    pub(crate) fn of(table: &Fse, log: usize) -> Option<Coder>
+        ensures { (it : _) → result ≡ Some it → (it.log ≡ log) × (log ≤ 9) × (length it.firsts ≡ length it.counts) × specs.AtMost (2 ^ log) it.states }
+    {
         if log > 9 { return None; }
         let size = power(log);
         let mut firsts = Vec::new();
@@ -366,36 +418,51 @@ impl Coder {
     }
 
     /// A state with this symbol.
-    pub(crate) fn first(&self, symbol: usize) -> Option<u32> {
+    pub(crate) fn first(&self, symbol: usize) -> Option<u32>
+        ensures { result ≡ cond (eqb (get_or self.now.counts symbol 0) 0) None (get_elem? self.now.states (get_or self.now.firsts symbol 0)) }
+    {
         if at(&self.counts, symbol) == 0 { return None; }
-        Some(*self.states.get(at(&self.firsts, symbol) as usize)?)
+        picked(&self.states, at(&self.firsts, symbol) as usize)
     }
 
     /// The one that takes the most bits to leave.
-    fn widest(&self, symbol: usize) -> Option<u32> { self.first(symbol) }
+    fn widest(&self, symbol: usize) -> Option<u32>
+        ensures { result ≡ cond (eqb (get_or self.now.counts symbol 0) 0) None (get_elem? self.now.states (get_or self.now.firsts symbol 0)) }
+    { self.first(symbol) }
 
     /// The state with this symbol that comes before `next`, and how many of
     /// the lowest bits of `next` lead there.
     #[inline(always)]
-    pub(crate) fn previous(&self, symbol: usize, next: u32) -> Option<(u32, u32)> {
+    pub(crate) fn previous(&self, symbol: usize, next: u32) -> Option<(u32, u32)>
+        ensures small { (it : _) → result ≡ Some it → it.1 ≤ 32 }
+        ensures exact {
+            result ≡ cond (eqb (get_or self.now.counts symbol 0) 0 || ltb (2 ^ min self.now.log 9 + next) (get_or self.now.counts symbol 0)) None
+              (specs.on_some (get_elem? self.now.states (get_or self.now.firsts symbol 0 + (specs.place_before self.now.log (get_or self.now.counts symbol 0) next).0))
+                (λ it. Some (it, (specs.place_before self.now.log (get_or self.now.counts symbol 0) next).1)))
+        }
+    {
         let count = at(&self.counts, symbol) as usize;
         let target = power(self.log.min(9) as usize) + next as usize;
         if count == 0 || target < count { return None; }
         let width = log2(target / count);
         let row = (target >> width).saturating_sub(count);
-        Some((*self.states.get(at(&self.firsts, symbol) as usize + row)?, width as u32))
+        Some((picked(&self.states, at(&self.firsts, symbol) as usize + row)?, width as u32))
     }
 }
 
 /// How many symbols in a row from this one on don't occur.
-fn zeros(codes: &[u16], from: usize) -> usize {
+fn zeros(codes: &[u16], from: usize) -> usize
+    ensures { (i : ℕ) → i < result → get_elem? codes.now (from + i) ≡ Some 1 }
+{
     let mut n = 0usize;
     while codes.get(from.saturating_add(n)) == Some(&1) { n += 1; }
     n
 }
 
 /// Section 4.1.1, from the lowest bit on.
-fn write_counts(counts: &Counts, out: &mut Vec<u8>) -> Option<()> {
+fn write_counts(counts: &Counts, out: &mut Vec<u8>) -> Option<()>
+    ensures { result ≡ Some tt → specs.Follows 0 out.old out.new }
+{
     if counts.log < 5 || counts.log > 9 { return None; }
     let mut bits = Bits::new();
     bits.low(out, (counts.log - 5) as u32, 4);

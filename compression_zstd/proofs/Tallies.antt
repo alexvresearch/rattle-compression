@@ -1,0 +1,209 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Tallies {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use log2, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.compression_zstd.crate.needs use encode-cost-returns-goal, encode-counts_of-loop-i-preserved-goal, encode-different-loop-i-preserved-goal, encode-more-returns-goal, encode-number-loop-left-preserved-goal, encode-number-returns-goal, encode-parts_of-returns-clause-codes-goal, encode-write_sequences-loop-i-preserved-goal, encode-uniform-returns-goal, fit-at-returns-goal, fit-impl-Coder-of-loop-state-preserved-goal, fit-lengths-loop-i-4-init-goal, fit-lengths-loop-i-4-preserved-goal, fit-impl-Coder-previous-returns-clause-small-goal, fit-order-loop-i-init-goal, fit-order-loop-i-preserved-goal, fit-order-loop-symbol-preserved-goal, fit-picked-returns-goal, fit-put-returns-goal, out-impl-Bits-end-returns-goal
+from Rattle.compression_zstd.crate.proofs.Adding use keeps-on
+from Rattle.compression_zstd.crate.proofs.Listing use got, got-drop, got-take, joined, list-same, no-more, opens
+from Rattle.compression_zstd.crate.proofs.Pieces use Each, each-more, each-set, inside, set-past, some-same, there
+from Rattle.compression_zstd.specs use bump, counted, different
+from RattleGenerated.Prelude use Some, inl, inr
+from native.Bits use two-pow-le-two-pow
+from native.Bool use eqb
+from native.Nat use div-le_self
+from native.List use drop, get_elem?, get_elem?-eq-none, get_or, get_or-eq_default, get_or-replicate, length, length-replicate, length-set, replicate, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub fit-at-returns : fit-at-returns-goal {𝓁}
+fit-at-returns known = elim known.if-i-len.branch [
+    inl way ↦ way.value-is ∙ sym (got known.args.list.now known.args.i way.element-list.is)
+  | inr way ↦ way.value-is ∙ sym (get_or-eq_default known.args.list.now 0 (omega (way.if-i-len.is, known.len.ensures.value)))
+  ]
+
+pub fit-picked-returns : fit-picked-returns-goal {𝓁}
+fit-picked-returns known = elim known.if-i-len.branch [
+    inl way ↦ way.value-is ∙ sym way.element-list.is
+  | inr way ↦ way.value-is ∙ sym (get_elem?-eq-none known.args.list.now (omega (way.if-i-len.is, known.len.ensures.value)))
+  ]
+
+pub fit-put-returns : fit-put-returns-goal {𝓁}
+fit-put-returns known = elim known.if-i-len.branch [
+    inl way ↦ sym way.deref_mut.ensures.after ∙ way.end-value ∙ ap (λ it. set it known.args.i known.args.value) way.deref_mut.ensures.before
+  | inr way ↦ way.end-list ∙ sym (set-past known.args.list.old known.args.i known.args.value (omega (way.if-i-len.is, known.len.ensures.value)))
+  ]
+
+pub out-impl-Bits-end-returns : out-impl-Bits-end-returns-goal {𝓁}
+out-impl-Bits-end-returns known = elim known.if-used-gt0.branch [
+    inl way ↦ way.push.ensures.value ∙ ap (λ it. known.args.out.old ++ cond it [] [ known.args.self.word ]) (sym (let it : eqb known.args.self.used 0 ≡ false = grind only way.if-used-gt0.is in it))
+  | inr way ↦ way.end-out ∙ sym (no-more known.args.out.old) ∙ ap (λ it. known.args.out.old ++ cond it [] [ known.args.self.word ]) (sym (let it : eqb known.args.self.used 0 ≡ true = grind only way.if-used-gt0.is in it))
+  ]
+
+pub encode-number-loop-left-preserved : encode-number-loop-left-preserved-goal {𝓁}
+encode-number-loop-left-preserved known =
+  let n = known.loop-left.n in
+  let next : suc known.left.result ≡ known.loop-left.left = omega (known.left.is, known.loop-left-test.is) in
+  (λ i. known.push.ensures.value i ++ little_endian known.left.result (known.n.is i))
+    ∙ joined known.loop-left.out [ n % 256 ] (little_endian known.left.result (n / 256))
+    ∙ ap (λ count. known.loop-left.out ++ little_endian count n) next ∙ known.loop-left.invariant
+
+pub encode-number-returns : encode-number-returns-goal {𝓁}
+encode-number-returns known =
+  let none' : known.loop-left.left ≡ 0 = omega known.loop-left-test.is in
+  known.end-out ∙ sym (no-more known.loop-left.out) ∙ ap (λ count. known.loop-left.out ++ little_endian count known.loop-left.n) (sym none') ∙ known.loop-left.invariant
+
+below : (width bits n : ℕ) → 2 ^ width ≤ n → n < 2 ^ bits → width < bits
+below width bits n low high =
+  let no : bits ≤ width → ⊥ = λ more. (let up = two-pow-le-two-pow bits width more in omega (up, low, high)) in
+  omega no
+
+pub encode-parts_of-returns-clause-codes : encode-parts_of-returns-clause-codes-goal {𝓁}
+encode-parts_of-returns-clause-codes known it is =
+  subst (λ it. (it.literal < 36) × (it.matched < 53) × (it.offset < 32)) (some-same is)
+    (known.literal_code-literal.ensures.code, known.match_code-matched.ensures.code, below known.log2.result 32 known.args.step.now.offset known.log2.ensures.value.0 known.ranges.step-offset)
+
+pub fit-impl-Coder-previous-returns-clause-small : fit-impl-Coder-previous-returns-clause-small-goal {𝓁}
+fit-impl-Coder-previous-returns-clause-small known it is =
+  let n = known.target-2.result / known.count.result in
+  let few : 2 ^ known.min.result ≤ 512 = two-pow-le-two-pow known.min.result 9 (grind only known.min.ensures.value) in
+  let next : known.args.next < 4294967296 = known.ranges.next in
+  let small : known.target-2.result < 2 ^ 33 = omega (known.target-2.is, known.power.ensures.value, few, next) in
+  let part : n ≤ known.target-2.result = div-le_self known.target-2.result known.count.result in
+  let width : known.log2-width.result < 33 = below known.log2-width.result 33 n known.log2-width.ensures.value.0 (omega (small, part)) in
+  subst (λ it. it.1 ≤ 32) (some-same is) (omega width)
+
+pub encode-write_sequences-loop-i-preserved : encode-write_sequences-loop-i-preserved-goal {𝓁}
+encode-write_sequences-loop-i-preserved known =
+  let (added, narrow) = known.loop-i.invariant in
+  let is = known.in_ok-part.is in
+  let (literal, matched) = known.parts_of-part.ensures.small known.in_ok-part.field-0 is in
+  let offset = (known.parts_of-part.ensures.codes known.in_ok-part.field-0 is).2 in
+  ( added
+  , subst (Each (λ it. (it.literal_bits ≤ 32) × (it.matched_bits ≤ 32) × (it.offset ≤ 32))) (sym known.push-2.ensures.value)
+      (each-more _ known.loop-i.parts known.in_ok-part.field-0 narrow (omega literal, omega matched, omega offset)) )
+
+pub encode-more-returns : encode-more-returns-goal {𝓁}
+encode-more-returns known = elim known.if-symbol-len.branch [
+    inl way ↦
+      let counts = known.args.counts.old in
+      let old : way.element-value.value ≡ get_or counts known.args.symbol 0 =
+            sym (got way.deref.result.now known.args.symbol way.element-value.is) ∙ ap (λ it. get_or it known.args.symbol 0) way.deref.ensures.value in
+      sym way.deref_mut.ensures.after ∙ way.end-value
+        ∙ (λ i. set (way.deref_mut.ensures.before i) known.args.symbol ((way.saturating_add-deref_mut.ensures.value ∙ ap (λ n. min (n + 1) 4294967295) old) i))
+  | inr way ↦ way.end-counts ∙ sym (set-past known.args.counts.old known.args.symbol _ (omega (way.if-symbol-len.is, known.len.ensures.value)))
+  ]
+
+pub encode-counts_of-loop-i-preserved : encode-counts_of-loop-i-preserved-goal {𝓁}
+encode-counts_of-loop-i-preserved known =
+  let (same, size) = known.loop-i.invariant in
+  let symbols = known.args.symbols.now in
+  let i = known.loop-i.i in
+  ( (λ k. counted (drop ((known.i.is ∙ (let it : i + 1 ≡ suc i = omega in it)) k) symbols) (known.more.ensures.value k))
+      ∙ ap (λ it. counted it known.loop-i.counts) (sym (opens symbols i known.element-symbols.is)) ∙ same
+  , known.more.ensures.size ∙ size )
+
+pub encode-different-loop-i-preserved : encode-different-loop-i-preserved-goal {𝓁}
+encode-different-loop-i-preserved known =
+  let (less, same) = known.loop-i.invariant in
+  let counts = known.args.counts.now in
+  let i = known.loop-i.i in
+  let x = known.element-counts.value in
+  let rest = different (drop (suc i) counts) in
+  let now : different (drop i counts) ≡ cond (eqb x 0) 0 1 + rest = ap different (opens counts i known.element-counts.is) in
+  let then : different (drop known.i.result counts) ≡ rest = ap (λ k. different (drop k counts)) (known.i.is ∙ (let it : i + 1 ≡ suc i = omega in it)) in
+  elim known.if-counts-ne0.branch [
+    inl way ↦
+      let one' : (let it : ℕ = cond (eqb x 0) 0 1 in it) ≡ 1 = (let it : eqb x 0 ≡ false = grind only way.if-counts-ne0.is in ap (λ it. cond it 0 1) it) in
+      (omega (less, way.n-is, way.n.is, known.i.is), omega (same, now, then, one', way.n-is, way.n.is))
+  | inr way ↦
+      let none' : (let it : ℕ = cond (eqb x 0) 0 1 in it) ≡ 0 = (let it : eqb x 0 ≡ true = grind only way.if-counts-ne0.is in ap (λ it. cond it 0 1) it) in
+      (omega (less, way.n-is, known.i.is), omega (same, now, then, none', way.n-is))
+  ]
+
+pub encode-cost-returns : encode-cost-returns-goal {𝓁}
+encode-cost-returns known _ _ i count is some-of = known.loop-i.invariant i count (let within = inside known.args.counts.now i is in omega (within, known.loop-i-test.is, known.len.ensures.value)) is some-of
+
+-- A list that is the same as itself moved by one has one entry again and again.
+all-one : (list : List ℕ) → drop 1 list ≡ take (length list - 1) list → (i : ℕ) → i < length list → get_or list i 0 ≡ get_or list 0 0
+all-one list same zero _ = refl
+all-one list same (suc i) less =
+  ap (λ k. get_or list k 0) (let it : suc i ≡ 1 + i = omega in it) ∙ sym (got-drop list 1 i) ∙ ap (λ it. get_or it i 0) same
+    ∙ got-take list (length list - 1) i (omega less) ∙ all-one list same i (omega less)
+
+pub encode-uniform-returns : encode-uniform-returns-goal {𝓁}
+encode-uniform-returns known yes' = elim known.after-if-not-is_empty.branch [
+    inl way ↦
+      let list = known.args.data.now in
+      let some-there : 1 ≤ length list = (let it : eqb (length list) 0 ≡ false = sym known.is_empty.ensures.value ∙ way.if-not-is_empty.is in grind only it) in
+      let front : way.index.result.now ≡ drop 1 list = grind (auto, way.index.ensures.value) in
+      let back : way.index-then-not-is_empty.result.now ≡ take (length list - 1) list = grind (auto, way.index-then-not-is_empty.ensures.value, way.len.ensures.value) in
+      let same = list-same _ (λ x y is. grind (auto, is)) way.index.result.now way.index-then-not-is_empty.result.now (sym way.eq.ensures.value ∙ way.if-eq.is) in
+      (some-there, all-one list (sym front ∙ same ∙ back))
+  | inr way ↦ absurd (grind only (yes', way.value-is))
+  ]
+
+-- ---- Lists of symbols and states
+
+pub fit-order-loop-i-init : fit-order-loop-i-init-goal {𝓁}
+fit-order-loop-i-init known =
+  let counts = known.args.counts.now in
+  let symbol = known.loop-symbol.symbol in
+  let few : symbol < 256 = omega (known.loop-symbol-test.is, known.len.ensures.value, known.requires) in
+  let same : known.small.result ≡ symbol = grind only (known.small.ensures.value, few) in
+  let there' : 1 ≤ get_or counts symbol 0 = (let is = known.at.ensures.value in let not = known.if-at-ne0.is in grind only (is, not)) in
+  ( grind (auto, known.i.is, known.len-then-at-ne0.ensures.value, known.push.ensures.value)
+  , subst (Each (λ it. 1 ≤ get_or counts it 0)) (sym known.push.ensures.value)
+      (each-more _ known.loop-symbol.order known.small.result known.loop-symbol.invariant (subst (λ it. 1 ≤ get_or counts it 0) (sym same) there')) )
+
+pub fit-order-loop-i-preserved : fit-order-loop-i-preserved-goal {𝓁}
+fit-order-loop-i-preserved known =
+  let (less, all) = known.loop-i.invariant in
+  let counts = known.args.counts.now in
+  let order = known.loop-i.order in
+  let i = known.loop-i.i in
+  let before : known.at-before.result ≡ get_or order (i - 1) 0 = known.at-before.ensures.value ∙ ap (λ it. get_or it (i - 1) 0) known.deref-then-at-at.ensures.value in
+  let good : 1 ≤ get_or counts known.at-before.result 0 = subst (λ it. 1 ≤ get_or counts it 0) (sym before) (all (i - 1) (get_or order (i - 1) 0) (there order (i - 1) (omega (less, known.if-i-gt0.is)))) in
+  ( subst (λ it. known.i-2.result < length it) (sym known.put.ensures.value) (let same = length-set order i known.at-before.result in omega (same, less, known.i-2.is))
+  , subst (Each (λ it. 1 ≤ get_or counts it 0)) (sym known.put.ensures.value) (each-set _ order i known.at-before.result all good) )
+
+pub fit-order-loop-symbol-preserved : fit-order-loop-symbol-preserved-goal {𝓁}
+fit-order-loop-symbol-preserved known = elim known.if-at-ne0.branch [
+    inl way ↦
+      let counts = known.args.counts.now in
+      let symbol = known.loop-symbol.symbol in
+      let few : symbol < 256 = omega (known.loop-symbol-test.is, known.len.ensures.value, known.requires) in
+      let same : way.small-then-at-ne0.result ≡ symbol = grind only (way.small-then-at-ne0.ensures.value, few) in
+      let there' : 1 ≤ get_or counts symbol 0 = (let is = known.at.ensures.value in let not = way.if-at-ne0.is in grind only (is, not)) in
+      subst (Each (λ it. 1 ≤ get_or counts it 0)) (sym (way.order-is ∙ way.put-then-at-ne0.ensures.value))
+        (each-set _ way.loop-i.order way.loop-i.i _ way.loop-i.invariant.1 (subst (λ it. 1 ≤ get_or counts it 0) (sym same) there'))
+  | inr way ↦ subst (Each (λ it. 1 ≤ get_or known.args.counts.now it 0)) (sym way.order-is) known.loop-symbol.invariant
+  ]
+
+pub fit-lengths-loop-i-4-init : fit-lengths-loop-i-4-init-goal {𝓁}
+fit-lengths-loop-i-4-init known =
+  let count = known.vec!len.result in
+  let is : known.vec!from_zero-by_symbol.result ≡ replicate count 0 = grind (auto, known.vec!from_zero-by_symbol.ensures.elements) in
+  ( known.vec!from_zero-by_symbol.ensures.len ∙ known.vec!len.ensures.value
+  , subst (Each (λ it. it ≤ 11)) (sym is) (λ i item at-i.
+      let long = length-replicate {A = ℕ} count 0 in
+      let within = inside (replicate count 0) i at-i in
+      let zero' : item ≡ 0 = sym (got (replicate count 0) i at-i) ∙ get_or-replicate 0 0 count (omega (within, long)) in
+      omega zero') )
+
+pub fit-lengths-loop-i-4-preserved : fit-lengths-loop-i-4-preserved-goal {𝓁}
+fit-lengths-loop-i-4-preserved known =
+  let (size, all) = known.loop-i-4.invariant in
+  ( ap length known.put-3.ensures.value ∙ length-set known.loop-i-4.by_symbol known.at-4.result known.min.result ∙ size
+  , subst (Each (λ it. it ≤ 11)) (sym known.put-3.ensures.value) (each-set _ known.loop-i-4.by_symbol known.at-4.result known.min.result all (grind only known.min.ensures.value)) )
+
+pub fit-impl-Coder-of-loop-state-preserved : fit-impl-Coder-of-loop-state-preserved-goal {𝓁}
+fit-impl-Coder-of-loop-state-preserved known = elim known.if-symbol-symbol.branch [
+    inl way ↦
+      let small : way.small-then-symbol-symbol.result ≤ 2 ^ known.args.log = grind only (way.small-then-symbol-symbol.ensures.value, known.loop-state-test.is, known.power-size.ensures.value) in
+      subst (Each (λ it. it ≤ 2 ^ known.args.log)) (sym (way.states-is ∙ way.push-then-symbol-symbol.ensures.value)) (each-more _ known.loop-state.states _ known.loop-state.invariant small)
+  | inr way ↦ subst (Each (λ it. it ≤ 2 ^ known.args.log)) (sym way.states-is) known.loop-state.invariant
+  ]

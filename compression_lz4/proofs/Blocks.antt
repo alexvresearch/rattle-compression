@@ -4,7 +4,7 @@ mod Blocks {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
-from Rattle.compression_lz4.crate.needs use encode-earlier-returns-clause-found-goal, encode-encode_block-loop-pos-preserved-2-goal, encode-encode_block-returns-clause-format-goal, encode-encode_block_at-loop-pos-preserved-3-goal, encode-encode_block_at-returns-clause-format-goal, encode-fits-returns-goal, encode-extra-loop-n-preserved-goal, encode-extra-returns-goal, encode-run-loop-pos-preserved-goal, word-returns-clause-bytes-goal, word-returns-goal
+from Rattle.compression_lz4.crate.needs use encode-earlier-returns-clause-found-goal, encode-encode_block-loop-pos-preserved-2-goal, encode-encode_block-returns-clause-format-goal, encode-encode_block_at-loop-pos-preserved-3-goal, encode-encode_block_at-returns-clause-format-goal, encode-extra-loop-n-preserved-goal, encode-extra-returns-goal, encode-run-loop-pos-preserved-goal, word-returns-clause-bytes-goal, word-returns-goal
 from Rattle.compression_lz4.crate.proofs.Older {𝓁} use older-at, older-later
 from Rattle.compression_lz4.specs use Begun, EndsWell, IsBlock, Piece, Reaches, SameRun, after_piece, copied, last_copy, length_bytes, literal_bytes, piece_bytes, pieces_bytes, replayed, summands
 from RattleGenerated.Prelude use ⊤
@@ -255,16 +255,6 @@ encode-encode_block-returns-clause-format known =
   , sym (ap (λ it. it ++ drop anchor input) read ∙ take-all input anchor)
   , subst (λ n. EndsWell (last_copy [] pieces) n (length input)) (sym (long-drop input anchor)) ends )
 
-pub encode-fits-returns : encode-fits-returns-goal {𝓁}
-encode-fits-returns known = λ is.
-  let bytes = known.args.input.now in
-  let at = known.args.at in
-  let pos = known.args.pos in
-  let words : known.word.result ≡ known.word-2.result = grind only is in
-  let same : take 4 (drop at bytes) ≡ take 4 (drop pos bytes) = sym known.word.ensures.bytes ∙ ap (little_endian 4) words ∙ known.word-2.ensures.bytes in
-  ( known.if-at-pos.is, omega (known.if-pos-gt65535.is)
-  , (λ i small. sym (got-take (drop at bytes) 4 i small ∙ got-drop bytes at i) ∙ ap (λ it. get_or it i 0) same ∙ got-take (drop pos bytes) 4 i small ∙ got-drop bytes pos i) )
-
 pub encode-encode_block_at-loop-pos-preserved-3 : encode-encode_block_at-loop-pos-preserved-3-goal {𝓁}
 encode-encode_block_at-loop-pos-preserved-3 known =
   let input = known.args.input.now in
@@ -272,10 +262,10 @@ encode-encode_block_at-loop-pos-preserved-3 known =
   let (placed, _, begun) = known.loop-pos.invariant in
   let start = known.in-Some.field-0.0 in
   let at = known.in-Some.field-0.1 in
-  let (before, near, _) = known.fits.ensures.value known.if-not-fits.is in
-  let long : known.len-else-start-pos.result ≡ length input = known.len-else-start-pos.ensures.value in
+  let (later, (_, (before, near, _, _, _))) = known.find-start.ensures.value known.in-Some.field-0 known.in-Some.is in
+  let long : known.len-then-len-ge13-2.result ≡ length input = known.len-then-len-ge13-2.ensures.value in
   let many : 13 ≤ length input = subst (λ n. 13 ≤ n) known.len.ensures.value known.if-len-ge13.is in
-  let after : now.anchor ≤ start = omega only (placed, known.if-start-pos.is) in
+  let after : now.anchor ≤ start = omega only (placed, later) in
   let room : start + 12 ≤ length input = omega only (known.if-start-len.is, long, many) in
   let made = begun-more input now.anchor start at known.run-len.result now.out begun after room before near known.run-len.ensures.long known.run-len.ensures.room known.run-len.ensures.same in
   let slice : known.index.result.now ≡ take (start - now.anchor) (drop now.anchor input) = grind (auto, known.index.ensures.value, cut input now.anchor start after) in

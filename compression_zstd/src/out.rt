@@ -1,6 +1,8 @@
 //! Bits on their way out.
 
 ghost { from Prim.Native.Nat use ◌+◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from native.Bool use eqb };
+ghost { from std.Bool use cond };
 ghost { from std.List use [], ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
@@ -32,7 +34,8 @@ impl Bits {
     #[inline]
     pub(crate) fn low(&mut self, out: &mut Vec<u8>, value: u32, width: u32)
         requires short { width ≤ 17 }
-        ensures { specs.Wrote self.old self.new out.old out.new [ (width, value % 2 ^ width) ] }
+        ensures fields { specs.Wrote self.old self.new out.old out.new [ (width, value % 2 ^ width) ] }
+        ensures added { specs.Follows 0 out.old out.new }
     {
         let mut all = self.word + (lowest(value, width) << self.used);
         let mut left = self.used + width;
@@ -53,7 +56,9 @@ impl Bits {
     }
 
     /// Fill the last byte with zeros.
-    pub(crate) fn end(self, out: &mut Vec<u8>) {
+    pub(crate) fn end(self, out: &mut Vec<u8>)
+        ensures { out.new ≡ out.old ++ cond (eqb self.used 0) [] [ self.word ] }
+    {
         if self.used > 0 { out.push(self.word as u8); }
     }
 }

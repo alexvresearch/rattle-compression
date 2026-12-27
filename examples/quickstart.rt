@@ -1,9 +1,20 @@
-use compression::gzip;
+use compression::{gzip, lz4, snappy_frames, zstd};
 
 fn main() {
-    let rows = b"city,count\nOslo,17\nLima,25\n";
-    let member = gzip::encode(rows);
-    let decoded = gzip::decode(&member, rows.len()).unwrap();
-    assert_eq!(decoded, rows);
-    println!("{} bytes recovered", decoded.len());
+    let mut log = Vec::new();
+    for i in 0..2000u32 {
+        let line = format!("{:02}:{:02} sensor {} reads {}\n", i / 60 % 24, i % 60, i % 7, 180 + i * i % 53);
+        log.extend_from_slice(line.as_bytes());
+    }
+    println!("log    {:>6} bytes", log.len());
+    println!("snappy {:>6} bytes", snappy_frames::encode(&log).len());
+    println!("lz4    {:>6} bytes", lz4::encode_frame(&log).len());
+    println!("gzip   {:>6} bytes", gzip::encode(&log).len());
+    println!("zstd   {:>6} bytes", zstd::encode(&log).len());
+
+    // You decide how much a file may unpack to, whatever it says itself.
+    let packed = zstd::encode_at(&log, 9);
+    assert!(zstd::decode_within(&packed, 1000).is_none());
+    assert_eq!(zstd::decode_within(&packed, 1_000_000).unwrap(), log);
+    println!("{} bytes came back", log.len());
 }

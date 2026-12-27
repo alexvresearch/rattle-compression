@@ -1,0 +1,216 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Steps {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.compression_zstd.crate.needs use search-impl-Places-steps-loop-pos-preserved-2-goal, search-impl-Places-steps-loop-self-preserved-goal, search-impl-Places-steps-returns-goal
+from Rattle.compression_zstd.crate.proofs.Listing use cut, got-take, long-take, no-more, past-end, take-full, take-next, take-on
+from Rattle.compression_zstd.crate.proofs.Pieces use some-same
+from Rattle.compression_zstd.specs use Found, Recent, SameRun, copied, offsets_after, on_some, replayed
+from Rattle.compression_zstd.types use search-Match, search-Step
+from RattleGenerated.Prelude use Some, ⊤, inl, inr
+from native.Bool use eqb, ltb
+from native.List use drop, drop-append, get_or, get_or-take, length, length-append, length-drop, length-take, take, take-append
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Held : Type 0
+Held = Recent × List ℕ × List ℕ
+
+take-in : (n : ℕ) (list more : List ℕ) → n ≤ length list → take n (list ++ more) ≡ take n list
+take-in zero _ _ _ = refl
+take-in (suc _) [] _ is = absurd (omega is)
+take-in (suc n) (x ∷ list) more is = ap (λ it. x ∷ it) (take-in n list more (omega is))
+
+drop-in : (n : ℕ) (list more : List ℕ) → n ≤ length list → drop n (list ++ more) ≡ drop n list ++ more
+drop-in zero _ _ _ = refl
+drop-in (suc _) [] _ is = absurd (omega is)
+drop-in (suc n) (_ ∷ list) more is = drop-in n list more (omega is)
+
+-- ---- Reading steps
+
+both : {A : Type 0} (it : Bool) (after : Option Recent) (f g : Recent → Option A) (one two : A)
+  → ((next : Recent) → f next ≡ some one → g next ≡ some two) → cond it none (on_some after f) ≡ some one → cond it none (on_some after g) ≡ some two
+both true _ _ _ _ _ _ is = absurd (grind only is)
+both false none _ _ _ _ _ is = absurd (grind only is)
+both false (some next) _ _ _ _ each is = each next is
+
+room : {A : Type 0} (a b : ℕ) (more : Option A) (one : A) → cond (ltb a b) none more ≡ some one → b ≤ a
+room {A} a b more one is = by (ltb a b) refl is
+  where
+    by : (it : Bool) → ltb a b ≡ it → cond it none more ≡ some one → b ≤ a
+    by true _ is = absurd (grind only is)
+    by false less _ = grind only less
+
+not-less : (a b : ℕ) → b ≤ a → ltb a b ≡ false
+not-less a b is = grind only is
+
+-- More literals at the end are left over.
+read-more : (steps : List search-Step) (recent : Recent) (pending more out : List ℕ) (r : Recent) (p o : List ℕ)
+  → replayed steps recent pending out ≡ some (r, p, o) → replayed steps recent (pending ++ more) out ≡ some (r, p ++ more, o)
+read-more [] recent pending more out r p o is = ap (λ it. some (it.0, it.1 ++ more, it.2)) (some-same is)
+read-more (step ∷ rest) recent pending more out r p o is =
+  let n = step.literals in
+  let enough : n ≤ length pending = room (length pending) n _ _ is in
+  let longer : n ≤ length (pending ++ more) = (let it = length-append pending more in omega (it, enough)) in
+  (λ i. cond ((not-less (length (pending ++ more)) n longer ∙ sym (not-less (length pending) n enough)) i) none
+      (on_some (offsets_after recent step.offset n) (λ next. replayed rest next (drop-in n pending more enough i) (copied next.0 step.matched (out ++ take-in n pending more enough i)))))
+    ∙ both (ltb (length pending) n) (offsets_after recent step.offset n)
+        (λ next. replayed rest next (drop n pending) (copied next.0 step.matched (out ++ take n pending)))
+        (λ next. replayed rest next (drop n pending ++ more) (copied next.0 step.matched (out ++ take n pending))) (r, p, o) (r, p ++ more, o)
+        (λ next then. read-more rest next (drop n pending) more (copied next.0 step.matched (out ++ take n pending)) r p o then) is
+
+through : (it : Bool) (after : Option Recent) (f g : Recent → Option Held) (then : Held → Option Held)
+  → ((next : Recent) → f next ≡ on_some (g next) then) → cond it none (on_some after f) ≡ on_some (cond it none (on_some after g)) then
+through true _ _ _ _ _ = refl
+through false none _ _ _ _ = refl
+through false (some next) _ _ _ each = each next
+
+read-then : (a b : List search-Step) (recent : Recent) (pending out : List ℕ)
+  → replayed (a ++ b) recent pending out ≡ on_some (replayed a recent pending out) (λ it. replayed b it.0 it.1 it.2)
+read-then [] _ _ _ _ = refl
+read-then (step ∷ a) b recent pending out =
+  let n = step.literals in
+  through (ltb (length pending) n) (offsets_after recent step.offset n)
+    (λ next. replayed (a ++ b) next (drop n pending) (copied next.0 step.matched (out ++ take n pending)))
+    (λ next. replayed a next (drop n pending) (copied next.0 step.matched (out ++ take n pending))) (λ it. replayed b it.0 it.1 it.2)
+    (λ next. read-then a b next (drop n pending) (copied next.0 step.matched (out ++ take n pending)))
+
+-- One step that takes all literals that are left.
+read-one : (recent next : Recent) (plain out : List ℕ) (matched offset : ℕ) → offsets_after recent offset (length plain) ≡ some next
+  → replayed [ record { literals = length plain; matched = matched; offset = offset; } ] recent plain out ≡ some (next, [], copied next.0 matched (out ++ plain))
+read-one recent next plain out matched offset is =
+  let n = length plain in
+  (λ i. cond (not-less n n omega i) none (on_some (is i) (λ next. some (next, past-end plain n omega i, copied next.0 matched (out ++ take-full plain n refl i)))))
+
+offsets-by : (recent : Recent) (value m n : ℕ) → eqb m 0 ≡ eqb n 0 → offsets_after recent value m ≡ offsets_after recent value n
+offsets-by (a, b, c) value m n is = ap (λ it. cond (ltb 3 value) (some (value - 3, a, b))
+  (cond (eqb (value + cond it 1 0) 1) (some (a, b, c)) (cond (eqb (value + cond it 1 0) 2) (some (b, a, c))
+    (cond (eqb (value + cond it 1 0) 3) (some (c, a, b)) (cond (eqb (value + cond it 1 0) 4 && ltb 1 a) (some (a - 1, a, b)) none))))) is
+
+-- Only whether there are literals matters.
+same-kind : (recent : Recent) (value n : ℕ) → offsets_after recent value n ≡ offsets_after recent value (cond (eqb n 0) 0 1)
+same-kind _ _ zero = refl
+same-kind recent value (suc n) =
+  let some-there : eqb (suc n) 0 ≡ false = grind in
+  let one : eqb (cond (eqb (suc n) 0) 0 1) 0 ≡ false = ap (λ it. eqb (cond it 0 1) 0) some-there in
+  offsets-by recent value (suc n) (cond (eqb (suc n) 0) 0 1) (some-there ∙ sym one)
+
+-- A copy of bytes that are the same goes on with the input.
+copy-is : (input : List ℕ) (pos distance size : ℕ) → 1 ≤ distance → distance ≤ pos → pos + size ≤ length input → SameRun input (pos - distance) pos size
+  → copied distance size (take pos input) ≡ take (pos + size) input
+copy-is input pos _ zero _ _ _ _ = ap (λ n. take n input) (let it : pos ≡ pos + 0 = omega in it)
+copy-is input pos distance (suc n) one near inside same =
+  let long : length (take pos input) ≡ pos = long-take input pos (omega inside) in
+  let last : get_or (take pos input) (length (take pos input) - distance) 0 ≡ get_or input pos 0 =
+        ap (λ k. get_or (take pos input) (k - distance) 0) long ∙ got-take input pos (pos - distance) (omega (one, near))
+          ∙ ap (λ k. get_or input k 0) (let it : pos - distance ≡ pos - distance + 0 = omega in it) ∙ same 0 omega ∙ ap (λ k. get_or input k 0) (let it : pos + 0 ≡ pos = omega in it) in
+  ap (λ it. copied distance n (take pos input ++ [ it ])) last ∙ ap (copied distance n) (take-next input pos (omega inside))
+    ∙ copy-is input (suc pos) distance n one (omega near) (omega inside)
+        (λ i less. ap (λ k. get_or input k 0) (let it : suc pos - distance + i ≡ pos - distance + suc i = omega near in it) ∙ same (suc i) (omega less) ∙ ap (λ k. get_or input k 0) (let it : pos + suc i ≡ suc pos + i = omega in it))
+    ∙ ap (λ k. take k input) (let it : suc pos + n ≡ pos + suc n = omega in it)
+
+-- ---- The search
+
+pub search-impl-Places-steps-loop-self-preserved : search-impl-Places-steps-loop-self-preserved-goal {𝓁}
+search-impl-Places-steps-loop-self-preserved known =
+  let before = known.loop-self.invariant in
+  let pos = known.loop-self.pos in
+  let anchor = known.loop-pos.anchor in
+  let whole : 2 * length known.args.input.now < 2 ^ 64 = subst (λ it. 2 * length known.args.input.now < it) known.wide_words.address_space known.ranges.input-length in
+  let end-in : known.args.end ≤ length known.args.input.now = known.loop-pos.invariant.placed.3 in
+  let inside : pos + 5 ≤ known.args.end = grind only (known.if-saturating_add-end.is, known.saturating_add-then-lazy.ensures.value, known.target-width, known.wide_words.address_space, whole, end-in) in
+  let next : known.saturating_add-pos-then-saturating_add-end.result ≡ pos + 1 = grind only (known.saturating_add-pos-then-saturating_add-end.ensures.value, known.target-width, known.wide_words.address_space, whole, end-in, inside) in
+  let same : known.saturating_add-then-saturating_add-end.result ≡ known.saturating_add-pos-then-saturating_add-end.result = known.saturating_add-then-saturating_add-end.ensures.value ∙ sym known.saturating_add-pos-then-saturating_add-end.ensures.value in
+  let recent : known.borrow-best-then-saturating_add-end.new.recent ≡ known.loop-self.self.recent = known.best-later.ensures.recent in
+  let past : eqb known.saturating_add-pos-then-saturating_add-end.result anchor ≡ false = (let it : anchor < known.saturating_add-pos-then-saturating_add-end.result = omega (next, before.later.0, known.loop-pos.invariant.placed.1) in grind only it) in
+  record {
+    later = (omega (before.later.0, next), omega (next, inside));
+    kept = recent ∙ before.kept;
+    found = elim known.best-later.ensures.found [
+        inl (_, none') ↦ absurd (omega (none', known.if-worth-saturating_add.is))
+      | inr found ↦
+          (1, ap (λ it. cond it 0 1) (sym past)
+          , subst (λ it. Found known.args.input.now (it.0, it.1, it.2) 1 known.saturating_add-pos-then-saturating_add-end.result known.args.end known.best-later.result) (sym recent)
+              (subst (λ n. Found known.args.input.now (known.loop-self.self.recent.0, known.loop-self.self.recent.1, known.loop-self.self.recent.2) 1 n known.args.end known.best-later.result) same found))
+      ];
+  }
+
+pub search-impl-Places-steps-returns : search-impl-Places-steps-returns-goal {𝓁}
+search-impl-Places-steps-returns known it is =
+  let input = known.args.input.now in
+  let anchor = known.loop-pos.anchor in
+  let end = known.args.end in
+  let old = known.args.self.old.recent in
+  let now = known.loop-pos.self.recent in
+  let part = known.in_ok-get.field-0.now in
+  let (order, inside, picks) = subst (λ it. elim it [ none ↦ ⊤ | some part ↦ (anchor ≤ end) × (end ≤ length input) × (part.now ≡ drop anchor (take end input)) ]) known.in_ok-get.is (grind (auto, known.get.ensures.value, known.in_ok-get.is)) in
+  let lits : known.borrow-extend_from_slice-2.new ≡ known.loop-pos.literals ++ part = grind (auto, known.extend_from_slice-2.ensures.value) in
+  let whole : take anchor input ++ part ≡ take end input =
+        ap (λ it. take anchor input ++ it) (picks ∙ cut input anchor end order) ∙ take-on input anchor (end - anchor) ∙ ap (λ n. take n input) (let it : anchor + (end - anchor) ≡ end = omega order in it) in
+  let read : replayed known.loop-pos.steps (old.0, old.1, old.2) known.borrow-extend_from_slice-2.new (take known.args.start input)
+        ≡ some ((known.args.self.new.recent.0, known.args.self.new.recent.1, known.args.self.new.recent.2), part, take anchor input) =
+        ap (λ it. replayed known.loop-pos.steps (old.0, old.1, old.2) it (take known.args.start input)) lits
+          ∙ read-more known.loop-pos.steps (old.0, old.1, old.2) known.loop-pos.literals part (take known.args.start input) (now.0, now.1, now.2) [] (take anchor input) known.loop-pos.invariant.read
+          ∙ ap (λ it. some ((it.recent.0, it.recent.1, it.recent.2), part, take anchor input)) (sym known.end-self) in
+  subst (λ it. (rest : List ℕ) × (out : List ℕ)
+      × (replayed it.1 (old.0, old.1, old.2) it.0 (take known.args.start input) ≡ some ((known.args.self.new.recent.0, known.args.self.new.recent.1, known.args.self.new.recent.2), rest, out))
+      × (out ++ rest ≡ take end input)) (some-same is) (part, take anchor input, read, whole)
+
+pub search-impl-Places-steps-loop-pos-preserved-2 : search-impl-Places-steps-loop-pos-preserved-2-goal {𝓁}
+search-impl-Places-steps-loop-pos-preserved-2 known =
+  let input = known.args.input.now in
+  let start = known.args.start in
+  let end = known.args.end in
+  let anchor = known.loop-pos.anchor in
+  let pos = known.loop-self.pos in
+  let old = known.args.self.old.recent in
+  let R = known.loop-pos.self.recent in
+  let Q = known.loop-self.self.recent in
+  let found = known.loop-self.found in
+  let before = known.loop-pos.invariant in
+  let looked = known.loop-self.invariant in
+  let (first-in, _, _, end-in) = before.placed in
+  let short : end ≤ start + 131072 = known.requires in
+  let whole : 2 * length input < 2 ^ 64 = subst (λ it. 2 * length known.args.input.now < it) known.wide_words.address_space known.ranges.input-length in
+  let part = known.in_ok-plain.field-0.now in
+  let (order, inside, picks) = subst (λ it. elim it [ none ↦ ⊤ | some part ↦ (anchor ≤ pos) × (pos ≤ length input) × (part.now ≡ drop anchor (take pos input)) ]) known.in_ok-plain.is (grind (auto, known.get-plain.ensures.value, known.in_ok-plain.is)) in
+  let part-long : length part ≡ pos - anchor = ap length picks ∙ length-drop anchor (take pos input) ∙ ap (λ n. n - anchor) (long-take input pos inside) in
+  let (literals, literals-is, (distance, a, b, names, small-offset, repeats)) = looked.found in
+  let (one, near, _, size-3, fits, same) = repeats in
+  let Q-is : Q ≡ R = looked.kept ∙ known.best-found.ensures.recent in
+  let after-is : known.after-loop-self.self.recent ≡ Q = elim known.after-loop-self.branch [
+          inl way ↦ ap (λ it. it.recent) way.self-is ∙ way.best-later.ensures.recent
+        | inr way ↦ ap (λ it. it.recent) way.self-is
+        ] in
+  let kind : cond (eqb (length part) 0) 0 1 ≡ literals = ap (λ it. cond it 0 1) (let it : eqb (length part) 0 ≡ eqb pos anchor = grind only (part-long, order) in it) ∙ sym literals-is in
+  let reads : offsets_after (Q.0, Q.1, Q.2) found.offset (length part) ≡ some (distance, a, b) = same-kind (Q.0, Q.1, Q.2) found.offset (length part) ∙ ap (offsets_after (Q.0, Q.1, Q.2) found.offset) kind ∙ names in
+  let went : some known.borrow-went.new.recent ≡ some (distance, a, b) =
+        ap (λ it. elim it [ none ↦ none | some _ ↦ some known.borrow-went.new.recent ]) (sym known.in_ok-went.is) ∙ known.went.ensures.value
+          ∙ ap (λ it. offsets_after (it.0, it.1, it.2) found.offset known.len-3.result) after-is ∙ ap (offsets_after (Q.0, Q.1, Q.2) found.offset) known.len-3.ensures.value ∙ reads in
+  let new-is : known.borrow-went.new.recent ≡ (distance, a, b) = some-same went in
+  let literals-now : known.small.result ≡ length part = (let few : length part ≤ 131072 = omega (part-long, fits, short, first-in) in grind only (known.small.ensures.value, known.len-2.ensures.value, few)) in
+  let matched-now : known.small-2.result ≡ found.size = (let few : found.size ≤ 131072 = omega (fits, order, first-in, short) in grind only (known.small-2.ensures.value, few)) in
+  let offset-now : known.small-3.result ≡ found.offset = grind only (known.small-3.ensures.value, small-offset) in
+  let next : known.saturating_add-pos-2.result ≡ pos + found.size = grind only (known.saturating_add-pos-2.ensures.value, known.max.ensures.value, size-3, fits, end-in, whole, known.target-width, known.wide_words.address_space) in
+  let lits : known.borrow-extend_from_slice.new ≡ known.loop-pos.literals ++ part = grind (auto, known.extend_from_slice.ensures.value) in
+  let step : search-Step = record { literals = length part; matched = found.size; offset = found.offset; } in
+  let steps : known.borrow-push.new ≡ known.loop-pos.steps ++ [ step ] =
+        known.push.ensures.value ∙ (λ i. known.loop-pos.steps ++ [ record { literals = literals-now i; matched = matched-now i; offset = offset-now i; } ]) in
+  let so-far : take anchor input ++ part ≡ take pos input =
+        ap (λ it. take anchor input ++ it) (picks ∙ cut input anchor pos order) ∙ take-on input anchor (pos - anchor) ∙ ap (λ n. take n input) (let it : anchor + (pos - anchor) ≡ pos = omega order in it) in
+  let out : copied distance found.size (take anchor input ++ part) ≡ take known.saturating_add-pos-2.result input =
+        ap (copied distance found.size) so-far ∙ copy-is input pos distance found.size one near (omega (fits, end-in)) same ∙ ap (λ n. take n input) (sym next) in
+  let reads-R : offsets_after (R.0, R.1, R.2) found.offset (length part) ≡ some (distance, a, b) = ap (λ it. offsets_after (it.0, it.1, it.2) found.offset (length part)) (sym Q-is) ∙ reads in
+  record {
+    placed = (omega (next, first-in, order), omega, (let it : known.saturating_add-pos-2.result ≤ end = omega (next, fits) in grind only it), end-in);
+    read =
+      (λ i. replayed (steps i) (old.0, old.1, old.2) (lits i) (take start input))
+        ∙ read-then known.loop-pos.steps [ step ] (old.0, old.1, old.2) (known.loop-pos.literals ++ part) (take start input)
+        ∙ ap (λ it. on_some it (λ it. replayed [ step ] it.0 it.1 it.2)) (read-more known.loop-pos.steps (old.0, old.1, old.2) known.loop-pos.literals part (take start input) (R.0, R.1, R.2) [] (take anchor input) before.read)
+        ∙ read-one (R.0, R.1, R.2) (distance, a, b) part (take anchor input) found.size found.offset reads-R
+        ∙ (λ i. some ((sym new-is i), [], out i));
+  }

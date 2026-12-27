@@ -1,0 +1,122 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Search {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.compression_zstd.crate.needs use search-impl-Places-again-returns-goal, search-impl-Places-best-loop-left-init-goal, search-impl-Places-best-loop-left-preserved-goal, search-same-loop-pos-preserved-goal
+from Rattle.compression_zstd.crate.proofs.Listing use got
+from Rattle.compression_zstd.specs use Found, Recent, Repeats, SameRun, offsets_after
+from Rattle.compression_zstd.types use search-Match
+from RattleGenerated.Prelude use Some, inl, inr
+from RattleLanguage.Target use address_space
+from native.Bits use two-pow-le-two-pow
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+one-more : (bytes : List ℕ) (a b n : ℕ) → SameRun bytes a b n → get_or bytes (a + n) 0 ≡ get_or bytes (b + n) 0 → SameRun bytes a b (n + 1)
+one-more bytes a b n same last i small = by (eqb i n) refl
+  where
+    by : (it : Bool) → eqb i n ≡ it → get_or bytes (a + i) 0 ≡ get_or bytes (b + i) 0
+    by true is = let here : i ≡ n = grind only is in ap (λ i. get_or bytes (a + i) 0) here ∙ last ∙ ap (λ i. get_or bytes (b + i) 0) (sym here)
+    by false is = let other : i ≡ n → ⊥ = λ it. absurd (grind only (is, it)) in same i (grind only (other, small))
+
+pub search-same-loop-pos-preserved : search-same-loop-pos-preserved-goal {𝓁}
+search-same-loop-pos-preserved known =
+  let (same, _) = known.loop-pos.invariant in
+  let bytes = known.args.input.now in
+  let last = got bytes (known.args.at + known.loop-pos.n) known.element-input.is ∙ known.if-input-input.is ∙ sym (got bytes (known.args.pos + known.loop-pos.n) known.element-input-2.is) in
+  ( subst (SameRun bytes known.args.at known.args.pos) (sym known.n.is) (one-more bytes known.args.at known.args.pos known.loop-pos.n same last)
+  , inr (grind only (known.if-saturating_add-end.is, known.saturating_add.ensures.value, known.saturating_add.range, known.len.ensures.value, known.if-end-len.is, known.n.is, known.target-width, known.wide_words.address_space, known.ranges.input-length)) )
+
+fits : (pos end size : ℕ) → (size ≡ 0) ⊎ (pos + size ≤ end) → 3 ≤ size → pos + size ≤ end
+fits _ _ _ (inl is) more = absurd (omega (is, more))
+fits _ _ _ (inr is) _ = is
+
+pub search-impl-Places-again-returns : search-impl-Places-again-returns-goal {𝓁}
+search-impl-Places-again-returns known = elim known.after-if-size-ge3.branch [
+    inl way ↦
+      let less : 2 ^ known.args.self.now.window ≤ 8388608 = two-pow-le-two-pow known.args.self.now.window 23 known.ranges.self-invariant.few.1 in
+      let near : known.args.distance ≤ 8388608 = omega (known.if-distance-power.is, known.power.ensures.value, less) in
+      let first : 1 ≤ known.args.distance = grind only known.if-distance-eq0.is in
+      inr ( ap (λ it. it.offset) way.value-is
+          , subst (Repeats known.args.input.now known.args.pos known.args.end known.args.distance) (sym (ap (λ it. it.size) way.value-is))
+              (first, known.if-distance-pos.is, near, way.if-size-ge3.is, fits _ _ _ known.same-size.ensures.room way.if-size-ge3.is, known.same-size.ensures.bytes) )
+  | inr way ↦ inl way.value-is
+  ]
+
+-- What is known of a match while others are tried.
+abbrev Fine : List ℕ → Recent → (literals pos end : ℕ) → search-Match → Type 0
+Fine bytes recent literals pos end it = ((it.size ≡ 0) × (it.worth ≡ 0)) ⊎ Found bytes recent literals pos end it
+
+far : (a b c value literals : ℕ) → 3 < value → offsets_after (a, b, c) value literals ≡ some (value - 3, a, b)
+far a b c value literals more = (let it : ltb 3 value ≡ true = grind only more in grind only it)
+
+tried : (bytes : List ℕ) (recent : Recent) (literals pos end number distance : ℕ) (before after : search-Match)
+  → ((1 ≤ distance) → (a : ℕ) × (b : ℕ) × (offsets_after recent number literals ≡ some (distance, a, b))) → number ≤ 3
+  → (after ≡ before) ⊎ ((after.offset ≡ number) × Repeats bytes pos end distance after.size)
+  → Fine bytes recent literals pos end before → Fine bytes recent literals pos end after
+tried bytes recent literals pos end _ _ _ _ _ _ (inl is) fine = subst (Fine bytes recent literals pos end) (sym is) fine
+tried bytes recent literals pos end number distance _ _ names small (inr (is, repeats)) _ =
+  let (a, b, reads) = names repeats.0 in
+  inr (distance, a, b, ap (λ n. offsets_after recent n literals) is ∙ reads, omega (is, small), repeats)
+
+pub search-impl-Places-best-loop-left-init : search-impl-Places-best-loop-left-init-goal {𝓁}
+search-impl-Places-best-loop-left-init known =
+  let bytes = known.args.input.now in
+  let pos = known.args.pos in
+  let end = known.args.end in
+  let old = known.args.self.old.recent in
+  let a = old.0 in
+  let b = old.1 in
+  let c = old.2 in
+  let new = known.borrow-fill.new.recent in
+  let same : new ≡ old = known.fill.ensures.kept.2 in
+  elim known.if-fresh.branch [
+    inl way ↦
+      let less : way.saturating_sub.result ≡ a - 1 = way.saturating_sub.ensures.value ∙ ap (λ it. it.0 - 1) same in
+      let three : (1 ≤ way.saturating_sub.result) → (x : ℕ) × (y : ℕ) × (offsets_after (a, b, c) 3 0 ≡ some (way.saturating_sub.result, x, y)) = λ some-left.
+            let more : ltb 1 a ≡ true = (let it : 1 < a = omega (less, some-left) in grind only it) in
+            (a, b, ap (λ it. cond it (some (a - 1, a, b)) none) more ∙ ap (λ n. some (n, a, b)) (sym less)) in
+      subst (λ it. Fine bytes (a, b, c) (cond it 0 1) pos end known.if-fresh.best) (sym way.if-fresh.is)
+        (subst (Fine bytes (a, b, c) 0 pos end) (sym way.best-is)
+          (tried bytes (a, b, c) 0 pos end 3 _ _ _ three omega way.again-best-then-fresh-2.ensures.value
+            (tried bytes (a, b, c) 0 pos end 2 _ _ _ (λ _. (a, b, ap (λ it. some (it.2, a, b)) (sym same))) omega way.again-best-then-fresh.ensures.value
+              (tried bytes (a, b, c) 0 pos end 1 _ _ _ (λ _. (a, c, ap (λ it. some (it.1, a, c)) (sym same))) omega way.again-best.ensures.value (inl (refl, refl))))))
+  | inr way ↦
+      subst (λ it. Fine bytes (a, b, c) (cond it 0 1) pos end known.if-fresh.best) (sym way.if-fresh.is)
+        (subst (Fine bytes (a, b, c) 1 pos end) (sym way.best-is)
+          (tried bytes (a, b, c) 1 pos end 3 _ _ _ (λ _. (a, b, ap (λ it. some (it.2, a, b)) (sym same))) omega way.again-best-else-fresh-3.ensures.value
+            (tried bytes (a, b, c) 1 pos end 2 _ _ _ (λ _. (a, c, ap (λ it. some (it.1, a, c)) (sym same))) omega way.again-best-else-fresh-2.ensures.value
+              (tried bytes (a, b, c) 1 pos end 1 _ _ _ (λ _. (b, c, ap (λ it. some (it.0, b, c)) (sym same))) omega way.again-best-else-fresh.ensures.value (inl (refl, refl))))))
+  ]
+
+pub search-impl-Places-best-loop-left-preserved : search-impl-Places-best-loop-left-preserved-goal {𝓁}
+search-impl-Places-best-loop-left-preserved known = elim known.if-input-input.branch [
+    inl way ↦ elim way.after-if-size-ge4.branch [
+        inl long ↦
+          let pos = known.args.pos in
+          let from = known.from.result in
+          let distance = pos - from in
+          let old = known.args.self.old.recent in
+          let literals = cond known.args.fresh 0 1 in
+          let from-is : from + 1 ≡ known.loop-left.next = (let more = known.if-next-ne0.is in let is = known.from.is in grind only (more, is)) in
+          let offset-is : way.offset.result ≡ distance + 3 = way.offset.is in
+          let few : 2 ^ known.borrow-fill.new.window ≤ 8388608 = two-pow-le-two-pow known.borrow-fill.new.window 23 (omega (known.fill.ensures.kept.1, known.ranges.self-invariant.few.1)) in
+          let near : distance < 8388608 = omega (known.if-pos-most.is, known.power-most.ensures.value, known.from.is, few) in
+          let first : 1 ≤ distance = omega (from-is, known.if-next-pos.is) in
+          let back : pos - distance ≡ from = omega (from-is, known.if-next-pos.is) in
+          let size-3 : 3 ≤ way.same-size.result = omega long.if-size-ge4.is in
+          let reads : offsets_after (old.0, old.1, old.2) way.offset.result literals ≡ some (distance, old.0, old.1) =
+                (far old.0 old.1 old.2 way.offset.result literals (omega (offset-is, first)) ∙ ap (λ n. some (n, old.0, old.1)) (let it : way.offset.result - 3 ≡ distance = omega offset-is in it)) in
+          subst (Fine known.args.input.now (old.0, old.1, old.2) literals pos known.args.end) (sym (way.best-is ∙ long.best-is))
+            (inr (distance, old.0, old.1, reads, omega (offset-is, near)
+              , (first, omega, omega near, size-3, fits _ _ _ way.same-size.ensures.room size-3, subst (λ it. SameRun known.args.input.now it pos way.same-size.result) (sym back) way.same-size.ensures.bytes)))
+      | inr short ↦ subst (Fine known.args.input.now _ _ known.args.pos known.args.end) (sym (way.best-is ∙ short.best-is)) known.loop-left.invariant
+      ]
+  | inr way ↦ subst (Fine known.args.input.now _ _ known.args.pos known.args.end) (sym way.best-is) known.loop-left.invariant
+  ]

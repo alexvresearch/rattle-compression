@@ -1,0 +1,96 @@
+-- What the parts of the writer do.
+mod Writing where
+
+from Prim.Native.Nat use log2, max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.compression_zstd.specs.Blocks use Recent, offsets_after
+from Rattle.compression_zstd.specs.Lengths use copied
+from Rattle.compression_zstd.specs.Reading use on_some
+from Rattle.compression_zstd.types use encode-Parts, search-Match, search-Step
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+
+-- Bytes were only added.
+unfoldable pub Keeps : (before after : List ℕ) → Type 0
+Keeps before after = (added : List ℕ) × (after ≡ before ++ added)
+
+-- At least so many bytes were added.
+abbrev pub Follows : (least : ℕ) → (before after : List ℕ) → Type 0
+Follows least before after = Keeps before after × (length before + least ≤ length after)
+
+-- ---- Counting
+
+abbrev pub bump : (list : List ℕ) → (i : ℕ) → List ℕ
+bump list i = set list i (min (get_or list i 0 + 1) 4294967295)
+
+abbrev pub counted : (symbols counts : List ℕ) → List ℕ
+counted [] counts = counts
+counted (symbol ∷ rest) counts = counted rest (bump counts symbol)
+
+abbrev pub different : (counts : List ℕ) → ℕ
+different [] = 0
+different (count ∷ rest) = cond (eqb count 0) 0 1 + different rest
+
+-- 256 times the logarithm to base two, with a straight line between the powers.
+abbrev pub weight : (n : ℕ) → ℕ
+weight n = cond (eqb n 0) 0 (256 * log2 n + n * 256 / 2 ^ log2 n - 256)
+
+-- The start of literals that are stored (kind 0) or one byte again and again (kind 1), section 3.1.1.3.1.1.
+abbrev pub plain_start : (count kind : ℕ) → List ℕ
+plain_start count kind = cond (ltb count 32) (little_endian 1 (count * 8 + kind))
+  (cond (ltb count 4096) (little_endian 2 (count * 16 + 4 + kind)) (little_endian 3 (count * 16 + 12 + kind)))
+
+-- ---- Matches
+
+-- These many bytes are the same from both places on.
+abbrev pub SameRun : List ℕ → (a b count : ℕ) → Type 0
+SameRun bytes a b count = (i : ℕ) → i < count → get_or bytes (a + i) 0 ≡ get_or bytes (b + i) 0
+
+-- What a match saves, against what its offset costs.
+abbrev pub worth : (size offset : ℕ) → ℕ
+worth size offset = min size 1048576 * 4 + 64 - log2 (max offset 1)
+
+-- The bytes at `pos` are the same as those this far before.
+abbrev pub Repeats : List ℕ → (pos end distance size : ℕ) → Type 0
+Repeats bytes pos end distance size = (1 ≤ distance) × (distance ≤ pos) × (distance ≤ 8388608) × (3 ≤ size) × (pos + size ≤ end) × SameRun bytes (pos - distance) pos size
+
+-- The reader finds these bytes when it meets this offset after so many literals.
+abbrev pub Found : List ℕ → Recent → (literals pos end : ℕ) → search-Match → Type 0
+Found bytes recent literals pos end it = (distance : ℕ) × (a : ℕ) × (b : ℕ)
+  × (offsets_after recent it.offset literals ≡ some (distance, a, b)) × (it.offset ≤ 8388611) × Repeats bytes pos end distance it.size
+
+-- What the reader has after these steps: the offsets, the literals that are left and the output.
+abbrev pub replayed : List search-Step → Recent → (pending out : List ℕ) → Option (Recent × List ℕ × List ℕ)
+replayed [] recent pending out = some (recent, pending, out)
+replayed (step ∷ rest) recent pending out = cond (ltb (length pending) step.literals) none
+  (on_some (offsets_after recent step.offset step.literals) (λ next.
+    replayed rest next (drop step.literals pending) (copied next.0 step.matched (out ++ take step.literals pending))))
+
+-- A field of up to 32 bits, in two parts if it has more than 16.
+abbrev pub wide_fields : (value width : ℕ) → List (ℕ × ℕ)
+wide_fields value width = cond (leb width 16) [ (width, value % 65536 % 2 ^ width) ] ((16, value % 65536) ∷ [ (width - 16, value / 65536 % 65536 % 2 ^ (width - 16)) ])
+
+-- ---- Tables
+
+-- Each symbol in the list occurs.
+abbrev pub Occur : (counts symbols : List ℕ) → Type 0
+Occur counts symbols = (i symbol : ℕ) → get_elem? symbols i ≡ some symbol → 1 ≤ get_or counts symbol 0
+
+abbrev pub AtMost : (limit : ℕ) → List ℕ → Type 0
+AtMost limit list = (i item : ℕ) → get_elem? list i ≡ some item → item ≤ limit
+
+-- The state before another one with these bits left over: its place in the list, and how many bits.
+abbrev pub place_before : (log count next : ℕ) → ℕ × ℕ
+place_before log count next =
+  let target = 2 ^ min log 9 + next in
+  let width = log2 (target / count) in
+  (target / 2 ^ width - count, width)
+
+-- No field of these steps has more than 32 bits.
+abbrev pub Narrow : List encode-Parts → Type 0
+Narrow parts = (i : ℕ) → (it : encode-Parts) → get_elem? parts i ≡ some it → (it.literal_bits ≤ 32) × (it.matched_bits ≤ 32) × (it.offset ≤ 32)

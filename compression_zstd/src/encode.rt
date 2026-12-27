@@ -11,14 +11,18 @@ use crate::out::Bits;
 use crate::search::{Places, Step};
 use crate::sequences::{LL, ML, OF};
 
-ghost { from Prim.Native.Nat use ◌+◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌ };
-ghost { from native.List use length };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from Rattle.core.specs.Numbers.Bits use little_endian };
+ghost { from native.List use get_elem?, get_or, length, replicate };
 ghost { from RattleGenerated.Prelude use Some };
-ghost { from std.List use ◌++◌ };
+ghost { from std.Bool use cond, true };
+ghost { from std.List use [], ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// The lowest bytes of a number.
-fn number(out: &mut Vec<u8>, n: usize, count: usize) {
+fn number(out: &mut Vec<u8>, n: usize, count: usize)
+    ensures { out.new ≡ out.old ++ little_endian count n }
+{
     let mut n = n;
     let mut left = count;
     while left > 0 {
@@ -28,26 +32,42 @@ fn number(out: &mut Vec<u8>, n: usize, count: usize) {
     }
 }
 
-fn counts_of(symbols: &[u8]) -> Vec<u32> {
+/// One more of this symbol.
+#[inline(always)]
+fn more(counts: &mut Vec<u32>, symbol: usize)
+    ensures value { counts.new ≡ specs.bump counts.old symbol }
+    ensures size { length counts.new ≡ length counts.old }
+{
+    if symbol < counts.len() { counts[symbol] = counts[symbol].saturating_add(1); }
+}
+
+fn counts_of(symbols: &[u8]) -> Vec<u32>
+    ensures value { result ≡ specs.counted symbols.now (replicate 256 0) }
+    ensures size { length result ≡ 256 }
+{
     let mut counts = vec![0u32; 256];
     let mut i = 0usize;
     while i < symbols.len() {
-        if let Some(count) = counts.get_mut(symbols[i] as usize) { *count = count.saturating_add(1); }
+        more(&mut counts, symbols[i] as usize);
         i += 1;
     }
     counts
 }
 
-fn different(counts: &[u32]) -> usize {
+fn different(counts: &[u32]) -> usize
+    ensures { result ≡ specs.different counts.now }
+{
     let mut n = 0usize;
     let mut i = 0usize;
-    while i < counts.len() { if counts[i] != 0 { n = n.saturating_add(1); } i += 1; }
+    while i < counts.len() { if counts[i] != 0 { n += 1; } i += 1; }
     n
 }
 
 // ---- Literals, section 3.1.1.3.1
 
-fn plain_literals(out: &mut Vec<u8>, literals: &[u8], same: bool) {
+fn plain_literals(out: &mut Vec<u8>, literals: &[u8], same: bool)
+    ensures { out.new ≡ out.old ++ specs.plain_start (length literals.now % 1048576) (cond same 1 0) }
+{
     let count = literals.len() % 0x10_0000;
     let kind = if same { 1 } else { 0 };
     if count < 32 {
@@ -60,7 +80,9 @@ fn plain_literals(out: &mut Vec<u8>, literals: &[u8], same: bool) {
 }
 
 /// In four parts, so that a reader can take all of them at once.
-fn coded_literals(literals: &[u8], codes: &Codes) -> Option<Vec<u8>> {
+fn coded_literals(literals: &[u8], codes: &Codes) -> Option<Vec<u8>>
+    ensures { (it : _) → result ≡ Some it → specs.Follows 1 codes.now.header it }
+{
     let mut body = Vec::new();
     body.extend_from_slice(&codes.header);
     if literals.len() < 256 {
@@ -85,7 +107,9 @@ fn coded_literals(literals: &[u8], codes: &Codes) -> Option<Vec<u8>> {
     Some(body)
 }
 
-fn write_literals(out: &mut Vec<u8>, literals: &[u8]) {
+fn write_literals(out: &mut Vec<u8>, literals: &[u8])
+    ensures { specs.Follows 1 out.old out.new }
+{
     let counts = counts_of(literals);
     let kinds = different(&counts);
     if kinds == 1 && literals.len() > 1 {
@@ -162,7 +186,15 @@ struct Parts {
     offset: usize,
 }
 
-fn parts_of(step: &Step) -> Option<Parts> {
+fn parts_of(step: &Step) -> Option<Parts>
+    ensures codes { (it : _) → result ≡ Some it → (it.literal < 36) × (it.matched < 53) × (it.offset < 32) }
+    ensures small { (it : _) → result ≡ Some it → (it.literal_bits ≤ 17) × (it.matched_bits ≤ 17) }
+    ensures widths { (it : _) → result ≡ Some it → (it.literal_bits ≡ specs.literal_width it.literal) × (it.matched_bits ≡ specs.match_width it.matched) }
+    ensures values {
+        (it : _) → result ≡ Some it → (step.now.literals ≡ specs.literal_base it.literal + step.now.literals % 2 ^ it.literal_bits)
+          × (step.now.matched ≡ specs.match_base it.matched + (step.now.matched - 3) % 2 ^ it.matched_bits + 3) × (step.now.offset ≡ 2 ^ it.offset + step.now.offset % 2 ^ it.offset)
+    }
+{
     if step.literals >= 131072 || step.matched < 3 || step.matched > 131072 || step.offset == 0 { return None; }
     let (literal, literal_bits) = literal_code(step.literals);
     let (matched, matched_bits) = match_code(step.matched - 3);
@@ -180,7 +212,9 @@ struct Stream {
 
 /// 256 times the number of bits that these symbols take, or None if the
 /// table lacks one of them.
-fn cost(counts: &[u32], codes: &[u16], log: usize) -> Option<usize> {
+fn cost(counts: &[u32], codes: &[u16], log: usize) -> Option<usize>
+    ensures { (it : _) → result ≡ Some it → (i count : ℕ) → get_elem? counts.now i ≡ Some count → 1 ≤ count → (code : ℕ) × (get_elem? codes.now i ≡ Some code) × (1 ≤ specs.slots_of code) }
+{
     let mut sum = 0usize;
     let mut i = 0usize;
     while i < counts.len() {
@@ -197,7 +231,10 @@ fn cost(counts: &[u32], codes: &[u16], log: usize) -> Option<usize> {
 }
 
 /// The cheapest of the predefined table, one symbol alone and a table that fits.
-fn stream_for(counts: &[u32], known: &[u16], log: usize, most: usize) -> Option<Stream> {
+fn stream_for(counts: &[u32], known: &[u16], log: usize, most: usize) -> Option<Stream>
+    requires { 5 ≤ most }
+    ensures { (it : _) → result ≡ Some it → (it.mode < 3) × (it.coder.log ≤ 9) × (it.mode ≡ 0 → it.header ≡ []) × (it.mode ≡ 1 → length it.header ≡ 1) }
+{
     let mut one = 0usize;
     let mut i = 0usize;
     while i < counts.len() { if counts[i] != 0 { one = i; } i += 1; }
@@ -217,7 +254,11 @@ fn stream_for(counts: &[u32], known: &[u16], log: usize, most: usize) -> Option<
 
 /// A field of any width.
 #[inline(always)]
-fn wide(bits: &mut Bits, out: &mut Vec<u8>, value: usize, width: usize) {
+fn wide(bits: &mut Bits, out: &mut Vec<u8>, value: usize, width: usize)
+    requires { width ≤ 32 }
+    ensures fields { specs.Wrote bits.old bits.new out.old out.new (specs.wide_fields value width) }
+    ensures added { specs.Follows 0 out.old out.new }
+{
     if width <= 16 {
         bits.low(out, (value % 0x1_0000) as u32, width as u32);
     } else {
@@ -226,13 +267,22 @@ fn wide(bits: &mut Bits, out: &mut Vec<u8>, value: usize, width: usize) {
     }
 }
 
-fn extras(bits: &mut Bits, out: &mut Vec<u8>, step: &Step, parts: Parts) {
+fn extras(bits: &mut Bits, out: &mut Vec<u8>, step: &Step, parts: Parts)
+    requires { (parts.literal_bits ≤ 32) × (parts.matched_bits ≤ 32) × (parts.offset ≤ 32) }
+    ensures added { specs.Follows 0 out.old out.new }
+    ensures fields {
+        specs.Wrote bits.old bits.new out.old out.new (specs.wide_fields step.now.literals parts.literal_bits
+          ++ (specs.wide_fields (step.now.matched - 3) parts.matched_bits ++ specs.wide_fields step.now.offset parts.offset))
+    }
+{
     wide(bits, out, step.literals as usize, parts.literal_bits as usize);
     wide(bits, out, step.matched.saturating_sub(3) as usize, parts.matched_bits as usize);
     wide(bits, out, step.offset as usize, parts.offset);
 }
 
-fn write_sequences(out: &mut Vec<u8>, steps: &[Step]) -> Option<()> {
+fn write_sequences(out: &mut Vec<u8>, steps: &[Step]) -> Option<()>
+    ensures { result ≡ Some tt → specs.Follows 1 out.old out.new }
+{
     let n = steps.len();
     if n < 128 {
         number(out, n, 1);
@@ -298,13 +348,18 @@ fn write_sequences(out: &mut Vec<u8>, steps: &[Step]) -> Option<()> {
 
 // ---- Blocks and frames
 
-fn uniform(data: &[u8]) -> bool {
+fn uniform(data: &[u8]) -> bool
+    ensures { result ≡ true → (1 ≤ length data.now) × ((i : ℕ) → i < length data.now → get_or data.now i 0 ≡ get_or data.now 0 0) }
+{
     // One byte repeated is the same as itself moved by one.
     !data.is_empty() && data[1..] == data[..data.len() - 1]
 }
 
 /// Write a block in the shortest of its three forms.
-fn block(out: &mut Vec<u8>, places: &mut Places, input: &[u8], start: usize, end: usize) -> Option<()> {
+fn block(out: &mut Vec<u8>, places: &mut Places, input: &[u8], start: usize, end: usize) -> Option<()>
+    requires { end ≤ start + 131072 }
+    ensures { result ≡ Some tt → specs.Follows 3 out.old out.new }
+{
     let data = input.get(start..end)?;
     let last = if end == input.len() { 1 } else { 0 };
     let size = data.len() % 0x20_0000;
@@ -333,6 +388,7 @@ fn block(out: &mut Vec<u8>, places: &mut Places, input: &[u8], start: usize, end
 /// The start of a frame that says how large its content is.
 fn header(out: &mut Vec<u8>, size: usize, window: usize)
     requires { window ≤ 31 }
+    ensures { specs.Follows 6 out.old out.new }
 {
     number(out, 0xfd2f_b528, 4);
     if size <= power(window) || size < 256 {
@@ -347,7 +403,9 @@ fn header(out: &mut Vec<u8>, size: usize, window: usize)
     if size < 65792 { number(out, size - 256, 2); } else if size <= 0xffff_ffff { number(out, size, 4); } else { number(out, size, 8); }
 }
 
-fn frame(out: &mut Vec<u8>, input: &[u8], level: u32) -> Option<()> {
+fn frame(out: &mut Vec<u8>, input: &[u8], level: u32) -> Option<()>
+    ensures { result ≡ Some tt → specs.Follows 9 out.old out.new }
+{
     let mut places = Places::new(input.len(), level);
     header(out, input.len(), places.window);
     let mut start = 0usize;
@@ -360,7 +418,9 @@ fn frame(out: &mut Vec<u8>, input: &[u8], level: u32) -> Option<()> {
 }
 
 /// One frame for each gigabyte.
-fn packed(input: &[u8], level: u32) -> Option<Vec<u8>> {
+fn packed(input: &[u8], level: u32) -> Option<Vec<u8>>
+    ensures { (it : _) → result ≡ Some it → 9 ≤ length it }
+{
     let mut out = Vec::new();
     let mut rest = input;
     loop {

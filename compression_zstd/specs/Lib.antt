@@ -20,6 +20,8 @@ pub mod Blocks
 pub from Blocks use *
 pub mod Frames
 pub from Frames use *
+pub mod Writing
+pub from Writing use *
 
 -- ---- Bit streams, RFC 8878 section 4.1
 

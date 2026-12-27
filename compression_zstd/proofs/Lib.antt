@@ -13,9 +13,16 @@ pub mod Huffman
 pub mod Copies
 pub mod Decoding
 pub mod Stored
+pub mod Adding
+pub mod Bitstream
+pub mod Pieces
+pub mod Tallies
+pub mod Search
+pub mod Steps
 from Rattle.compression_zstd.crate.proofs.Powers use
     at-least-10, at-least-11, at-least-17, at-least-64, at-most-11, at-most-16, at-most-40, at-most-9,
     filled-as, narrow, shifted-one, top-bits
+from Rattle.compression_zstd.crate.proofs.Adding use keeps-more, keeps-on, keeps-same
 from Rattle.compression_zstd.crate.proofs.Listing use list-same
 from native.Bits use bit_and-two-pow-sub-one, two-pow-pos
 from native.List use drop-drop, drop_of_length-le, length-append
@@ -24,7 +31,7 @@ from std.Path use ap, sym, ◌≡◌, ◌∙◌
 pub ruleset default_tactic = (
     auto, drop_of_length-le, drop-drop, length-append, two-pow-pos,
     at-least-10, at-least-11, at-least-17, at-least-64, at-most-9, at-most-11, at-most-16, at-most-40,
-    top-bits)
+    top-bits, keeps-same, keeps-more, keeps-on)
 
 pub bits-power-returns : goal.bits-power-returns-goal
 bits-power-returns known = rw known.wide_words.address_space (shifted-one known.args.n 64 known.requires.fits)

@@ -8,6 +8,7 @@ pub mod Reading
 pub mod Frames
 pub mod Exact
 pub mod Back
+pub mod Search
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
