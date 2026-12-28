@@ -3,7 +3,7 @@
 use crate::copies::word;
 
 ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌, ◌<◌ };
-ghost { from native.List use length, replicate };
+ghost { from native.List use drop, length, replicate, take };
 ghost { from std.Path use ◌≡◌ };
 
 /// How far back a copy can reach.
@@ -26,6 +26,17 @@ pub(crate) struct Match {
     pub(crate) size: usize,
 }
 
+#[inline(always)]
+fn wide(input: &[u8], pos: usize) -> u64
+    requires { pos + 8 ≤ length input.now }
+    ensures { specs.bits_of 8 result ≡ take 8 (drop pos input.now) }
+{
+    u64::from_le_bytes([
+        input[pos], input[pos + 1], input[pos + 2], input[pos + 3],
+        input[pos + 4], input[pos + 5], input[pos + 6], input[pos + 7],
+    ])
+}
+
 /// Length of the common prefix, up to the end of the search.
 #[inline(always)]
 fn same(input: &[u8], at: usize, pos: usize, end: usize) -> usize
@@ -34,6 +45,16 @@ fn same(input: &[u8], at: usize, pos: usize, end: usize) -> usize
     ensures same { specs.SameRun input.now at pos result }
 {
     let mut len = 0;
+    while end - pos - len >= 8 {
+        let a = wide(input, at + len);
+        let b = wide(input, pos + len);
+        // The first input byte is in the low bits. Only whole bytes
+        // below the first differing bit extend the match.
+        if a != b {
+            return len + (a ^ b).trailing_zeros() as usize / 8;
+        }
+        len += 8;
+    }
     while pos + len < end && input[at + len] == input[pos + len] { len += 1; }
     len
 }

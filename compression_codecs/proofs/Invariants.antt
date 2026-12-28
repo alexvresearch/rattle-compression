@@ -182,6 +182,8 @@ deflate-impl-Writer-low = record {
 
 abbrev pub matches-same : goal.matches-same-given {0}
 matches-same = record {
+  loop-end = λ now. (now.pos + now.len ≤ now.end) × specs.SameRun now.input.now now.at now.pos now.len;
+  loop-end-measure = λ now. now.end - (now.pos + now.len);
   loop-pos = λ now. (now.pos + now.len ≤ now.end) × specs.SameRun now.input.now now.at now.pos now.len;
   loop-pos-measure = λ now. now.end - (now.pos + now.len);
 }

@@ -7,6 +7,21 @@ fn match_choices() {
     assert_eq!(raw::decode(&stream, pairs.len()).as_deref(), Some(&pairs[..]));
     assert_eq!(stream, &[75, 76, 74, 78, 73, 77, 51, 132, 80, 70, 32, 202, 24, 42, 164, 8, 161, 237, 19, 147, 146, 1]);
 
+    // The second word can differ in any of its 64 bits. Moving the
+    // difference within one byte must leave the match length unchanged.
+    let text = b"abcdefghijklmnop";
+    for i in 8..16usize {
+        let mut history = text.to_vec();
+        history[i] ^= 1;
+        let expected = raw::encode_with(&history, text, 6);
+        for bit in 0..8 {
+            history[i] = text[i] ^ (1 << bit);
+            let bytes = raw::encode_with(&history, text, 6);
+            assert_eq!(bytes, expected);
+            assert_eq!(raw::decode_with(&history, &bytes, text.len()).as_deref(), Some(&text[..]));
+        }
+    }
+
     // Level 1 visits two candidates. The second misses the longer key,
     // so the older seven-byte copy is out of budget until level 2.
     let short = b"abcdXabcdY";

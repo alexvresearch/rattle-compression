@@ -1,5 +1,7 @@
 # A smaller DEFLATE predecessor table
 
+[Latest comparison · Finding the first different byte in a DEFLATE match](workload-prefix.md)
+
 The [DEFLATE match finder](../compression_codecs/src/matches.rt) now keeps
 one 16-bit link per byte of the 32,768-byte history. This cuts the table
 from 128 to 64 KiB per active search without changing the maximum

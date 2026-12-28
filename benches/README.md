@@ -1,6 +1,8 @@
 # Benchmarks
 
-[Latest comparison · A smaller DEFLATE predecessor table](workload-window.md)
+[Latest comparison · Finding the first different byte in a DEFLATE match](workload-prefix.md)
+
+[Previous comparison · A smaller DEFLATE predecessor table](workload-window.md)
 
 [Previous comparison · Reusing the DEFLATE search key](workload-matches.md)
 

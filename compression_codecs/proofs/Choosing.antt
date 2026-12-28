@@ -3,18 +3,21 @@ mod Choosing {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.compression_codecs.crate.needs as needs
 use Rattle.compression_codecs.specs as specs
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌
-from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use got, long-take, opens
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌≤◌, ◌^◌, ◌%◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use got, got-drop, got-take, long-take, opens
 from Rattle.compression_codecs.specs.Deflate use Matches, added, bumped, capped, cost_from, counted, effort_of, good_token, run_counts_from, slot_of, tally_from, trimmed_by, trimmed_to
-from Rattle.compression_codecs.specs.Snappy use bits_of, little
+from Rattle.compression_codecs.specs.Snappy use bits_of, little, SameRun
 from Rattle.core.specs.Lemmas.Auto use auto
 from RattleGenerated.Prelude use Some
-from native.Bool use eqb
-from native.List use get_elem?, get_or, length, take
-from std.Bool use cond, false, true
-from std.List use List
+from Rattle.core.specs.Numbers.Bits use TrailingZeros
+from native.Bits use bit_xor-eq-zero_iff, bit_xor-mod-two-pow, eq_of_test_bit-eq, test_bit-div-two-pow, test_bit-mod-two-pow
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, ◌∷◌
+from std.Option use some
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub deflate-bump-returns : needs.deflate-bump-returns-goal {𝓁}
 unfolding bumped
@@ -99,6 +102,80 @@ pub deflate-tally-returns : needs.deflate-tally-returns-goal {𝓁}
 unfolding tally_from
 deflate-tally-returns known =
   grind (auto, got, opens)
+
+front-byte : (input : List ℕ) (pos n rest : ℕ) {byte : ℕ} {tail : List ℕ} → get_elem? input (pos + n) ≡ some byte
+  → take rest (drop (pos + suc n) input) ≡ tail → take (suc rest) (drop (pos + n) input) ≡ byte ∷ tail
+front-byte input pos n rest {byte} {tail} here next =
+  ap (take (suc rest)) (opens input (pos + n) here)
+    ∙ ap (λ k. byte ∷ take rest (drop k input)) (let it : suc (pos + n) ≡ pos + suc n = omega in it) ∙ ap (λ it. byte ∷ it) next
+
+pub matches-wide-returns : needs.matches-wide-returns-goal {𝓁}
+matches-wide-returns known =
+  let input = known.args.input.now in let pos = known.args.pos in
+  let start : get_elem? input (pos + 0) ≡ some known.element-input.value = ap (get_elem? input) (let it : pos + 0 ≡ pos = omega in it) ∙ known.element-input.is in
+  known.from_le_bytes.ensures.value.1 ∙ sym (
+    ap (λ k. take 8 (drop k input)) (let it : pos ≡ pos + 0 = omega in it)
+    ∙ front-byte input pos 0 7 start
+      (front-byte input pos 1 6 known.element-input-2.is
+      (front-byte input pos 2 5 known.element-input-3.is
+      (front-byte input pos 3 4 known.element-input-4.is
+      (front-byte input pos 4 3 known.element-input-5.is
+      (front-byte input pos 5 2 known.element-input-6.is
+      (front-byte input pos 6 1 known.element-input-7.is
+      (front-byte input pos 7 0 known.element-input-8.is
+       refl))))))))
+
+-- The low bits agree through each complete byte before the first difference.
+low-byte : (n a b count i : ℕ) → i < n → i < count / 8 → a % 2 ^ count ≡ b % 2 ^ count
+  → get_or (bits_of n a) i 0 ≡ get_or (bits_of n b) i 0
+low-byte zero _ _ _ _ inside _ _ = absurd (omega inside)
+low-byte (suc n) a b count zero _ low same =
+  eq_of_test_bit-eq (a % 256) (b % 256) λ k. grind_qf only (low, same, test_bit-mod-two-pow 8 a k,
+    test_bit-mod-two-pow 8 b k, test_bit-mod-two-pow count a k, test_bit-mod-two-pow count b k)
+low-byte (suc n) a b count (suc i) inside low same =
+  low-byte n (a / 256) (b / 256) (count - 8) i (omega inside) (omega low)
+    (eq_of_test_bit-eq _ _ λ k. grind_qf only (low, same, test_bit-mod-two-pow (count - 8) (a / 256) k,
+      test_bit-mod-two-pow (count - 8) (b / 256) k, test_bit-div-two-pow 8 a k, test_bit-div-two-pow 8 b k,
+      test_bit-mod-two-pow count a (8 + k), test_bit-mod-two-pow count b (8 + k)))
+
+zero-prefix : (a b count : ℕ) → TrailingZeros 64 (bit_xor a b) count
+  → (count ≤ 64) × ((i : ℕ) → i < count / 8 → get_or (bits_of 8 a) i 0 ≡ get_or (bits_of 8 b) i 0)
+zero-prefix a b count zeros =
+  let small : count ≤ 64 = grind (zeros.of_zero, zeros.below_one) in
+  let diff : bit_xor (a % 2 ^ count) (b % 2 ^ count) ≡ 0 = sym (bit_xor-mod-two-pow count a b) ∙ zeros.zeros in
+  let low : a % 2 ^ count ≡ b % 2 ^ count = grind_qf (diff, bit_xor-eq-zero_iff (a % 2 ^ count) (b % 2 ^ count)) in
+  (small, λ i less. low-byte 8 a b count i (omega (small, less)) less low)
+
+-- Appending a common prefix of the next pair of words.
+common-word : (input : List ℕ) (at pos len a b count : ℕ) → SameRun input at pos len
+  → bits_of 8 a ≡ take 8 (drop (at + len) input) → bits_of 8 b ≡ take 8 (drop (pos + len) input)
+  → count ≤ 8 → ((i : ℕ) → i < count → get_or (bits_of 8 a) i 0 ≡ get_or (bits_of 8 b) i 0)
+  → SameRun input at pos (len + count)
+common-word input at pos len a b count prior left right small agree i less = split (ltb i len) refl
+  where
+    split : (flag : Bool) → ltb i len ≡ flag → get_or input (at + i) 0 ≡ get_or input (pos + i) 0
+    split true is = prior i (grind only is)
+    split false is =
+      let next = i - len in
+      let inside : next < count = grind only (is, less) in
+      let read : (k w : ℕ) → bits_of 8 w ≡ take 8 (drop (k + len) input) → get_or (bits_of 8 w) next 0 ≡ get_or input (k + i) 0 =
+            λ k w word. ap (λ it. get_or it next 0) word ∙ got-take (drop (k + len) input) 8 next (omega (inside, small))
+              ∙ got-drop input (k + len) next ∙ ap (λ n. get_or input n 0) (let it : k + len + next ≡ k + i = grind only is in it) in
+      sym (read at a left) ∙ agree next inside ∙ read pos b right
+
+pub matches-same-loop-end-preserved : needs.matches-same-loop-end-preserved-goal {𝓁}
+matches-same-loop-end-preserved known =
+  let args = known.args in let a = known.wide-a.result in let b = known.wide-b.result in
+  let next = common-word args.input.now args.at args.pos known.loop-end.len a b 8 known.loop-end.invariant.1
+    known.wide-a.ensures.value known.wide-b.ensures.value omega (λ i _. ap (λ n. get_or (bits_of 8 n) i 0) known.if-a-b.is) in
+  (omega (known.loop-end-test.is, known.len.is), subst (SameRun args.input.now args.at args.pos) (sym known.len.is) next)
+
+pub matches-same-returns-then-a-b-clause-same : needs.matches-same-returns-then-a-b-clause-same-goal {𝓁}
+matches-same-returns-then-a-b-clause-same known =
+  let args = known.args in let a = known.wide-a.result in let b = known.wide-b.result in let count = known.trailing_zeros.result in
+  let (small, agree) = zero-prefix a b count known.trailing_zeros.ensures.value in
+  common-word args.input.now args.at args.pos known.loop-end.len a b (count / 8) known.loop-end.invariant.1
+    known.wide-a.ensures.value known.wide-b.ensures.value (omega small) agree
 
 pub matches-same-loop-pos-preserved : needs.matches-same-loop-pos-preserved-goal {𝓁}
 unfolding Matches

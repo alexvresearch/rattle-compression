@@ -1,6 +1,6 @@
 # Finding DEFLATE length and distance codes
 
-[Latest comparison · A smaller DEFLATE predecessor table](workload-window.md)
+[Latest comparison · Finding the first different byte in a DEFLATE match](workload-prefix.md)
 
 [Previous comparison · Following DEFLATE matches across the 32 KiB window](workload-links.md)
 

@@ -1,6 +1,6 @@
 # Searching for DEFLATE matches
 
-[Latest comparison · A smaller DEFLATE predecessor table](workload-window.md)
+[Latest comparison · Finding the first different byte in a DEFLATE match](workload-prefix.md)
 
 The [match loop](../compression_codecs/src/matches.rt) gets the next
 link after checking the current distance and before comparing bytes.

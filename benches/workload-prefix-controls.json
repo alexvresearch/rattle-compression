@@ -1,0 +1,230 @@
+{
+  "encode": {
+    "workload": {
+      "peer": "Python zlib",
+      "version": "1.3.1",
+      "requests": 16384,
+      "level": 6,
+      "format": "zlib",
+      "wbits": 15
+    },
+    "sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+    "check": {
+      "input_bytes": 2489994,
+      "rattle_bytes": 400552,
+      "peer_bytes": 430167
+    },
+    "samples_ns": [
+      {
+        "after": 18945496,
+        "python": 19634791,
+        "before": 19429665
+      },
+      {
+        "python": 19013205,
+        "before": 19431040,
+        "after": 19096955
+      },
+      {
+        "python": 18793495,
+        "after": 18810828,
+        "before": 19288747
+      },
+      {
+        "before": 19287872,
+        "python": 19074372,
+        "after": 18766996
+      },
+      {
+        "after": 18377827,
+        "before": 19457748,
+        "python": 18783662
+      },
+      {
+        "before": 19924875,
+        "after": 18696078,
+        "python": 19475249
+      },
+      {
+        "after": 18851246,
+        "python": 19009621,
+        "before": 19303914
+      },
+      {
+        "python": 18857371,
+        "before": 19453581,
+        "after": 18765662
+      },
+      {
+        "python": 18933454,
+        "after": 18756162,
+        "before": 19418789
+      },
+      {
+        "before": 19374831,
+        "python": 18802913,
+        "after": 18880245
+      },
+      {
+        "after": 19158289,
+        "before": 19449748,
+        "python": 18876746
+      },
+      {
+        "before": 19420207,
+        "after": 19069663,
+        "python": 18926079
+      },
+      {
+        "after": 18895954,
+        "python": 19046163,
+        "before": 19387498
+      },
+      {
+        "python": 18909371,
+        "before": 19356664,
+        "after": 18751703
+      },
+      {
+        "python": 18900579,
+        "after": 18862746,
+        "before": 20701462
+      }
+    ],
+    "binary_sha256": {
+      "before": "89c2a170799eb579cd56b014081fbd590ed3e887e9b89703ee006bfd3eaf18d8",
+      "after": "0bfc8d068d93321a8f70fc016da843e4d929a0e2cafbf3c59cb825245491f516"
+    },
+    "medians_ns": {
+      "before": 19420207,
+      "after": 18851246,
+      "python": 18926079
+    },
+    "wins_against_before": {
+      "after": 15,
+      "python": 14
+    }
+  },
+  "stages": {
+    "samples_ns": [
+      {
+        "before": {
+          "tokenize_match": 15904484,
+          "code": 3118597,
+          "encode": 19452416,
+          "decode": 3504181
+        },
+        "after": {
+          "tokenize_match": 15429690,
+          "code": 3112221,
+          "encode": 18973288,
+          "decode": 3413098
+        }
+      },
+      {
+        "after": {
+          "tokenize_match": 15367980,
+          "code": 3126264,
+          "encode": 18930414,
+          "decode": 3412889
+        },
+        "before": {
+          "tokenize_match": 16134233,
+          "code": 3137390,
+          "encode": 19706250,
+          "decode": 3387306
+        }
+      },
+      {
+        "before": {
+          "tokenize_match": 16000442,
+          "code": 3136013,
+          "encode": 19571833,
+          "decode": 3411931
+        },
+        "after": {
+          "tokenize_match": 16318986,
+          "code": 3248762,
+          "encode": 20035293,
+          "decode": 3438181
+        }
+      },
+      {
+        "after": {
+          "tokenize_match": 15877398,
+          "code": 3190557,
+          "encode": 19529999,
+          "decode": 3517765
+        },
+        "before": {
+          "tokenize_match": 16603737,
+          "code": 3404806,
+          "encode": 20494670,
+          "decode": 3484682
+        }
+      },
+      {
+        "before": {
+          "tokenize_match": 15753694,
+          "code": 3111929,
+          "encode": 19300123,
+          "decode": 3422765
+        },
+        "after": {
+          "tokenize_match": 15390604,
+          "code": 3145431,
+          "encode": 18974413,
+          "decode": 3431306
+        }
+      },
+      {
+        "after": {
+          "tokenize_match": 15332691,
+          "code": 3125679,
+          "encode": 18891872,
+          "decode": 3385306
+        },
+        "before": {
+          "tokenize_match": 15923482,
+          "code": 3139512,
+          "encode": 19527582,
+          "decode": 3403431
+        }
+      },
+      {
+        "before": {
+          "tokenize_match": 15936982,
+          "code": 3171430,
+          "encode": 19539249,
+          "decode": 3301097
+        },
+        "after": {
+          "tokenize_match": 15360606,
+          "code": 3144055,
+          "encode": 18941288,
+          "decode": 3397515
+        }
+      }
+    ],
+    "medians_ms": {
+      "before": {
+        "tokenize_match": 15.936982,
+        "code": 3.13739,
+        "encode": 19.539249,
+        "decode": 3.411931
+      },
+      "after": {
+        "tokenize_match": 15.390604,
+        "code": 3.144055,
+        "encode": 18.973288,
+        "decode": 3.413098
+      }
+    },
+    "check": {
+      "input_bytes": 2489994,
+      "rattle_bytes": 400552,
+      "peer_bytes": 430167
+    },
+    "output_sha256": "172e4b2af380dcae90ddb165a789492e90c0ea93100f79bfdac07e76f05b3602"
+  }
+}

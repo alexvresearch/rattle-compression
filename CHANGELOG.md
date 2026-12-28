@@ -2,6 +2,10 @@
 
 ## Unreleased on main
 
+- Compare up to eight bytes at a time when extending a DEFLATE match.
+  The [gateway benchmark](benches/workload-prefix.md) and 306 additional archive
+  checks produced the same bytes as the previous revision.
+
 - Halve the DEFLATE predecessor table to 64 KiB per active search.
   [Encoding and round-trip measurements](benches/workload-window.md) include
   archive comparisons across window boundaries.

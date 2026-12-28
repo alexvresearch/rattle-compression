@@ -1,6 +1,6 @@
 # Reusing the DEFLATE search key
 
-[Latest comparison · A smaller DEFLATE predecessor table](workload-window.md)
+[Latest comparison · Finding the first different byte in a DEFLATE match](workload-prefix.md)
 
 The [encoder](../compression_codecs/src/matches.rt) used to read the
 same four bytes for every candidate in a chain. A longer match must
