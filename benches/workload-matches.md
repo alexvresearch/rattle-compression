@@ -1,5 +1,7 @@
 # Reusing the DEFLATE search key
 
+[Latest comparison · A smaller DEFLATE predecessor table](workload-window.md)
+
 The [encoder](../compression_codecs/src/matches.rt) used to read the
 same four bytes for every candidate in a chain. A longer match must
 contain those bytes. Now the search loads them once and reuses them

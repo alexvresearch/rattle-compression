@@ -1,0 +1,543 @@
+{
+  "workload": {
+    "peer": "Python zlib",
+    "version": "1.3.1",
+    "requests": 16384,
+    "level": 6,
+    "format": "zlib",
+    "wbits": 15
+  },
+  "check": {
+    "input_bytes": 2489994,
+    "rattle_bytes": 400552,
+    "peer_bytes": 430167
+  },
+  "samples": [
+    {
+      "order": [
+        "before",
+        "after",
+        "peer"
+      ],
+      "elapsed_ns": {
+        "before": 25261968,
+        "after": 23828220,
+        "peer": 23134721
+      },
+      "check": {
+        "input_bytes": 2489994,
+        "rattle_bytes": 400552,
+        "peer_bytes": 430167
+      },
+      "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+      "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+      "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+    },
+    {
+      "order": [
+        "after",
+        "peer",
+        "before"
+      ],
+      "elapsed_ns": {
+        "after": 23784345,
+        "peer": 22607681,
+        "before": 24141303
+      },
+      "check": {
+        "input_bytes": 2489994,
+        "rattle_bytes": 400552,
+        "peer_bytes": 430167
+      },
+      "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+      "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+      "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+    },
+    {
+      "order": [
+        "peer",
+        "before",
+        "after"
+      ],
+      "elapsed_ns": {
+        "peer": 23450721,
+        "before": 23810137,
+        "after": 23059097
+      },
+      "check": {
+        "input_bytes": 2489994,
+        "rattle_bytes": 400552,
+        "peer_bytes": 430167
+      },
+      "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+      "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+      "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+    },
+    {
+      "order": [
+        "peer",
+        "after",
+        "before"
+      ],
+      "elapsed_ns": {
+        "peer": 22761180,
+        "after": 23535012,
+        "before": 24131429
+      },
+      "check": {
+        "input_bytes": 2489994,
+        "rattle_bytes": 400552,
+        "peer_bytes": 430167
+      },
+      "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+      "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+      "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+    },
+    {
+      "order": [
+        "before",
+        "peer",
+        "after"
+      ],
+      "elapsed_ns": {
+        "before": 23865512,
+        "peer": 22654597,
+        "after": 23288763
+      },
+      "check": {
+        "input_bytes": 2489994,
+        "rattle_bytes": 400552,
+        "peer_bytes": 430167
+      },
+      "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+      "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+      "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+    },
+    {
+      "order": [
+        "after",
+        "before",
+        "peer"
+      ],
+      "elapsed_ns": {
+        "after": 23554179,
+        "before": 24061220,
+        "peer": 22601764
+      },
+      "check": {
+        "input_bytes": 2489994,
+        "rattle_bytes": 400552,
+        "peer_bytes": 430167
+      },
+      "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+      "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+      "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+    },
+    {
+      "order": [
+        "before",
+        "after",
+        "peer"
+      ],
+      "elapsed_ns": {
+        "before": 23740095,
+        "after": 23231971,
+        "peer": 22662098
+      },
+      "check": {
+        "input_bytes": 2489994,
+        "rattle_bytes": 400552,
+        "peer_bytes": 430167
+      },
+      "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+      "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+      "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+    }
+  ],
+  "summary_ns": {
+    "before": {
+      "min": 23740095,
+      "median": 24061220,
+      "max": 25261968
+    },
+    "after": {
+      "min": 23059097,
+      "median": 23535012,
+      "max": 23828220
+    },
+    "peer": {
+      "min": 22601764,
+      "median": 22662098,
+      "max": 23450721
+    }
+  },
+  "python": "3.12.16",
+  "platform": "Linux-6.8.0-117-generic-x86_64-with-glibc2.41",
+  "binary_sha256": {
+    "before": "609424d6c58ddf42900f73c06b7e60a3984804b3efb11b43ced8ed426b2448c7",
+    "after": "366203b893da6ae8cb5a3d33a24e8f9c99e45f8e078d68739bcf3d56fab16a22"
+  },
+  "toolchain": "ghcr.io/rattle-tools/rattle@sha256:63a26ab8cb51849f2247d9e47f4b2af3a6fcb786e558e908f761bcdba9cdddc8",
+  "driver_sha256": "9e444a6e21e0fd241643710b6bd2c5cedfa7efd93f710721f9f57a63cd591f47",
+  "base_commit": "bffd2c0dc4e2787e0b3e067af690728aed15dd2e",
+  "repeat": {
+    "workload": {
+      "peer": "Python zlib",
+      "version": "1.3.1",
+      "requests": 16384,
+      "level": 6,
+      "format": "zlib",
+      "wbits": 15
+    },
+    "check": {
+      "input_bytes": 2489994,
+      "rattle_bytes": 400552,
+      "peer_bytes": 430167
+    },
+    "samples": [
+      {
+        "order": [
+          "before",
+          "after",
+          "peer"
+        ],
+        "elapsed_ns": {
+          "before": 23379491,
+          "after": 22778324,
+          "peer": 22465908
+        },
+        "check": {
+          "input_bytes": 2489994,
+          "rattle_bytes": 400552,
+          "peer_bytes": 430167
+        },
+        "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+        "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+        "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+      },
+      {
+        "order": [
+          "after",
+          "peer",
+          "before"
+        ],
+        "elapsed_ns": {
+          "after": 22975908,
+          "peer": 22274159,
+          "before": 23423157
+        },
+        "check": {
+          "input_bytes": 2489994,
+          "rattle_bytes": 400552,
+          "peer_bytes": 430167
+        },
+        "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+        "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+        "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+      },
+      {
+        "order": [
+          "peer",
+          "before",
+          "after"
+        ],
+        "elapsed_ns": {
+          "peer": 22718366,
+          "before": 23288783,
+          "after": 23107200
+        },
+        "check": {
+          "input_bytes": 2489994,
+          "rattle_bytes": 400552,
+          "peer_bytes": 430167
+        },
+        "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+        "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+        "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+      },
+      {
+        "order": [
+          "peer",
+          "after",
+          "before"
+        ],
+        "elapsed_ns": {
+          "peer": 22584367,
+          "after": 22957824,
+          "before": 23448407
+        },
+        "check": {
+          "input_bytes": 2489994,
+          "rattle_bytes": 400552,
+          "peer_bytes": 430167
+        },
+        "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+        "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+        "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+      },
+      {
+        "order": [
+          "before",
+          "peer",
+          "after"
+        ],
+        "elapsed_ns": {
+          "before": 23362699,
+          "peer": 22473491,
+          "after": 22936741
+        },
+        "check": {
+          "input_bytes": 2489994,
+          "rattle_bytes": 400552,
+          "peer_bytes": 430167
+        },
+        "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+        "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+        "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+      },
+      {
+        "order": [
+          "after",
+          "before",
+          "peer"
+        ],
+        "elapsed_ns": {
+          "after": 22714742,
+          "before": 23513158,
+          "peer": 22324075
+        },
+        "check": {
+          "input_bytes": 2489994,
+          "rattle_bytes": 400552,
+          "peer_bytes": 430167
+        },
+        "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+        "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+        "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+      },
+      {
+        "order": [
+          "before",
+          "after",
+          "peer"
+        ],
+        "elapsed_ns": {
+          "before": 23538117,
+          "after": 22975450,
+          "peer": 23398116
+        },
+        "check": {
+          "input_bytes": 2489994,
+          "rattle_bytes": 400552,
+          "peer_bytes": 430167
+        },
+        "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+        "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+        "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+      }
+    ],
+    "summary_ns": {
+      "before": {
+        "min": 23288783,
+        "median": 23423157,
+        "max": 23538117
+      },
+      "after": {
+        "min": 22714742,
+        "median": 22957824,
+        "max": 23107200
+      },
+      "peer": {
+        "min": 22274159,
+        "median": 22473491,
+        "max": 23398116
+      }
+    },
+    "python": "3.12.16",
+    "platform": "Linux-6.8.0-117-generic-x86_64-with-glibc2.41",
+    "binary_sha256": {
+      "before": "609424d6c58ddf42900f73c06b7e60a3984804b3efb11b43ced8ed426b2448c7",
+      "after": "366203b893da6ae8cb5a3d33a24e8f9c99e45f8e078d68739bcf3d56fab16a22"
+    }
+  },
+  "confirmation": {
+    "workload": {
+      "peer": "Python zlib",
+      "version": "1.3.1",
+      "requests": 16384,
+      "level": 6,
+      "format": "zlib",
+      "wbits": 15
+    },
+    "check": {
+      "input_bytes": 2489994,
+      "rattle_bytes": 400552,
+      "peer_bytes": 430167
+    },
+    "samples": [
+      {
+        "order": [
+          "before",
+          "after",
+          "peer"
+        ],
+        "elapsed_ns": {
+          "before": 23349207,
+          "after": 22846833,
+          "peer": 22155707
+        },
+        "check": {
+          "input_bytes": 2489994,
+          "rattle_bytes": 400552,
+          "peer_bytes": 430167
+        },
+        "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+        "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+        "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+      },
+      {
+        "order": [
+          "after",
+          "peer",
+          "before"
+        ],
+        "elapsed_ns": {
+          "after": 22869208,
+          "peer": 22079915,
+          "before": 23201624
+        },
+        "check": {
+          "input_bytes": 2489994,
+          "rattle_bytes": 400552,
+          "peer_bytes": 430167
+        },
+        "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+        "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+        "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+      },
+      {
+        "order": [
+          "peer",
+          "before",
+          "after"
+        ],
+        "elapsed_ns": {
+          "peer": 22652748,
+          "before": 23131041,
+          "after": 22804541
+        },
+        "check": {
+          "input_bytes": 2489994,
+          "rattle_bytes": 400552,
+          "peer_bytes": 430167
+        },
+        "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+        "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+        "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+      },
+      {
+        "order": [
+          "peer",
+          "after",
+          "before"
+        ],
+        "elapsed_ns": {
+          "peer": 23152207,
+          "after": 25263374,
+          "before": 23454416
+        },
+        "check": {
+          "input_bytes": 2489994,
+          "rattle_bytes": 400552,
+          "peer_bytes": 430167
+        },
+        "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+        "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+        "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+      },
+      {
+        "order": [
+          "before",
+          "peer",
+          "after"
+        ],
+        "elapsed_ns": {
+          "before": 23240833,
+          "peer": 22229833,
+          "after": 22787416
+        },
+        "check": {
+          "input_bytes": 2489994,
+          "rattle_bytes": 400552,
+          "peer_bytes": 430167
+        },
+        "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+        "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+        "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+      },
+      {
+        "order": [
+          "after",
+          "before",
+          "peer"
+        ],
+        "elapsed_ns": {
+          "after": 22779457,
+          "before": 23012166,
+          "peer": 22054749
+        },
+        "check": {
+          "input_bytes": 2489994,
+          "rattle_bytes": 400552,
+          "peer_bytes": 430167
+        },
+        "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+        "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+        "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+      },
+      {
+        "order": [
+          "before",
+          "after",
+          "peer"
+        ],
+        "elapsed_ns": {
+          "before": 23241124,
+          "after": 23210915,
+          "peer": 21891290
+        },
+        "check": {
+          "input_bytes": 2489994,
+          "rattle_bytes": 400552,
+          "peer_bytes": 430167
+        },
+        "output_sha256": "6ca290b03f639f886783bbfcd334c7d0c35d62ee666a977f38a008a2b4e30bb1",
+        "gateway.zlib_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+        "restored.ndjson_sha256": "9667498a6156fe602e31dab42706e1c2e22775f31694eb4ea13556fb2725b624"
+      }
+    ],
+    "summary_ns": {
+      "before": {
+        "min": 23012166,
+        "median": 23240833,
+        "max": 23454416
+      },
+      "after": {
+        "min": 22779457,
+        "median": 22846833,
+        "max": 25263374
+      },
+      "peer": {
+        "min": 21891290,
+        "median": 22155707,
+        "max": 23152207
+      }
+    },
+    "python": "3.12.16",
+    "platform": "Linux-6.8.0-117-generic-x86_64-with-glibc2.41",
+    "binary_sha256": {
+      "before": "609424d6c58ddf42900f73c06b7e60a3984804b3efb11b43ced8ed426b2448c7",
+      "after": "366203b893da6ae8cb5a3d33a24e8f9c99e45f8e078d68739bcf3d56fab16a22"
+    }
+  }
+}

@@ -9,16 +9,14 @@ ghost { from std.Path use ◌≡◌ };
 /// How far back a copy can reach.
 pub(crate) const REACH: usize = 32768;
 
-/// The last place of each hash, and for each place the one before with the
-/// same hash. Heads count from one. Links store positions modulo 65,536 so the next
-/// link can be read without first computing a distance. Give each such
-/// position a slot so the link itself indexes the table.
+/// Heads count from one. The predecessor of each position is another
+/// one-based head modulo 32,768. The slot is also its link's index.
 #[derive(Drop)]
 pub(crate) struct Places {
     last: Vec<usize>,
     before: Vec<u16>,
     ghost many_last: { length last ≡ 32768 },
-    ghost many_before: { length before ≡ 65536 },
+    ghost many_before: { length before ≡ 32768 },
 }
 
 /// Bytes that are the same as `size` bytes at another place.
@@ -53,9 +51,9 @@ fn slot(input: &[u8], pos: usize) -> usize
 impl Places {
     pub(crate) fn new() -> Places
         ensures last { result.last ≡ replicate 32768 0 }
-        ensures before { result.before ≡ replicate 65536 0 }
+        ensures before { result.before ≡ replicate 32768 0 }
     {
-        Places { last: vec![0; 32768], before: vec![0; 65536] }
+        Places { last: vec![0; 32768], before: vec![0; REACH] }
     }
 
     /// This place becomes the last with its hash. The one before it, from one.
@@ -67,15 +65,10 @@ impl Places {
         let slot = slot(input, pos);
         let seen = self.last[slot];
         self.last[slot] = pos + 1;
-        let place = pos % 65536;
-        // A missing predecessor points 32 KiB back. A search reaches this
-        // link after 1..32,767 bytes, so it sees a distance of 32,769 to
-        // 65,535, outside the window even after the position wraps.
-        self.before[place] = if seen > pos.saturating_sub(REACH) {
-            ((seen - 1) % 65536) as u16
-        } else {
-            ((pos % 65536 + REACH) % 65536) as u16
-        };
+        // Clamp a missing or stale head to one window back. Near the
+        // start, zero represents the position just before the input.
+        let oldest = (pos + 1).saturating_sub(REACH);
+        self.before[(pos + 1) % REACH] = (seen.max(oldest) % REACH) as u16;
         seen
     }
 
@@ -89,8 +82,9 @@ impl Places {
         // Check the full head before narrowing. An old head could wrap
         // into the current window, but each subsequent link is local.
         if first <= pos.saturating_sub(REACH) || first > pos { return best; }
-        let here = (pos % 65536) as u16;
-        let mut link = ((first - 1) % 65536) as u16;
+        let mut prior = 0;
+        let here = pos % REACH + REACH;
+        let mut link = (first % REACH) as u16;
         let mut left = tries;
         while left > 0 {
             // A winning copy must agree on the four bytes ending at
@@ -100,18 +94,21 @@ impl Places {
             let key = word(input, pos + offset);
             let mut remaining = left;
             while remaining > 0 {
-                let back = here.wrapping_sub(link) as usize;
-                if back == 0 || back > pos.min(REACH) { return best; }
+                if link as usize >= REACH { return best; }
+                let back = (here - link as usize) % REACH + 1;
+                // Only increasing distances belong to this window.
+                // A stale link wraps to this distance or a smaller one.
+                if back <= prior || back > pos { return best; }
+                prior = back;
                 link = self.before[link as usize];
                 let at = pos - back;
                 remaining -= 1;
                 if word(input, at + offset) == key {
                     let size = same(input, at, pos, end);
                     if size > best.size { best = Match { at, size }; }
-                    if size == end - pos || back == REACH { return best; }
+                    if size == end - pos { return best; }
                     break;
                 }
-                if back == REACH { return best; }
             }
             left = remaining;
         }

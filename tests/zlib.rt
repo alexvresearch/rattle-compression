@@ -22,10 +22,10 @@ fn match_choices() {
     window[32760..].copy_from_slice(b"abcdxyzw");
     assert_eq!(raw::encode_with(&window, b"abcdefgh", 6), &[131, 221, 255, 15, 0]);
 
-    // Follow the same chain across each 16-bit wrap. The earliest
+    // Follow the same chain across each 32 KiB wrap. The earliest
     // candidate is exactly 32 KiB back. With a trailing byte the search
     // must stop at that candidate despite a partial match.
-    for n in [65535usize, 65536, 65537, 98304, 131074] {
+    for n in [32768usize, 32769, 65535, 65536, 65537, 98303, 98304, 98305, 131074] {
         let mut history = vec![0u8; n];
         history[n - 32768..].copy_from_slice(&window);
         assert_eq!(raw::encode_with(&history, b"abcdefgh", 6), &[131, 221, 255, 15, 0]);
@@ -34,7 +34,7 @@ fn match_choices() {
     }
 
     // A single candidate just inside the window has no predecessor.
-    // Its end link gives a distance of 65,535 after wrapping.
+    // Its end link repeats the same distance after wrapping.
     let mut history = vec![0u8; 98303];
     history[65536..65544].copy_from_slice(b"abcdefgh");
     let tail = b"abcdefgh!";

@@ -1,6 +1,8 @@
 # Benchmarks
 
-[Latest comparison · Reusing the DEFLATE search key](workload-matches.md)
+[Latest comparison · A smaller DEFLATE predecessor table](workload-window.md)
+
+[Previous comparison · Reusing the DEFLATE search key](workload-matches.md)
 
 [Previous comparison · Searching for DEFLATE matches](workload-search.md)
 
