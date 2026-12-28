@@ -10,6 +10,7 @@ ghost { from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, 
 ghost { from RattleGenerated.Prelude use Some, Ok, Err };
 ghost { from native.List use drop, length };
 ghost { from std.List use [] };
+ghost { from std.Bool use true };
 ghost { from std.Path use ◌≡◌ };
 
 /// The encoding of one complete page.
@@ -211,7 +212,7 @@ pub struct FlatColumn {
     pub num_nulls: usize,
 }
 
-/// Failure to reconstruct a flat PLAIN column.
+/// Failure to reconstruct a flat PLAIN or dictionary-encoded column.
 #[derive(Clone, Copy)]
 pub enum PlainError {
     /// The declared row count exceeds the caller's limit.
@@ -383,7 +384,77 @@ fn byte_rows<'a>(input: &'a [u8], levels: &[u32], count: usize) -> Option<Vec<Op
     Some(rows)
 }
 
+// The one-byte bit width precedes the runs. Only present rows have IDs.
+fn index_stream(input: &[u8], count: usize) -> Option<Vec<u32>>
+    ensures { result ≡ specs.index_stream input.now count }
+{
+    let (width, runs) = input.split_first()?;
+    hybrid::decode(runs, count, *width as usize)
+}
+
+fn index_rows(input: &[u32], levels: &[u32], count: usize, entries: usize) -> Option<Vec<Option<u32>>>
+    requires { length levels.now ≤ count }
+    ensures exact { result ≡ specs.index_rows entries count levels.now input.now [] }
+    ensures size {
+        (rows : _) → result ≡ Some rows → (length rows ≡ count)
+        × (specs.null_count rows + specs.present levels.now ≡ length levels.now)
+        × (specs.valid_ids entries rows ≡ true)
+    }
+{
+    let mut rows = Vec::with_capacity(count);
+    let mut ids = input;
+    let mut rest = levels;
+    let mut left = count;
+    while left > 0 {
+        left -= 1;
+        if let Some((level, tail)) = rest.split_first() {
+            rest = tail;
+            if *level == 0 {
+                rows.push(None);
+                continue;
+            }
+        }
+        let (id, suffix) = ids.split_first()?;
+        if *id as usize >= entries { return None; }
+        rows.push(Some(*id));
+        ids = suffix;
+    }
+    if !ids.is_empty() { return None; }
+    Some(rows)
+}
+
 impl<'a> V2Payload<'a> {
+    /// Read a flat RLE_DICTIONARY column. Supply the number of dictionary
+    /// entries and a trusted row limit. Null rows consume no dictionary ID.
+    pub fn dictionary_indices(&self, column: FlatColumn, entries: usize, limit: usize) -> Result<Vec<Option<u32>>, PlainError>
+        ensures exact { result ≡ specs.flat_indices self.now column entries limit }
+        ensures size {
+            (rows : _) → result ≡ Ok rows → (length rows ≡ column.num_rows)
+            × (specs.null_count rows ≡ column.num_nulls) × (specs.valid_ids entries rows ≡ true)
+        }
+    {
+        if column.num_rows > limit { return Err(PlainError::Limit); }
+        if !counts_ok(column) || entries > i32::MAX as usize { return Err(PlainError::InvalidCount); }
+        if !self.repetition.is_empty() { return Err(PlainError::InvalidLevels); }
+        let levels = if column.optional {
+            let Ok(flags) = decode_levels(self.definition, 1, column.num_rows, limit) else {
+                return Err(PlainError::InvalidLevels);
+            };
+            if present(&flags) != column.num_rows - column.num_nulls { return Err(PlainError::InvalidLevels); }
+            flags
+        } else {
+            if !self.definition.is_empty() { return Err(PlainError::InvalidLevels); }
+            Vec::new()
+        };
+        let Some(ids) = index_stream(self.values(), column.num_rows - column.num_nulls) else {
+            return Err(PlainError::InvalidValues);
+        };
+        let Some(rows) = index_rows(&ids, &levels, column.num_rows, entries) else {
+            return Err(PlainError::InvalidValues);
+        };
+        Ok(rows)
+    }
+
     /// Read a flat PLAIN BYTE_ARRAY column with a separate limit on output rows.
     /// Check the schema and encoding first. Present values borrow raw bytes
     /// from this payload, including empty values. No UTF-8 check is performed.

@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- Read [flat Parquet V2 dictionary IDs](docs/parquet.md#flat-dictionary-indices)
+  with a row limit, null placement and dictionary bounds checks.
+
 - [Read segmented pages](docs/pages.md#segmented-input) under separate input and output limits.
   Retry incomplete pages and keep the next page's bytes, including for Parquet V2.
 

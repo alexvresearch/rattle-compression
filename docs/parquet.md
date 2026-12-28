@@ -105,9 +105,35 @@ The checks run in this order.
    length, a length above `i32::MAX`, a truncated value or trailing bytes.
    Lengths are checked against the remaining bytes before taking a slice.
 
-Use the level streams directly for nested columns. Dictionary indices
-need a separate decoder and dictionary. The payload alone cannot identify
-the schema or value encoding.
+## Flat dictionary indices
+
+On main, run `./run examples/parquet_dictionary.rt` to
+[look up city names while retaining nulls](../examples/parquet_dictionary.rt).
+
+For a flat V2 data page marked `RLE_DICTIONARY`, call
+`body.dictionary_indices(column, entries, limit)`. Supply the same
+`FlatColumn` counts and row limit as for PLAIN. Set `entries` to the
+length of the dictionary for this column chunk. Check the encoding on
+each page since a writer may switch to PLAIN. The caller reads the
+dictionary page and handles the file schema and any nested rows.
+
+The result is a `Vec<Option<u32>>`. Each present row has a zero-based ID
+strictly below `entries`. Nulls consume no ID. The decoder uses temporary
+storage for present IDs and any definition flags, bounded in count by the
+row limit.
+
+The value stream starts with a one-byte bit width from 0 through 32, then
+[Parquet hybrid runs](https://parquet.apache.org/docs/file-format/data-pages/encodings/)
+without a length prefix. This reader requires the width even when all
+rows are null. In that case the width must be the only byte. Zero-width
+IDs still need a run header for nonempty output. The final packed group
+must be complete. Its unused slots are ignored.
+
+The method shares the flat reader errors. It checks the row limit first,
+then rejects invalid counts including `entries` above `i32::MAX`. It checks
+the levels as for BYTE_ARRAY. A missing or excessive width, malformed run,
+missing or extra data or out-of-range ID gives `PlainError::InvalidValues`.
+An empty dictionary can serve a page with no present rows.
 
 ## Repetition and definition levels
 

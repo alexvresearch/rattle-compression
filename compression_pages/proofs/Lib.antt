@@ -4,9 +4,10 @@ mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.compression_pages.crate.needs use decode_levels-returns-then-max_level-eq0-clause-exact-goal
-from Rattle.compression_pages.specs use in_range, null_count
+from Rattle.compression_pages.specs use in_range, null_count, valid_ids
 from native.List use replicate
-from std.Bool use true
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use refl, ◌≡◌
@@ -17,7 +18,18 @@ nulls-append [] ys = grind auto
 nulls-append (none ∷ xs) ys = let prior = nulls-append xs ys in grind auto
 nulls-append (some _ ∷ xs) ys = nulls-append xs ys
 
-pub ruleset default_tactic = (auto, nulls-append)
+-- Extending a valid prefix only requires checking the new IDs.
+pub ids-append : (entries : ℕ) (xs ys : List (Option ℕ)) → valid_ids entries (xs ++ ys) ≡ cond (valid_ids entries xs) (valid_ids entries ys) false
+ids-append entries [] ys = refl
+ids-append entries (none ∷ xs) ys = ids-append entries xs ys
+ids-append entries (some id ∷ xs) ys = by (ltb id entries) (ids-append entries xs ys)
+  where
+    by : (b : Bool) → valid_ids entries (xs ++ ys) ≡ cond (valid_ids entries xs) (valid_ids entries ys) false
+      → cond b (valid_ids entries (xs ++ ys)) false ≡ cond (cond b (valid_ids entries xs) false) (valid_ids entries ys) false
+    by true is = is
+    by false _ = refl
+
+pub ruleset default_tactic = (auto, nulls-append, ids-append)
 
 -- The absent stream yields only zero levels for any declared count.
 zeros-in-range : (count : ℕ) → in_range 0 (replicate count 0) ≡ true

@@ -155,6 +155,30 @@ fn main() {
     assert_eq!(c, {zlib.crc32(DATA)}u32);
     assert_eq!(s, {crc32c(DATA)}u32);
 """
+    # Independent RLE_DICTIONARY fixture. Keep nulls out of the ID stream,
+    # then pack five three-bit IDs into the last group after an RLE run.
+    rows = [4, None, 4, 4, 4, None, 4, 4, 4, 4, 1, 0, None, 3, 4, 2]
+    mask = sum((row is not None) << i for i, row in enumerate(rows))
+    flags = bytes([5]) + mask.to_bytes(2, "little")
+    present = [row for row in rows if row is not None]
+    packed = sum(value << (3 * i) for i, value in enumerate(present[8:]))
+    ids = bytes([3, 16, 4, 3]) + packed.to_bytes(3, "little")
+    encoded = flags + gzip.compress(ids, mtime=0)
+    expected = ", ".join("None" if row is None else f"Some({row})" for row in rows)
+    source += f"""
+    let encoded = {list(encoded)};
+    let mut pages = Reader::new(&encoded, 10, 10);
+    let desc = V2Descriptor {{
+        format: Some(Format::Gzip), compressed_size: encoded.len(), size: 10,
+        repetition_size: 0, definition_size: 3,
+    }};
+    let Ok(body) = pages.read_v2(desc) else {{ panic!(); }};
+    let column = FlatColumn {{ optional: true, num_rows: 16, num_values: 16, num_nulls: 3 }};
+    let Ok(ids) = body.dictionary_indices(column, 5, 16) else {{ panic!(); }};
+    assert_eq!(ids, vec![{expected}]);
+    assert!(body.dictionary_indices(column, 4, 16).is_err());
+    assert_eq!(pages.remaining(), 0);
+"""
     # PLAIN INT64 values use signed little-endian words. Only the values
     # after the definition stream are compressed on a V2 page.
     words = [-2**63, -2**32 - 1, 0, 1700000000123456, 2**63 - 1]

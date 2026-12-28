@@ -4,7 +4,7 @@ from Rattle.core.specs.Numbers.Int use signed
 from RattleIntegers.Integer use ℤ
 from RattleGenerated.Prelude use Err, Ok, Result
 from RattleOwnership.References use RefValue
-from Rattle.compression_codecs.specs use gzip_out, hybrid_out, snappy_out
+from Rattle.compression_codecs.specs use byte_in, gzip_out, hybrid_out, snappy_out
 from Rattle.compression_lz4.specs use block_read, frame_out, on_some
 from Rattle.compression_pages.types use BufferError, PageBuffer, Decoder, Descriptor, Encoder, Error, FlatColumn, Format, LevelError, Page, PlainError, ReadError, Reader, V2Descriptor, V2Payload, Values
 from Rattle.compression_zstd.specs use decoded
@@ -269,6 +269,40 @@ flat_bytes body c limit = cond (ltb limit c.num_rows) (Err PlainError.Limit)
     (elim (byte_flags body c) [
         none ↦ Err PlainError.InvalidLevels
       | some flags ↦ elim (byte_rows c.num_rows flags (values body.values) []) [
+          none ↦ Err PlainError.InvalidValues
+        | some rows ↦ Ok rows
+        ]
+      ])
+    (Err PlainError.InvalidCount))
+
+-- RLE_DICTIONARY starts with a bit width. The hybrid decoder consumes
+-- every encoded byte and yields only the requested non-padding IDs.
+abbrev pub index_stream : List ℕ → ℕ → Option (List ℕ)
+index_stream [] _ = none
+index_stream (width ∷ runs) count = hybrid_out count width runs
+
+abbrev pub IndexRows : Type 0
+IndexRows = List (Option ℕ)
+
+abbrev pub valid_ids : ℕ → IndexRows → Bool
+valid_ids _ [] = true
+valid_ids entries (none ∷ rest) = valid_ids entries rest
+valid_ids entries (some id ∷ rest) = cond (ltb id entries) (valid_ids entries rest) false
+
+abbrev pub index_rows : ℕ → ℕ → List ℕ → List ℕ → IndexRows → Option IndexRows
+index_rows _ zero _ ids rows = cond (eqb (length ids) 0) (some rows) none
+index_rows entries (suc count) flags ids rows = cond (absent flags)
+  (index_rows entries count (drop 1 flags) ids (rows ++ (none ∷ [])))
+  (on_some (byte_in ids) (λ it. cond (ltb it.0 entries)
+    (index_rows entries count (drop 1 flags) it.1 (rows ++ (some it.0 ∷ []))) none))
+
+abbrev pub flat_indices : V2Payload → FlatColumn → ℕ → ℕ → Result IndexRows PlainError
+flat_indices body c entries limit = cond (ltb limit c.num_rows) (Err PlainError.Limit)
+  (cond (counts_ok c && ltb entries (2 ^ 31))
+    (elim (byte_flags body c) [
+        none ↦ Err PlainError.InvalidLevels
+      | some flags ↦ elim (on_some (index_stream (values body.values) (c.num_rows - c.num_nulls))
+          (λ ids. index_rows entries c.num_rows flags ids [])) [
           none ↦ Err PlainError.InvalidValues
         | some rows ↦ Ok rows
         ]

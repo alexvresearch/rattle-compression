@@ -6,6 +6,7 @@ use Rattle.compression_pages.specs as specs
 from Prim.Native.Nat use ◌+◌, ◌*◌, ◌≤◌
 from native.List use length
 from std.List use []
+from std.Bool use true
 from std.Path use ◌≡◌
 
 abbrev pub in_range : goal.in_range-given {0}
@@ -64,5 +65,16 @@ byte_rows = record {
     × (specs.null_count now.rows + length now.rest.now + specs.present now.levels.now
       ≡ length now.levels.now + specs.present now.rest.now)
     × (specs.byte_rows now.count now.levels.now now.input.now [] ≡ specs.byte_rows now.left now.rest.now now.bytes.now now.rows);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub index_rows : goal.index_rows-given {0}
+index_rows = record {
+  loop-left = λ now. (length now.rows + now.left ≡ now.count)
+    × (length now.rest.now ≤ now.left)
+    × (specs.null_count now.rows + length now.rest.now + specs.present now.levels.now
+      ≡ length now.levels.now + specs.present now.rest.now)
+    × (specs.valid_ids now.entries now.rows ≡ true)
+    × (specs.index_rows now.entries now.count now.levels.now now.input.now [] ≡ specs.index_rows now.entries now.left now.rest.now now.ids.now now.rows);
   loop-left-measure = λ now. now.left;
 }
