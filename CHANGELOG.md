@@ -2,6 +2,10 @@
 
 ## Unreleased on main
 
+- Use the last possible four-byte key to bound DEFLATE history updates.
+  The [gateway benchmark](benches/workload-cutoff.md) and 306 additional checks
+  produced identical archives before and after the change.
+
 - Compare up to eight bytes at a time when extending a DEFLATE match.
   The [gateway benchmark](benches/workload-prefix.md) and 306 additional archive
   checks produced the same bytes as the previous revision.

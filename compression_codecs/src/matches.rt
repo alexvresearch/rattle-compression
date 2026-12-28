@@ -82,7 +82,7 @@ impl Places {
     pub(crate) fn add(&mut self, input: &[u8], pos: usize) -> usize
         ensures { (result, self.new) ≡ specs.added input.now pos self.old }
     {
-        if input.len().saturating_sub(pos) < 4 { return 0; }
+        if pos >= input.len().saturating_sub(3) { return 0; }
         let slot = slot(input, pos);
         let seen = self.last[slot];
         self.last[slot] = pos + 1;

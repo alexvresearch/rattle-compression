@@ -1,6 +1,8 @@
 # Archiving a gateway log batch
 
-[Latest comparison · Finding the first different byte in a DEFLATE match](workload-prefix.md)
+[Latest comparison · Checking the last usable four-byte DEFLATE key](workload-cutoff.md)
+
+[Previous comparison · Finding the first different byte in a DEFLATE match](workload-prefix.md)
 
 [Previous comparison · A smaller DEFLATE predecessor table](workload-window.md)
 

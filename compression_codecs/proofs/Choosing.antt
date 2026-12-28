@@ -182,9 +182,9 @@ unfolding Matches
 matches-same-loop-pos-preserved known =
   grind (auto, got, opens)
 
-pub matches-impl-Places-add-returns-then-saturating_sub-lt4 : needs.matches-impl-Places-add-returns-then-saturating_sub-lt4-goal {𝓁}
+pub matches-impl-Places-add-returns-then-pos-saturating_sub : needs.matches-impl-Places-add-returns-then-pos-saturating_sub-goal {𝓁}
 unfolding added
-matches-impl-Places-add-returns-then-saturating_sub-lt4 known =
+matches-impl-Places-add-returns-then-pos-saturating_sub known =
   grind (auto, got, opens)
 
 pub matches-impl-Places-add-returns : needs.matches-impl-Places-add-returns-goal {𝓁}

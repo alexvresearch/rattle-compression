@@ -22,6 +22,14 @@ fn match_choices() {
         }
     }
 
+    // After copying eight bytes, the final four must come from inside
+    // that copy at distance four, ahead of the dictionary match.
+    let history = b"abcdefghX";
+    let text = b"abcdefghefgh";
+    let stream = raw::encode_with(history, text, 6);
+    assert_eq!(stream, &[131, 49, 64, 24, 0]);
+    assert_eq!(raw::decode_with(history, &stream, text.len()).as_deref(), Some(&text[..]));
+
     // Level 1 visits two candidates. The second misses the longer key,
     // so the older seven-byte copy is out of budget until level 2.
     let short = b"abcdXabcdY";

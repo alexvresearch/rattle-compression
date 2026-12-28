@@ -1,6 +1,6 @@
 # Writing DEFLATE tokens
 
-[Latest comparison · Finding the first different byte in a DEFLATE match](workload-prefix.md)
+[Latest comparison · Checking the last usable four-byte DEFLATE key](workload-cutoff.md)
 
 The [encoder](../compression_codecs/src/deflate.rt) now asks the
 compiler to inline three small operations that write a token, a symbol
