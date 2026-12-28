@@ -1,0 +1,55 @@
+use compression::lz4;
+
+fn overlap() {
+    // The match starts in the dictionary and continues in its own output.
+    let block = [5u8, 3, 0, 80, 116, 97, 105, 108, 33];
+    assert_eq!(lz4::decode_block_with(b"abc", &block, 14).unwrap(), b"abcabcabctail!");
+    assert_eq!(lz4::decode_block_with(b"xyz", &block, usize::MAX).unwrap(), b"xyzxyzxyztail!");
+    assert!(lz4::decode_block(&block, 14).is_none());
+    assert!(lz4::decode_block_with(b"", &block, 14).is_none());
+    assert!(lz4::decode_block_with(b"bc", &block, 14).is_none());
+    assert!(lz4::decode_block_with(b"abc", &block, 13).is_none());
+    for cut in 0..block.len() {
+        // A lone token with zero literals is itself an empty LZ4 block.
+        if cut != 1 { assert!(lz4::decode_block_with(b"abc", &block[..cut], 14).is_none()); }
+    }
+    let mut invalid = block;
+    invalid[1] = 0;
+    assert!(lz4::decode_block_with(b"abc", &invalid, 14).is_none());
+    invalid[1] = 1;
+    assert_eq!(lz4::decode_block_with(b"abc", &invalid, 14).unwrap(), b"ccccccccctail!");
+}
+
+fn offsets() {
+    // One literal before the match changes the reachable history by one.
+    let block = [21u8, b'!', 4, 0, 80, 116, 97, 105, 108, 33];
+    assert_eq!(lz4::decode_block_with(b"abc", &block, 15).unwrap(), b"!abc!abc!atail!");
+    assert!(lz4::decode_block_with(b"bc", &block, 15).is_none());
+
+    let mut history = vec![7u8; 70_000];
+    history[4465..4474].copy_from_slice(b"oldest-id");
+    let far = [5u8, 255, 255, 80, 116, 97, 105, 108, 33];
+    for window in [&history[..], &history[4465..]] {
+        assert_eq!(lz4::decode_block_with(window, &far, 14).unwrap(), b"oldest-idtail!");
+    }
+    assert!(lz4::decode_block_with(&history[4466..], &far, 14).is_none());
+}
+
+fn no_matches() {
+    let literal = [48, 1, 2, 3];
+    assert_eq!(lz4::decode_block_with(b"abc", &literal, 4).unwrap(), &[1, 2, 3]);
+    assert_eq!(lz4::decode_block_with(b"", &literal, 3), lz4::decode_block(&literal, 3));
+    assert!(lz4::decode_block_with(b"abc", &literal, 2).is_none());
+    assert!(lz4::decode_block_with(b"abc", &[0], 0).unwrap().is_empty());
+    assert!(lz4::decode_block_with(b"abc", &[], 0).is_none());
+    let payload = b"abcd".repeat(20000);
+    let compressed = lz4::encode_block(&payload);
+    assert_eq!(lz4::decode_block_with(b"unused", &compressed, payload.len()).unwrap(), payload);
+}
+
+fn main() {
+    overlap();
+    offsets();
+    no_matches();
+    println!("ok external LZ4 history, offsets, overlap and output limits");
+}

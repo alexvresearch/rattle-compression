@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- [Read raw LZ4 blocks with external history](API.md#raw-lz4-blocks-with-history-unreleased-on-main)
+  and a separate limit on newly decoded bytes.
+
 - [Read a single zlib stream](API.md#reading-one-zlib-stream-unreleased-on-main)
   with an output limit and optional preset dictionary. Keep the unread suffix.
 

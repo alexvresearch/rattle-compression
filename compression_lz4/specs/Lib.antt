@@ -270,6 +270,16 @@ block_after (suc steps) history limit last out (token ∷ text) = literals_after
 abbrev pub block_out : (history limit : ℕ) → (before block : List ℕ) → Option (List ℕ)
 block_out history limit before block = block_after (length block) history limit none before block
 
+-- A two-byte nonzero offset can refer to at most the last 65,535 bytes.
+abbrev pub history_tail : List ℕ → List ℕ
+history_tail dictionary = drop (length dictionary - 65535) dictionary
+
+abbrev pub block_with : (dictionary input : List ℕ) → (limit : ℕ) → Option (List ℕ)
+block_with dictionary input limit =
+  let seed = history_tail dictionary in
+  on_some (block_out 0 (min (length seed + limit) 18446744073709551615) seed input)
+    (λ out. some (drop (length seed) out))
+
 -- A whole block with exactly `expected` bytes. No block stands for more than 255 times its own size.
 abbrev pub block_read : (expected : ℕ) → (block : List ℕ) → Option (List ℕ)
 block_read expected block = cond (ltb (255 * length block) expected) none

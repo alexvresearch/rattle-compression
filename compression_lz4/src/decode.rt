@@ -141,6 +141,34 @@ pub fn decode_block(input: &[u8], expected: usize) -> Option<Vec<u8>>
     if out.len() == expected { Some(out) } else { None }
 }
 
+// Discard the working history. An unseeded block can return its vector directly.
+fn unseed(out: Vec<u8>, start: usize) -> Vec<u8>
+    requires { start ≤ length out }
+    ensures { result ≡ drop start out }
+    ensures size { length result + start ≡ length out }
+{
+    if start == 0 { return out; }
+    out[start..].to_vec()
+}
+
+/// Decode a raw block with up to 65,535 preceding bytes and an output cap.
+/// The dictionary has no identifier or checksum in a raw block. The caller
+/// must select the right dictionary. Only newly decoded bytes are returned.
+pub fn decode_block_with(dictionary: &[u8], input: &[u8], limit: usize) -> Option<Vec<u8>>
+    ensures size { (it : _) → result ≡ Some it → length it ≤ limit }
+    ensures read {
+        (it : _) → result ≡ Some it → specs.IsBlock 0 (specs.history_tail dictionary.now) input.now
+            (specs.history_tail dictionary.now ++ it)
+    }
+    ensures exact { result ≡ specs.block_with dictionary.now input.now limit }
+{
+    let seed = &dictionary[dictionary.len().saturating_sub(65535)..];
+    let mut out = seed.to_vec();
+    let end = seed.len().saturating_add(limit);
+    expand(input, &mut out, 0, end)?;
+    Some(unseed(out, seed.len()))
+}
+
 fn max_of(code: u8) -> Option<usize>
     ensures { result ≡ specs.max_of code }
 {

@@ -262,6 +262,35 @@ fn main() {
     assert!(zstd::decode_frame(&records[{len(first) + 11}..], original.len(), cap).is_none());
     assert!(zstd::decode_within(&records, original.len()).is_none());
 """
+    # Extract the one compressed raw block produced by the LZ4 CLI.
+    # Cross-check the frame using the same external dictionary.
+    history = bytes(range(251)) * 12
+    sample = history[-600:] + b"end of dictionary fixture"
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "history"
+        path.write_bytes(history)
+        command = ["lz4", "-q", "-D", str(path), "-c"]
+        frame = subprocess.check_output(command, input=sample)
+        if subprocess.check_output(command + ["-d"], input=frame) != sample:
+            raise ValueError("LZ4 dictionary reference round trip failed")
+    flags = frame[4]
+    pos = 7 + (8 if flags & 8 else 0) + (4 if flags & 1 else 0)
+    size, = struct.unpack_from("<I", frame, pos)
+    if not 0 < size < 2**31:
+        raise ValueError("LZ4 did not produce a compressed dictionary block")
+    block = frame[pos + 4:pos + 4 + size]
+    end = pos + 4 + size + (4 if flags & 16 else 0)
+    if frame[end:end + 4] != bytes(4):
+        raise ValueError("Expected a single LZ4 block")
+    source += f"""
+    let history = {list(history)};
+    let block = {list(block)};
+    let sample = {list(sample)};
+    assert!(lz4::decode_block(&block, sample.len()).is_none());
+    assert!(lz4::decode_block_with(&[], &block, sample.len()).is_none());
+    assert!(lz4::decode_block_with(&history, &block, sample.len() - 1).is_none());
+    assert_eq!(lz4::decode_block_with(&history, &block, sample.len()).unwrap(), sample.as_slice());
+"""
     # Separate linked blocks, checksums and a metadata record. Split in
     # the middle of a row so swapping frames cannot preserve the output.
     left = subprocess.check_output(["lz4", "-q", "-c", "-B4", "-BD", "-BX"], input=DATA[:90001])

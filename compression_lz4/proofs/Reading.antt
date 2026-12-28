@@ -4,10 +4,10 @@ mod Reading {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
-from Rattle.compression_lz4.crate.needs use decode-copy-loop-remaining-init-goal, decode-copy-loop-remaining-preserved-goal, decode-copy-returns-goal, decode-expand-loop-literals-preserved-goal, decode-expand-returns-then-is_empty-clause-read-goal, decode-impl-Cursor-a-sum-loop-more-preserved-goal
+from Rattle.compression_lz4.crate.needs use decode-decode_block_with-returns-clause-read-goal, decode-copy-loop-remaining-init-goal, decode-copy-loop-remaining-preserved-goal, decode-copy-returns-goal, decode-expand-loop-literals-preserved-goal, decode-expand-returns-then-is_empty-clause-read-goal, decode-impl-Cursor-a-sum-loop-more-preserved-goal
 from Rattle.compression_lz4.crate.proofs.Blocks {𝓁} use cut, got-drop, got-take, joined, last-more, long-drop, long-take, no-more, opens, pieces-more, reaches-more, replayed-more, take-all, take-on
 from Rattle.compression_lz4.crate.proofs.Steps {𝓁} use bad-copy, good-copy, goes-on, head-step, larger, two-low, with-length, within
-from Rattle.compression_lz4.specs use block_after, block_out, copy_after, length_in, literals_then, on_some, plus, sum_in, taken, EndsWell, IsBlock, Piece, Reaches, after_piece, copied, in_token, last_copy, length_bytes, literal_bytes, piece_bytes, pieces_bytes, replayed
+from Rattle.compression_lz4.specs use history_tail, block_after, block_out, copy_after, length_in, literals_then, on_some, plus, sum_in, taken, EndsWell, IsBlock, Piece, Reaches, after_piece, copied, in_token, last_copy, length_bytes, literal_bytes, piece_bytes, pieces_bytes, replayed
 from RattleGenerated.Prelude use Some, usize_bits, ⊤
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_or, length, length-append, replicate, take
@@ -331,3 +331,33 @@ decode-expand-loop-literals-preserved known =
       , onward ∙ good-copy again history limit token more next three back four five back-is more-is fine
           ∙ (λ i. again (some (sym known.len-2.ensures.value i)) (sym new-is i) five) );
   }
+
+-- A sequence may copy across the seed boundary and then overlap itself.
+-- All appended bytes still follow the original history unchanged.
+replay-keeps : (out : List ℕ) (pieces : List Piece) → (rest : List ℕ) × (replayed out pieces ≡ out ++ rest)
+replay-keeps out [] = ([], sym (no-more out))
+replay-keeps out ((literals, offset, more) ∷ pieces) =
+  let (part, one) = copied-keeps offset (more + 4) (out ++ literals) in
+  let (rest, two) = replay-keeps (copied offset (more + 4) (out ++ literals)) pieces in
+  (literals ++ (part ++ rest), two ∙ ap (λ it. it ++ rest) one ∙ joined (out ++ literals) part rest ∙ joined out literals (part ++ rest))
+
+drop-seed : (seed bytes : List ℕ) → drop (length seed) (seed ++ bytes) ≡ bytes
+drop-seed [] _ = refl
+drop-seed (_ ∷ seed) bytes = drop-seed seed bytes
+
+strip-seed : (seed block out bytes : List ℕ) → IsBlock 0 seed block out → bytes ≡ drop (length seed) out
+  → IsBlock 0 seed block (seed ++ bytes)
+strip-seed seed block out bytes good is =
+  let (pieces, literals, _, _, _, _, after, _) = good in
+  let (rest, kept) = replay-keeps seed pieces in
+  let all = after ∙ ap (λ it. it ++ literals) kept ∙ joined seed rest literals in
+  let suffix = is ∙ ap (drop (length seed)) all ∙ drop-seed seed (rest ++ literals) in
+  subst (IsBlock 0 seed block) (all ∙ ap (λ it. seed ++ it) (sym suffix)) good
+
+pub decode-decode_block_with-returns-clause-read : decode-decode_block_with-returns-clause-read-goal {𝓁}
+decode-decode_block_with-returns-clause-read known it is =
+  let seed = history_tail known.args.dictionary.now in let block = known.args.input.now in
+  let out = known.borrow-expand.new in
+  let same : known.to_vec-out.result ≡ seed = grind auto in
+  let good = subst (λ before. IsBlock 0 before block out) same (known.expand.ensures.read known.in_ok-expand.is) in
+  strip-seed seed block out it good (grind (auto, is))

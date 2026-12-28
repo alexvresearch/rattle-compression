@@ -31,7 +31,7 @@ except where noted below.
 - Readers of `gzip` and `zstd` accept several members or frames in a row and join them.
 - `lz4::decode_frame` and `lz4::decode_frame_within` read exactly one frame.
   Both return `None` for concatenated frames or any other trailing bytes.
-- `lz4` and `zstd` don't read files that need a dictionary.
+- The LZ4 and Zstandard frame readers don't accept frames that declare a dictionary.
 - `zstd` caps explicit window descriptors at 512 MiB. For single-segment frames the window is the content size, bounded by the output limit in the aggregate readers.
 - DEFLATE copies reach the last 32 KiB of a preset dictionary. Supply the whole dictionary to zlib so its Adler-32 identifier can be checked.
 
@@ -96,6 +96,28 @@ batch length from the remaining output budget as in
 [two named CSV batches](examples/gzip_metadata.rt). A later member can fail
 after you have processed earlier batches. Use `decode_within` if you need
 the whole archive checked before using any output.
+
+## Raw LZ4 blocks with history (unreleased on main)
+
+`lz4::decode_block_with(dictionary, input, limit)` returns
+`Option<Vec<u8>>` for one complete raw block. A match can start in the
+dictionary, continue in the block and overlap the bytes it produces.
+Only the last 65,535 dictionary bytes are reachable through a nonzero
+two-byte offset. The decoder copies at most that much history. The output
+limit applies to new bytes only, and the returned vector excludes history.
+
+Use an empty dictionary for a standalone block of unknown decoded size.
+Use `decode_block(input, expected)` for a standalone block with an exact
+size. For a dictionary block with a known size, pass it as the limit and
+check the returned length before accepting the result.
+
+Malformed input, an offset beyond available history or output larger than
+the limit gives `None`. Raw blocks carry no dictionary identifier or
+checksum. Supplying the wrong history can silently produce incorrect
+bytes. Check the dictionary and integrity information in the enclosing
+format. This call does not parse an LZ4 frame.
+
+See [a record that reuses the previous city name](examples/lz4_dictionary.rt).
 
 ## Incremental LZ4 writing (unreleased on main)
 

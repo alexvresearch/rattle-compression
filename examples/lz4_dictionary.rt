@@ -1,0 +1,11 @@
+use compression::lz4;
+
+fn main() {
+    // The previous record ends with a city name. The next raw block
+    // copies that name from four bytes back, then adds eight literals.
+    let previous = b"city=Oslo";
+    let block = [0u8, 4, 0, 128, b',', b'1', b'8', b',', b'1', b'2', b'0', b'\n'];
+    assert!(lz4::decode_block(&block, 12).is_none());
+    let record = lz4::decode_block_with(previous, &block, 128).unwrap();
+    assert_eq!(record, b"Oslo,18,120\n");
+}
