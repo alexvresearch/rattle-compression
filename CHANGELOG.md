@@ -2,6 +2,10 @@
 
 ## Unreleased on main
 
+- Read the next DEFLATE link before comparing a match and keep
+  block coding in a separate function. See [encoding and round-trip
+  measurements](benches/workload-search.md).
+
 - Inline the DEFLATE writer's token, symbol and bit operations.
   The [round trip](benches/workload-writer.md) also measures decoding.
 

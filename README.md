@@ -87,7 +87,13 @@ Run one with `./run examples/pipeline.rt`.
 
 ## Benchmarks
 
-Four million bytes of readings, on one core. Lower is better.
+On [16,384 gateway events](benches/workload-search.md), the level-six
+zlib round trip took 25.1–25.5 ms here and 22.4–22.6 ms with Python zlib.
+The archives were 400,552 and 430,167 bytes, respectively. Those ranges
+span the medians of three seven-round runs in x86-64 Linux Docker.
+
+The earlier figures below use four million bytes of readings on one core.
+Lower is better.
 
 | Format | Size | Write | Read |
 | --- | ---: | ---: | ---: |

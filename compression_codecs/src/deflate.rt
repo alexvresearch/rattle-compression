@@ -471,6 +471,7 @@ fn fixed() -> Option<Fixed>
 
 /// One block in the form that takes the fewest bits, or none if that is
 /// storing the bytes.
+#[inline(never)]
 fn coded(writer: &mut Writer, tokens: &[Token], size: usize, last: bool, fixed: &Fixed) -> bool
     ensures good { result ≡ true → (out done : _) → specs.played tokens.now out ≡ Some done → specs.Says last out done writer.old writer.new }
     ensures bad { result ≡ false → writer.new ≡ writer.old }

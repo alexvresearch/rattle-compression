@@ -98,12 +98,13 @@ impl Places {
         while left > 0 {
             let back = here.wrapping_sub(link) as usize;
             if back == 0 || back > pos.min(REACH) { break; }
+            // Fetch the next candidate while comparing this one.
+            link = self.before[link as usize % REACH];
             let at = pos - back;
             let size = same(input, at, pos, end, best.size.max(previous));
             if size > best.size { best = Match { at, size }; }
             // The ring slot at the far edge now belongs to pos itself.
             if size == end - pos || back == REACH { break; }
-            link = self.before[link as usize % REACH];
             left -= 1;
         }
         best
