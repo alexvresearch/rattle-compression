@@ -59,7 +59,11 @@ def snappy_frames(stream):
     while at < len(stream):
         kind, size = stream[at], int.from_bytes(stream[at + 1:at + 4], "little")
         body, at = stream[at + 4:at + 4 + size], at + 4 + size
+        if kind not in (0, 1) or len(body) != size or size < 4:
+            raise ValueError("Expected a complete Snappy data chunk")
         data = snappy_block(body[4:]) if kind == 0 else body[4:]
+        if not 0 < len(data) <= 65536:
+            raise ValueError("Unexpected Snappy data chunk size")
         crc = crc32c(data)
         if (crc >> 15 | crc << 17 & 0xffffffff) + 0xa282ead8 & 0xffffffff != int.from_bytes(body[:4], "little"):
             raise ValueError("Wrong Snappy checksum")
@@ -202,6 +206,18 @@ fn main() {
     let framed = snappy_frames::encode(&original);
     sink.write_all(&(framed.len() as u32).to_le_bytes()).unwrap();
     sink.write_all(&framed).unwrap();
+    let mut stream = Vec::new();
+    let mut writer = snappy_frames::Writer::new(&mut stream);
+    let mut at = 0usize;
+    for end in [1usize, 1, 132, 70135, original.len()] {
+        while at < end {
+            at += writer.write(&original[at..end], &mut stream).unwrap();
+        }
+        assert_eq!(writer.write(b"", &mut stream), Some(0));
+    }
+    writer.finish();
+    sink.write_all(&(stream.len() as u32).to_le_bytes()).unwrap();
+    sink.write_all(&stream).unwrap();
     for level in 0..10u32 {
         let encoded = gzip::encode_at(&original, level);
         sink.write_all(&(encoded.len() as u32).to_le_bytes()).unwrap();
@@ -238,7 +254,11 @@ def main():
     framed, result = result[4:4 + size], result[4 + size:]
     if snappy_frames(framed) != DATA:
         raise ValueError("Framed Snappy changed the original bytes")
-    print("ok framed Snappy, read by the reader in this file")
+    size, = struct.unpack("<I", result[:4])
+    stream, result = result[4:4 + size], result[4 + size:]
+    if len(stream) != size or snappy_frames(stream) != DATA:
+        raise ValueError("Incremental Snappy changed the original bytes")
+    print("ok whole and incremental framed Snappy, read by the reader in this file")
     readers = {
         "gzip": lambda: zlib.decompressobj(31),
         "zlib with a dictionary": lambda: zlib.decompressobj(15, b"south,97\nnorth,12\n"),

@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- Write [framed Snappy incrementally](API.md#incremental-framed-snappy-writes)
+  with one identifier per stream and up to 64 KiB of input per call.
+
 - Retry [framed Snappy reads](API.md#incremental-framed-snappy-reads) after
   supplying more input or output capacity. The reader checks each chunk and
   tracks the total decoded byte limit across calls.

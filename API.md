@@ -44,6 +44,24 @@ order. Both readers check the value when present and return `None` for a
 missing or incorrect trailer on a flagged frame. The original `encode` and
 `encode_at` still omit the checksum. See the [working example](examples/zstd_checksum.rt).
 
+## Incremental framed Snappy writes
+
+On main, `snappy_frames::Writer::new(&mut out)` appends the ten-byte stream
+identifier to a `Vec<u8>`. Send it even if there is no input. The writer
+keeps no pending data. You can drain or reuse the output buffer after
+sending its contents.
+
+Call `writer.write(input, &mut out)` until the input is exhausted. Each
+successful call returns `Some(n)` where `n` is the smaller of `input.len()`
+and 65,536. For nonempty input the call appends one chunk with its masked
+CRC32C, using at most `n + 8` bytes. Continue at `&input[n..]`. Empty input
+returns `Some(0)` and appends nothing. Each call starts a fresh chunk, so
+group small records together when compression matters.
+
+`writer.finish()` closes the stream. There is no trailer. Repeated calls
+have no effect. Further writes return `None` and leave the output unchanged.
+See [a writer and reader sharing one reusable buffer](examples/snappy_writer.rt).
+
 ## Incremental framed Snappy reads
 
 On main, use `snappy_frames::Reader::new(total_limit)` to track the stream identifier

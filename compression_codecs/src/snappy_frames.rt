@@ -8,8 +8,9 @@ use crate::snappy;
 
 ghost { from Prim.Native.Nat use min, ◌+◌, ◌≤◌, ◌<◌ };
 ghost { from RattleGenerated.Prelude use None, Some, Ok, Err };
-ghost { from native.List use length };
-ghost { from std.Bool use true };
+ghost { from native.Bool use eqb };
+ghost { from native.List use length, take };
+ghost { from std.Bool use cond, false, true };
 ghost { from std.List use ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
@@ -174,7 +175,7 @@ pub fn decode(input: &[u8], expected: usize) -> Option<Vec<u8>>
 /// One chunk. Bytes that don't get smaller stay as they are.
 fn write(out: &mut Vec<u8>, part: &[u8])
     requires { length part.now ≤ 65536 }
-    ensures { specs.Adds out.old out.new (specs.Chunk part.now) }
+    ensures { specs.Adds out.old out.new (specs.DataChunk part.now) }
 {
     let sum = masked(crc32c(part));
     let small = snappy::encode(part);
@@ -184,6 +185,49 @@ fn write(out: &mut Vec<u8>, part: &[u8])
     out.extend_from_slice(&[if less { 0 } else { 1 }, (size % 256) as u8, (size / 256 % 256) as u8, (size / 65536) as u8]);
     out.extend_from_slice(&sum.to_le_bytes());
     out.extend_from_slice(body);
+}
+
+/// Write a framed stream into caller-owned output, one chunk per call.
+#[derive(Drop)]
+pub struct Writer {
+    finished: bool,
+}
+
+impl Writer {
+    /// Append the identifier now, so an empty stream is valid.
+    pub fn new(out: &mut Vec<u8>) -> Self
+        ensures { (result.finished ≡ false) × (out.new ≡ out.old ++ specs.stream_start) }
+    {
+        out.extend_from_slice(&[255, 6, 0, 0, 115, 78, 97, 80, 112, 89]);
+        Self { finished: false }
+    }
+
+    /// Append up to 64 KiB of input as a single checked chunk.
+    /// Return the consumed byte count, or None after finish.
+    pub fn write(&self, input: &[u8], out: &mut Vec<u8>) -> Option<usize>
+        ensures consumed { result ≡ cond self.now.finished None (Some (min (length input.now) 65536)) }
+        ensures output {
+            elim result [
+                None ↦ out.new ≡ out.old
+              | Some n ↦ cond (eqb n 0) (out.new ≡ out.old)
+                  (specs.Adds out.old out.new (specs.DataChunk (take n input.now)))
+            ]
+        }
+    {
+        if self.finished { return None; }
+        if input.is_empty() { return Some(0); }
+        let size = input.len().min(65536);
+        let (part, _) = input.split_at(size);
+        write(out, part);
+        Some(size)
+    }
+
+    /// Close the stream. Framed Snappy has no trailer or pending bytes.
+    pub fn finish(&mut self)
+        ensures { self.new.finished ≡ true }
+    {
+        self.finished = true;
+    }
 }
 
 /// Decoding gives the input back.

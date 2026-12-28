@@ -269,10 +269,12 @@ snappy_frames-write-returns known =
   let all : known.args.out.new ≡ old ++ (head ++ (little_endian 4 sum ++ body)) =
         three ∙ ap (λ it. it ++ body) (two ∙ (λ i. one i ++ (known.to_le_bytes.ensures.value ∙ ap (little_endian 4) sum-is) i)) ∙ ap (λ it. it ++ body) (joined old head (little_endian 4 sum)) ∙ joined old (head ++ little_endian 4 sum) body ∙ ap (λ it. old ++ it) (joined head (little_endian 4 sum) body) in
   let (few, short, holds) = kinds in
+  let sized : size ≡ length body + 4 = omega (known.size.is, known.len-3.ensures.value) in
   ( head ++ (little_endian 4 sum ++ body), all
-  , chunk-back part body (head ++ (little_endian 4 sum ++ body)) kind size few (subst (λ n. n < 2 ^ 32) sum-is known.masked-sum.range) (omega (known.size.is, known.len-3.ensures.value)) (omega (short, known.size.is, known.len-3.ensures.value)) known.requires holds refl )
+  , ( chunk-back part body (head ++ (little_endian 4 sum ++ body)) kind size few (subst (λ n. n < 2 ^ 32) sum-is known.masked-sum.range) sized (omega (short, sized, known.requires)) known.requires holds refl
+    , kind, body, size, few, short, sized, refl ) )
   where
-    kinds : (known.if-less-2.value ≤ 1) × (length known.if-less.value.now ≤ 65536) × ((room : ℕ) → length known.args.part.now ≤ room → content known.if-less-2.value known.if-less.value.now room ≡ some known.args.part.now)
+    kinds : (known.if-less-2.value ≤ 1) × (length known.if-less.value.now ≤ length known.args.part.now) × ((room : ℕ) → length known.args.part.now ≤ room → content known.if-less-2.value known.if-less.value.now room ≡ some known.args.part.now)
     kinds = elim known.if-less.branch [
         inl way ↦ elim known.if-less-2.branch [
             inl too ↦
@@ -306,13 +308,13 @@ snappy_frames-encode-loop-rest-init known =
 pub snappy_frames-encode-loop-rest-preserved : needs.snappy_frames-encode-loop-rest-preserved-goal {𝓁}
 unfolding Chunk
 snappy_frames-encode-loop-rest-preserved known =
-  let (done, input-is, start, reads) = known.loop-rest.invariant in let (added, out-is, chunk) = known.write.ensures.value in
+  let (done, input-is, start, reads) = known.loop-rest.invariant in let (added, out-is, frame) = known.write.ensures.value in
   let old = known.loop-rest.out in let all = known.loop-rest.rest.now in let part = known.split_at-part.result.0.now in let after = known.split_at-part.result.1.now in
   let cut' : part ++ after ≡ all = (λ i. known.split_at-part.ensures.front i ++ known.split_at-part.ensures.rest i) ∙ take-all all known.min.result in
   let whole : known.args.input.now ≡ (done ++ part) ++ after = input-is ∙ ap (λ it. done ++ it) (sym cut') ∙ sym (joined done part after) in
   let long : length done + length part ≤ length known.args.input.now = omega (ap length whole, length-append (done ++ part) after, length-append done part) in
   ( done ++ part, whole, ap (λ it. get_or it 0 0) out-is ∙ first-byte old added start
-  , (λ limit rest fits. ap (λ it. chunks_from (length it) limit [] it) (ap (λ it. it ++ rest) out-is ∙ joined old added rest) ∙ reads limit (added ++ rest) fits ∙ chunk limit done rest (omega (long, fits))) )
+  , (λ limit rest fits. ap (λ it. chunks_from (length it) limit [] it) (ap (λ it. it ++ rest) out-is ∙ joined old added rest) ∙ reads limit (added ++ rest) fits ∙ frame.0 limit done rest (omega (long, fits))) )
 
 pub snappy_frames-encode-returns : needs.snappy_frames-encode-returns-goal {𝓁}
 unfolding snappy_frames

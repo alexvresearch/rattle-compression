@@ -1,0 +1,24 @@
+use compression::snappy_frames::{Reader, Writer};
+
+fn main() {
+    let input = b"sensor,23\n".repeat(10000);
+    let mut buffer = Vec::new();
+    let mut writer = Writer::new(&mut buffer);
+    let mut reader = Reader::new(input.len());
+    // Send the identifier even for an empty input.
+    let Ok((header, rest)) = reader.read(&buffer, 0) else { panic!(); };
+    assert!(header.is_empty() && rest.is_empty());
+
+    let mut at = 0usize;
+    while at < input.len() {
+        // Reuse the output buffer after the receiver consumes each chunk.
+        buffer.truncate(0);
+        let used = writer.write(&input[at..], &mut buffer).unwrap();
+        let Ok((bytes, suffix)) = reader.read(&buffer, 65536) else { panic!(); };
+        assert!(suffix.is_empty());
+        assert_eq!(&bytes[..], &input[at..at + used]);
+        at += used;
+    }
+    writer.finish();
+    assert_eq!(reader.remaining(), 0);
+}
