@@ -1,6 +1,8 @@
 # Archiving a gateway log batch
 
-[Latest comparison · Keeping the DEFLATE token loop separate](workload-tokens.md)
+[Latest comparison · Allocating the DEFLATE token buffer](workload-token-buffer.md)
+
+[Previous comparison · Keeping the DEFLATE token loop separate](workload-tokens.md)
 
 [Previous comparison · Checking the last usable four-byte DEFLATE key](workload-cutoff.md)
 

@@ -373,7 +373,7 @@ fn tokens(input: &[u8], from: usize, places: &mut Places, effort: &Effort) -> (V
     ensures onward { from < length input.now → from < result.1 }
     ensures same { specs.played result.0 (take from input.now) ≡ Some (take result.1 input.now) }
 {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity((input.len() - from).min(32768));
     let mut pos = from;
     let mut now = look(input, places, pos, effort.tries, 0);
     while pos < input.len() && out.len() < 32768 {

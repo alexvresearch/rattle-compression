@@ -145,9 +145,9 @@ unfolding played
 deflate-tokens-loop-pos-init known = record {
   begun = omega;
   inside = known.requires;
-  onward = λ _. known.new-out.ensures.value;
+  onward = λ _. known.with_capacity-out.ensures.value;
   found = known.look-now.ensures.value;
-  same = ap (λ it. played it (take known.args.from known.args.input.now)) known.new-out.ensures.value;
+  same = ap (λ it. played it (take known.args.from known.args.input.now)) known.with_capacity-out.ensures.value;
 }
 
 pub deflate-tokens-invariant_of : needs.deflate-tokens-invariant_of-goal {𝓁}

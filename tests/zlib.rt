@@ -83,6 +83,48 @@ fn match_choices() {
     assert_eq!(raw::encode_with(dictionary, b"abcdefghi", 6), &[75, 132, 177, 0]);
 }
 
+// A match one byte later would copy every byte except the first.
+// At the level's cutoff the encoder must take the current match.
+fn lookahead_cutoffs() {
+    let mut text = Vec::new();
+    while text.len() < 136 {
+        text.push(text.len() as u8);
+    }
+    for (level, cutoff) in [(4u32, 8usize), (5, 16), (6, 64), (7, 128)] {
+        for n in [cutoff - 1, cutoff, cutoff + 1] {
+            let mut history = text[..n].to_vec();
+            history.push(255);
+            history.extend_from_slice(&text[1..]);
+            let greedy = raw::encode_with(&history, &text, 3);
+            let delayed = raw::encode_with(&history, &text, 9);
+            assert!(greedy != delayed);
+            let actual = raw::encode_with(&history, &text, level);
+            if n < cutoff {
+                assert_eq!(actual, delayed);
+            } else {
+                assert_eq!(actual, greedy);
+            }
+            assert_eq!(raw::decode_with(&history, &actual, text.len()).as_deref(), Some(&text[..]));
+        }
+    }
+}
+
+// Each triple has a marker and a distinct pair of digits. No four-byte
+// sequence repeats, so the token limit lands exactly on byte 32768.
+fn token_boundaries() {
+    let mut bytes = Vec::new();
+    for i in 0..10923usize {
+        bytes.push(255u8);
+        bytes.push((i / 128) as u8);
+        bytes.push((i % 128) as u8);
+    }
+    for size in [32767usize, 32768, 32769] {
+        let input = &bytes[..size];
+        let stream = raw::encode_at(input, 6);
+        assert_eq!(raw::decode(&stream, size).as_deref(), Some(input));
+    }
+}
+
 // Copy from a dictionary on both sides of the short-distance cutoff.
 // A match longer than its distance also copies from its own output.
 fn code_boundaries() {
@@ -109,6 +151,8 @@ fn code_boundaries() {
 
 fn main() {
     match_choices();
+    lookahead_cutoffs();
+    token_boundaries();
     code_boundaries();
     assert_eq!(adler32(b""), 1);
     assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);

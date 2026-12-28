@@ -1,6 +1,6 @@
 # Writing DEFLATE tokens
 
-[Latest comparison · Keeping the DEFLATE token loop separate](workload-tokens.md)
+[Latest comparison · Allocating the DEFLATE token buffer](workload-token-buffer.md)
 
 The [encoder](../compression_codecs/src/deflate.rt) now asks the
 compiler to inline three small operations that write a token, a symbol

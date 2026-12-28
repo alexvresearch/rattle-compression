@@ -1,5 +1,7 @@
 # Keeping the DEFLATE token loop separate
 
+[Latest comparison · Allocating the DEFLATE token buffer](workload-token-buffer.md)
+
 In the [DEFLATE encoder](../compression_codecs/src/deflate.rt),
 `tokens` turns the input into literals and backreferences. The compiler
 now keeps this loop in its own function instead of including it in the

@@ -1,6 +1,6 @@
 # Smaller DEFLATE match chains
 
-[Latest comparison · Keeping the DEFLATE token loop separate](workload-tokens.md)
+[Latest comparison · Allocating the DEFLATE token buffer](workload-token-buffer.md)
 
 [Previous comparison · Following DEFLATE matches across the 32 KiB window](workload-links.md)
 

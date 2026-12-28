@@ -2,6 +2,12 @@
 
 ## Unreleased on main
 
+- Reserve space for DEFLATE tokens once per block, capped at 32,768
+  entries and at the number of remaining input bytes. This can reserve
+  extra space up front for highly compressible input.
+  The [gateway benchmark](benches/workload-token-buffer.md) and 306 additional checks
+  produced identical archives before and after the change.
+
 - Keep DEFLATE tokenization in a separate function when compiling the encoder.
   The [gateway benchmark](benches/workload-tokens.md) and 306 additional checks
   produced identical archives before and after the change.
