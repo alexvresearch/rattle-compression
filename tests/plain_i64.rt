@@ -1,0 +1,115 @@
+use compression::pages::{FlatColumn, Format, PlainError, ReadError, Reader, V2Descriptor, V2Payload};
+
+fn flat(optional: bool, count: usize, nulls: usize) -> FlatColumn {
+    FlatColumn { optional, num_rows: count, num_values: count, num_nulls: nulls }
+}
+
+fn raw(input: &[u8], repetition_size: usize, definition_size: usize) -> V2Payload<'_> {
+    let mut reader = Reader::new(input, input.len(), input.len());
+    let page = V2Descriptor {
+        format: None, compressed_size: input.len(), size: input.len(),
+        repetition_size, definition_size,
+    };
+    let Ok(body) = reader.read_v2(page) else { panic!(); };
+    body
+}
+
+fn signed_words() {
+    let data = [3, 5, 0, 0, 0, 0, 0, 0, 0, 128, 255, 255, 255, 255, 255, 255, 255, 127];
+    let body = raw(&data, 0, 2);
+    let Ok(rows) = body.plain_i64(flat(true, 3, 1), 3) else { panic!(); };
+    assert_eq!(rows, vec![Some(i64::MIN), None, Some(i64::MAX)]);
+}
+
+fn required() {
+    let values = [i64::MIN, -4_294_967_297, -1, 0, 1, 4_294_967_296, i64::MAX];
+    let mut input = Vec::new();
+    let mut expected = Vec::new();
+    for word in values {
+        input.extend_from_slice(&word.to_le_bytes());
+        expected.push(Some(word));
+    }
+    let count = expected.len();
+    let column = flat(false, count, 0);
+    let body = raw(&input, 0, 0);
+    let Err(PlainError::Limit) = body.plain_i64(column, count - 1) else { panic!(); };
+    let Ok(rows) = body.plain_i64(column, count) else { panic!(); };
+    assert_eq!(rows, expected);
+    let Err(PlainError::InvalidValues) = body.plain_i32(column, count) else { panic!(); };
+    for cut in 0..input.len() {
+        let Err(PlainError::InvalidValues) = raw(&input[..cut], 0, 0).plain_i64(column, count) else { panic!(); };
+    }
+    input.push(0);
+    let Err(PlainError::InvalidValues) = raw(&input, 0, 0).plain_i64(column, count) else { panic!(); };
+}
+
+fn optional() {
+    // Two absent rows, then five packed flags. Ignore the three padding bits.
+    let mut input = vec![4u8, 0, 3, 0xf5];
+    let mut expected = vec![None, None];
+    for value in [-4_294_967_297i64, 0, 1_700_000_000_123_456] {
+        input.extend_from_slice(&value.to_le_bytes());
+        if expected.len() > 2 { expected.push(None); }
+        expected.push(Some(value));
+    }
+    let column = flat(true, 7, 4);
+    let Ok(rows) = raw(&input, 0, 4).plain_i64(column, 7) else { panic!(); };
+    assert_eq!(rows, expected);
+    for cut in 4..input.len() {
+        let Err(PlainError::InvalidValues) = raw(&input[..cut], 0, 4).plain_i64(column, 7) else { panic!(); };
+    }
+    input[3] = 0xf4;
+    let Err(PlainError::InvalidLevels) = raw(&input, 0, 4).plain_i64(column, 7) else { panic!(); };
+    let Err(PlainError::InvalidLevels) = raw(&input, 2, 2).plain_i64(column, 7) else { panic!(); };
+    let Err(PlainError::InvalidLevels) = raw(&input, 0, 4).plain_i64(flat(false, 3, 0), 3) else { panic!(); };
+}
+
+fn counts() {
+    let body = raw(&[], 0, 0);
+    for optional in [false, true] {
+        let Ok(rows) = body.plain_i64(flat(optional, 0, 0), 0) else { panic!(); };
+        assert!(rows.is_empty());
+    }
+    let large = flat(false, 0x8000_0000, 0);
+    let Err(PlainError::Limit) = body.plain_i64(large, 1) else { panic!(); };
+    let mut mismatch = flat(true, 1, 1);
+    mismatch.num_values = 0;
+    for column in [large, mismatch, flat(true, 1, 2), flat(false, 1, 1)] {
+        let Err(PlainError::InvalidCount) = body.plain_i64(column, usize::MAX) else { panic!(); };
+    }
+    let Ok(rows) = raw(&[38, 0], 0, 2).plain_i64(flat(true, 19, 19), 19) else { panic!(); };
+    assert_eq!(rows, vec![None; 19]);
+    for flags in [&[2u8][..], &[2, 2], &[2, 0, 0], &[4, 0]] {
+        let Err(PlainError::InvalidLevels) = raw(flags, 0, flags.len()).plain_i64(flat(true, 1, 1), 1) else { panic!(); };
+    }
+}
+
+fn transport() {
+    let mut input = vec![3u8, 5];
+    input.extend_from_slice(&compression::snappy::encode(&[255u8; 16]));
+    let mut reader = Reader::new(&input, 18, 18);
+    let mut page = V2Descriptor {
+        format: Some(Format::Snappy), compressed_size: input.len() + 1,
+        size: 18, repetition_size: 0, definition_size: 2,
+    };
+    let Err(ReadError::Truncated(0)) = reader.read_v2(page) else { panic!(); };
+    assert_eq!(reader.position(), 0);
+    assert_eq!(reader.remaining(), 18);
+    page.compressed_size = input.len();
+    let Ok(body) = reader.read_v2(page) else { panic!(); };
+    let Err(PlainError::Limit) = body.plain_i64(flat(true, 3, 1), 2) else { panic!(); };
+    let Ok(rows) = body.plain_i64(flat(true, 3, 1), 3) else { panic!(); };
+    assert_eq!(rows, vec![Some(-1), None, Some(-1)]);
+    assert_eq!(reader.position(), 1);
+    assert_eq!(reader.remaining(), 0);
+    let Ok(()) = reader.finish() else { panic!(); };
+}
+
+fn main() {
+    signed_words();
+    required();
+    optional();
+    counts();
+    transport();
+    println!("ok flat INT64 values, nulls, counts, exact extents and page budgets");
+}

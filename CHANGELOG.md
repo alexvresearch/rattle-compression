@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- Read [flat Parquet V2 PLAIN INT64 columns](docs/parquet.md#flat-plain-int32-and-int64-columns)
+  with a row limit and one signed value or null per row.
+
 - [Read one Zstandard frame](API.md#reading-one-zstandard-frame-unreleased-on-main)
   with output and window limits. Keep the unread suffix and borrow skippable payloads.
 

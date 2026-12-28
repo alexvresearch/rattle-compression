@@ -224,6 +224,14 @@ pub enum PlainError {
     InvalidLevels,
 }
 
+// Page header counts remain INT32 even when the values are INT64.
+fn counts_ok(column: FlatColumn) -> bool
+    ensures { result ≡ specs.counts_ok column }
+{
+    column.num_rows <= i32::MAX as usize && column.num_values == column.num_rows
+        && column.num_nulls <= column.num_rows && (column.optional || column.num_nulls == 0)
+}
+
 fn present(levels: &[u32]) -> usize
     ensures { (result ≡ specs.present levels.now) × (result ≤ length levels.now) }
 {
@@ -238,7 +246,7 @@ fn present(levels: &[u32]) -> usize
 
 fn next_i32(input: &[u8]) -> (i32, &[u8])
     requires { 4 ≤ length input.now }
-    ensures { (result.0 ≡ specs.head_i32 input.now) × (result.1.now ≡ drop 4 input.now) }
+    ensures { (result.0 ≡ specs.head_int 4 input.now) × (result.1.now ≡ drop 4 input.now) }
 {
     let (word, rest) = input.split_first_chunk::<4>().unwrap();
     (i32::from_le_bytes(*word), rest)
@@ -247,7 +255,7 @@ fn next_i32(input: &[u8]) -> (i32, &[u8])
 fn required_i32(input: &[u8], count: usize) -> Vec<Option<i32>>
     requires { length input.now ≡ 4 * count }
     ensures {
-        (result ≡ specs.required_i32 count input.now [])
+        (result ≡ specs.required_int 4 count input.now [])
         × (length result ≡ count) × (specs.null_count result ≡ 0)
     }
 {
@@ -266,7 +274,7 @@ fn required_i32(input: &[u8], count: usize) -> Vec<Option<i32>>
 fn optional_i32(input: &[u8], levels: &[u32]) -> Vec<Option<i32>>
     requires { length input.now ≡ 4 * specs.present levels.now }
     ensures {
-        (result ≡ specs.optional_i32 levels.now input.now []) × (length result ≡ length levels.now)
+        (result ≡ specs.optional_int 4 levels.now input.now []) × (length result ≡ length levels.now)
         × (specs.null_count result + specs.present levels.now ≡ length result)
     }
 {
@@ -278,6 +286,56 @@ fn optional_i32(input: &[u8], levels: &[u32]) -> Vec<Option<i32>>
             rows.push(None);
         } else {
             let (value, suffix) = next_i32(bytes);
+            rows.push(Some(value));
+            bytes = suffix;
+        }
+        rest = tail;
+    }
+    rows
+}
+
+fn next_i64(input: &[u8]) -> (i64, &[u8])
+    requires { 8 ≤ length input.now }
+    ensures { (result.0 ≡ specs.head_int 8 input.now) × (result.1.now ≡ drop 8 input.now) }
+{
+    let (word, rest) = input.split_first_chunk::<8>().unwrap();
+    (i64::from_le_bytes(*word), rest)
+}
+
+fn required_i64(input: &[u8], count: usize) -> Vec<Option<i64>>
+    requires { length input.now ≡ 8 * count }
+    ensures {
+        (result ≡ specs.required_int 8 count input.now [])
+        × (length result ≡ count) × (specs.null_count result ≡ 0)
+    }
+{
+    let mut rows = Vec::with_capacity(count);
+    let mut bytes = input;
+    let mut left = count;
+    while left > 0 {
+        let (value, rest) = next_i64(bytes);
+        rows.push(Some(value));
+        bytes = rest;
+        left -= 1;
+    }
+    rows
+}
+
+fn optional_i64(input: &[u8], levels: &[u32]) -> Vec<Option<i64>>
+    requires { length input.now ≡ 8 * specs.present levels.now }
+    ensures {
+        (result ≡ specs.optional_int 8 levels.now input.now []) × (length result ≡ length levels.now)
+        × (specs.null_count result + specs.present levels.now ≡ length result)
+    }
+{
+    let mut rows = Vec::with_capacity(levels.len());
+    let mut bytes = input;
+    let mut rest = levels;
+    while let Some((level, tail)) = rest.split_first() {
+        if *level == 0 {
+            rows.push(None);
+        } else {
+            let (value, suffix) = next_i64(bytes);
             rows.push(Some(value));
             bytes = suffix;
         }
@@ -337,10 +395,7 @@ impl<'a> V2Payload<'a> {
         }
     {
         if column.num_rows > limit { return Err(PlainError::Limit); }
-        if column.num_rows > i32::MAX as usize || column.num_values != column.num_rows
-            || column.num_nulls > column.num_rows || (!column.optional && column.num_nulls != 0) {
-            return Err(PlainError::InvalidCount);
-        }
+        if !counts_ok(column) { return Err(PlainError::InvalidCount); }
         if !self.repetition.is_empty() { return Err(PlainError::InvalidLevels); }
         let levels = if column.optional {
             let Ok(flags) = decode_levels(self.definition, 1, column.num_rows, limit) else {
@@ -363,16 +418,13 @@ impl<'a> V2Payload<'a> {
     pub fn plain_i32(&self, column: FlatColumn, limit: usize) -> Result<Vec<Option<i32>>, PlainError>
         ensures exact {
             elim result [
-                Ok rows ↦ specs.PlainRows self.now column limit rows
-              | Err error ↦ specs.PlainFailure self.now column limit error
+                Ok rows ↦ specs.IntegerRows 4 self.now column limit rows
+              | Err error ↦ specs.IntegerFailure 4 self.now column limit error
             ]
         }
     {
         if column.num_rows > limit { return Err(PlainError::Limit); }
-        if column.num_rows > i32::MAX as usize || column.num_values != column.num_rows
-            || column.num_nulls > column.num_rows || (!column.optional && column.num_nulls != 0) {
-            return Err(PlainError::InvalidCount);
-        }
+        if !counts_ok(column) { return Err(PlainError::InvalidCount); }
         let n = column.num_rows - column.num_nulls;
         let bytes = self.values();
         if bytes.len() != 4 * n { return Err(PlainError::InvalidValues); }
@@ -386,6 +438,33 @@ impl<'a> V2Payload<'a> {
         };
         if present(&levels) != n { return Err(PlainError::InvalidLevels); }
         Ok(optional_i32(bytes, &levels))
+    }
+
+    /// Read a flat PLAIN INT64 column with a separate limit on output rows.
+    /// Check the physical type, PLAIN encoding and flat schema before calling.
+    pub fn plain_i64(&self, column: FlatColumn, limit: usize) -> Result<Vec<Option<i64>>, PlainError>
+        ensures exact {
+            elim result [
+                Ok rows ↦ specs.IntegerRows 8 self.now column limit rows
+              | Err error ↦ specs.IntegerFailure 8 self.now column limit error
+            ]
+        }
+    {
+        if column.num_rows > limit { return Err(PlainError::Limit); }
+        if !counts_ok(column) { return Err(PlainError::InvalidCount); }
+        let n = column.num_rows - column.num_nulls;
+        let bytes = self.values();
+        if bytes.len() != 8 * n { return Err(PlainError::InvalidValues); }
+        if !self.repetition.is_empty() { return Err(PlainError::InvalidLevels); }
+        if !column.optional {
+            if !self.definition.is_empty() { return Err(PlainError::InvalidLevels); }
+            return Ok(required_i64(bytes, column.num_rows));
+        }
+        let Ok(levels) = decode_levels(self.definition, 1, column.num_rows, limit) else {
+            return Err(PlainError::InvalidLevels);
+        };
+        if present(&levels) != n { return Err(PlainError::InvalidLevels); }
+        Ok(optional_i64(bytes, &levels))
     }
 }
 

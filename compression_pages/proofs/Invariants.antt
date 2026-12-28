@@ -26,7 +26,7 @@ required_i32 = record {
   loop-left = λ now. (length now.rows + now.left ≡ now.count)
     × (specs.null_count now.rows ≡ 0)
     × (length now.bytes.now ≡ 4 * now.left)
-    × (specs.required_i32 now.count now.input.now [] ≡ specs.required_i32 now.left now.bytes.now now.rows);
+    × (specs.required_int 4 now.count now.input.now [] ≡ specs.required_int 4 now.left now.bytes.now now.rows);
   loop-left-measure = λ now. now.left;
 }
 
@@ -35,7 +35,25 @@ optional_i32 = record {
   loop-rest = λ now. (length now.rows + length now.rest.now ≡ length now.levels.now)
     × (specs.null_count now.rows + specs.present now.levels.now ≡ length now.rows + specs.present now.rest.now)
     × (length now.bytes.now ≡ 4 * specs.present now.rest.now)
-    × (specs.optional_i32 now.levels.now now.input.now [] ≡ specs.optional_i32 now.rest.now now.bytes.now now.rows);
+    × (specs.optional_int 4 now.levels.now now.input.now [] ≡ specs.optional_int 4 now.rest.now now.bytes.now now.rows);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub required_i64 : goal.required_i64-given {0}
+required_i64 = record {
+  loop-left = λ now. (length now.rows + now.left ≡ now.count)
+    × (specs.null_count now.rows ≡ 0)
+    × (length now.bytes.now ≡ 8 * now.left)
+    × (specs.required_int 8 now.count now.input.now [] ≡ specs.required_int 8 now.left now.bytes.now now.rows);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub optional_i64 : goal.optional_i64-given {0}
+optional_i64 = record {
+  loop-rest = λ now. (length now.rows + length now.rest.now ≡ length now.levels.now)
+    × (specs.null_count now.rows + specs.present now.levels.now ≡ length now.rows + specs.present now.rest.now)
+    × (length now.bytes.now ≡ 8 * specs.present now.rest.now)
+    × (specs.optional_int 8 now.levels.now now.input.now [] ≡ specs.optional_int 8 now.rest.now now.bytes.now now.rows);
   loop-rest-measure = λ now. length now.rest;
 }
 

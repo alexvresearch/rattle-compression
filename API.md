@@ -258,7 +258,7 @@ An error leaves everything as it was, so you can try again.
 | Call | Result |
 | --- | --- |
 | `reader.read_v2(descriptor)` | A `V2Payload` with `repetition`, `definition` and `values()`. |
-| `payload.plain_i32(column, limit)`, `plain_bytes(column, limit)` | One `Option` for each row of a flat column. |
+| `payload.plain_i32(column, limit)`, `plain_i64(column, limit)` (unreleased on main), `plain_bytes(column, limit)` | One `Option` for each row of a flat column. |
 | `pages::decode_levels(input, max_level, count, limit)` | One stream of levels. |
 | `hybrid::decode(input, count, width)` | Numbers in the run-length and bit-packed encoding. |
 | `hybrid::flags(input, count)` | The same for numbers of one bit, without going through them if they are a single run. |

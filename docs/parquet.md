@@ -51,14 +51,24 @@ a raw length mismatch or a codec failure returns
 position and budget unchanged. A successful V2 page consumes exactly
 `compressed_size` input bytes and charges `size` bytes.
 
-## Flat PLAIN INT32 columns
+## Flat PLAIN INT32 and INT64 columns
 
-Call `body.plain_i32(column, limit)` after checking for a flat
-INT32 leaf and PLAIN encoding. Set `FlatColumn.optional` from the schema
-and copy `num_rows`, `num_values` and `num_nulls` from `DataPageHeaderV2`
-after checking for negative counts. The result is a `Vec<Option<i32>>` in
-row order. Each present row consumes one signed little-endian word.
-Nulls consume no value bytes.
+Check that the leaf is flat and the page uses PLAIN encoding. Select the
+method by the physical type.
+
+| Type | Call | Result on success | Bytes per present value |
+| --- | --- | --- | --- |
+| INT32 | `body.plain_i32(column, limit)` | `Vec<Option<i32>>` | 4 |
+| INT64 (unreleased on main) | `body.plain_i64(column, limit)` | `Vec<Option<i64>>` | 8 |
+
+Set `FlatColumn.optional` from the schema and copy `num_rows`, `num_values`
+and `num_nulls` from `DataPageHeaderV2` after checking for negative counts.
+Both methods read signed little-endian values in row order. Nulls consume
+no value bytes. For timestamps, interpret the returned integers using the
+schema's time unit and UTC adjustment flag.
+
+Run `./run examples/parquet_i64.rt` to
+[read a nullable 64-bit counter](../examples/parquet_i64.rt).
 
 Set a trusted row limit independently of the reader's byte budget.
 The method borrows the value bytes and allocates the output rows.
@@ -70,7 +80,7 @@ An error leaves the payload available for another call. The successful
 | --- | --- |
 | `PlainError::Limit` | `num_rows` exceeds `limit`. |
 | `PlainError::InvalidCount` | The row count exceeds `i32::MAX`, the value count differs from the row count, nulls exceed rows or a required column declares nulls. |
-| `PlainError::InvalidValues` | The value length differs from `4 * (num_rows - num_nulls)`. |
+| `PlainError::InvalidValues` | The value length differs from `width * (num_rows - num_nulls)`, with width 4 for INT32 or 8 for INT64. |
 | `PlainError::InvalidLevels` | Repetition bytes are present, a required column has definition bytes, or optional definitions fail to encode exactly the declared rows and nulls. |
 
 ## Flat PLAIN BYTE_ARRAY columns

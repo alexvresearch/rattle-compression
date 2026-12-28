@@ -137,52 +137,53 @@ null_count [] = 0
 null_count (none ∷ rest) = 1 + null_count rest
 null_count (some _ ∷ rest) = null_count rest
 
-abbrev pub head_i32 : List ℕ → ℤ
-head_i32 bytes = signed 32 (of_little_endian (take 4 bytes))
+-- The width is the number of bytes per present signed value.
+abbrev pub head_int : (width : ℕ) → List ℕ → ℤ
+head_int width bytes = signed (8 * width) (of_little_endian (take width bytes))
 
-abbrev pub required_i32 : ℕ → List ℕ → List (Option ℤ) → List (Option ℤ)
-required_i32 zero _ rows = rows
-required_i32 (suc count) bytes rows =
-  required_i32 count (drop 4 bytes) (rows ++ (some (head_i32 bytes) ∷ []))
+abbrev pub required_int : (width : ℕ) → ℕ → List ℕ → List (Option ℤ) → List (Option ℤ)
+required_int width zero _ rows = rows
+required_int width (suc count) bytes rows =
+  required_int width count (drop width bytes) (rows ++ (some (head_int width bytes) ∷ []))
 
-abbrev pub optional_i32 : List ℕ → List ℕ → List (Option ℤ) → List (Option ℤ)
-optional_i32 [] _ rows = rows
-optional_i32 (level ∷ rest) bytes rows = cond (eqb level 0)
-  (optional_i32 rest bytes (rows ++ (none ∷ [])))
-  (optional_i32 rest (drop 4 bytes) (rows ++ (some (head_i32 bytes) ∷ [])))
+abbrev pub optional_int : (width : ℕ) → List ℕ → List ℕ → List (Option ℤ) → List (Option ℤ)
+optional_int width [] _ rows = rows
+optional_int width (level ∷ rest) bytes rows = cond (eqb level 0)
+  (optional_int width rest bytes (rows ++ (none ∷ [])))
+  (optional_int width rest (drop width bytes) (rows ++ (some (head_int width bytes) ∷ [])))
 
 abbrev pub counts_ok : FlatColumn → Bool
 counts_ok c = ltb c.num_rows (2 ^ 31) && eqb c.num_values c.num_rows
   && leb c.num_nulls c.num_rows && (c.optional || eqb c.num_nulls 0)
 
-abbrev pub extent_ok : V2Payload → FlatColumn → Bool
-extent_ok body c = eqb (length (values body.values)) (4 * (c.num_rows - c.num_nulls))
+abbrev pub integer_extent : (width : ℕ) → V2Payload → FlatColumn → Bool
+integer_extent width body c = eqb (length (values body.values)) (width * (c.num_rows - c.num_nulls))
 
 -- For optional columns the flag stream must have exactly num_values entries
 -- and exactly num_values - num_nulls present flags. Required columns omit it.
-abbrev pub flat_i32 : V2Payload → FlatColumn → Option (List (Option ℤ))
-flat_i32 body c =
+abbrev pub flat_int : (width : ℕ) → V2Payload → FlatColumn → Option (List (Option ℤ))
+flat_int width body c =
   let bytes = values body.values in
   cond (eqb (length body.repetition.now) 0)
     (cond c.optional
       (on_some (level_stream body.definition.now 1 c.num_rows)
         (λ levels. cond (eqb (present levels) (c.num_rows - c.num_nulls))
-          (some (optional_i32 levels bytes [])) none))
-      (cond (eqb (length body.definition.now) 0) (some (required_i32 c.num_rows bytes [])) none))
+          (some (optional_int width levels bytes [])) none))
+      (cond (eqb (length body.definition.now) 0) (some (required_int width c.num_rows bytes [])) none))
     none
 
-abbrev pub PlainRows : V2Payload → FlatColumn → ℕ → List (Option ℤ) → Type 0
-PlainRows body c limit rows = (c.num_rows ≤ limit) × (counts_ok c ≡ true)
-  × (extent_ok body c ≡ true) × (flat_i32 body c ≡ some rows)
+abbrev pub IntegerRows : (width : ℕ) → V2Payload → FlatColumn → ℕ → List (Option ℤ) → Type 0
+IntegerRows width body c limit rows = (c.num_rows ≤ limit) × (counts_ok c ≡ true)
+  × (integer_extent width body c ≡ true) × (flat_int width body c ≡ some rows)
   × (length rows ≡ c.num_rows) × (null_count rows ≡ c.num_nulls)
 
-abbrev pub PlainFailure : V2Payload → FlatColumn → ℕ → PlainError → Type 0
-PlainFailure _ c limit PlainError.Limit = limit < c.num_rows
-PlainFailure _ c limit PlainError.InvalidCount = (c.num_rows ≤ limit) × (counts_ok c ≡ false)
-PlainFailure body c limit PlainError.InvalidValues = (c.num_rows ≤ limit) × (counts_ok c ≡ true)
-  × (extent_ok body c ≡ false)
-PlainFailure body c limit PlainError.InvalidLevels = (c.num_rows ≤ limit) × (counts_ok c ≡ true)
-  × (extent_ok body c ≡ true) × (flat_i32 body c ≡ none)
+abbrev pub IntegerFailure : (width : ℕ) → V2Payload → FlatColumn → ℕ → PlainError → Type 0
+IntegerFailure width _ c limit PlainError.Limit = limit < c.num_rows
+IntegerFailure width _ c limit PlainError.InvalidCount = (c.num_rows ≤ limit) × (counts_ok c ≡ false)
+IntegerFailure width body c limit PlainError.InvalidValues = (c.num_rows ≤ limit) × (counts_ok c ≡ true)
+  × (integer_extent width body c ≡ false)
+IntegerFailure width body c limit PlainError.InvalidLevels = (c.num_rows ≤ limit) × (counts_ok c ≡ true)
+  × (integer_extent width body c ≡ true) × (flat_int width body c ≡ none)
 
 -- Each BYTE_ARRAY borrows exactly the bytes following its little-endian
 -- length. A set sign bit or an extent past the page is invalid.

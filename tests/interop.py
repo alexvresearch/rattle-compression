@@ -126,7 +126,7 @@ def program(frames):
     # The single-file runner reads its source from a tar stream. Embed the
     # reference bytes so this check also works with a remote Docker daemon.
     source = r'''use compression::{adler, crc, gzip, lz4, raw, snappy_frames, zlib, zstd};
-use compression::pages::{Decoder, Descriptor, Encoder, Format, Reader};
+use compression::pages::{Decoder, Descriptor, Encoder, FlatColumn, Format, Reader, V2Descriptor};
 use std::io::{self, Write};
 
 fn main() {
@@ -154,6 +154,26 @@ fn main() {
     assert_eq!(a, {zlib.adler32(DATA)}u32);
     assert_eq!(c, {zlib.crc32(DATA)}u32);
     assert_eq!(s, {crc32c(DATA)}u32);
+"""
+    # PLAIN INT64 values use signed little-endian words. Only the values
+    # after the definition stream are compressed on a V2 page.
+    words = [-2**63, -2**32 - 1, 0, 1700000000123456, 2**63 - 1]
+    plain = struct.pack("<5q", *words)
+    page = bytes([3, 0xad]) + gzip.compress(plain, mtime=0)
+    source += f"""
+    let counters = {list(page)};
+    let mut reader = Reader::new(&counters, 42, 42);
+    let desc = V2Descriptor {{
+        format: Some(Format::Gzip), compressed_size: counters.len(), size: 42,
+        repetition_size: 0, definition_size: 2,
+    }};
+    let Ok(payload) = reader.read_v2(desc) else {{ panic!(); }};
+    let column = FlatColumn {{ optional: true, num_rows: 8, num_values: 8, num_nulls: 3 }};
+    let Ok(rows) = payload.plain_i64(column, 8) else {{ panic!(); }};
+    assert_eq!(rows, vec![Some(i64::MIN), None, Some({words[1]}), Some(0),
+                          None, Some({words[3]}), None, Some(i64::MAX)]);
+    assert_eq!(reader.remaining(), 0);
+    let Ok(()) = reader.finish() else {{ panic!(); }};
 """
     first = gzip.compress(DATA[:90001], mtime=123)
     second = gzip.compress(DATA[90001:], mtime=456)
