@@ -87,12 +87,12 @@ Run one with `./run examples/pipeline.rt`.
 
 ## Benchmarks
 
-On [16,384 gateway events](benches/workload-token-buffer.md), the level-six
-zlib round trip took 21.90–22.33 ms in Rattle and 21.98–22.71 ms in Python zlib.
+On [16,384 gateway events](benches/workload-emission.md), the level-six
+zlib round trip took 22.10–22.20 ms in Rattle and 22.99–23.56 ms in Python zlib.
 The archives were 400,552 and 430,167 bytes, respectively. Those ranges
 span the medians of three seven-round runs in x86-64 Linux Docker.
-Encoding alone took 18.38 ms in Rattle and
-18.83 ms in Python zlib across 60 paired rounds (medians).
+Encoding alone took 18.53 ms in Rattle and
+19.62 ms in Python zlib across 60 paired rounds (medians).
 
 The earlier figures below use four million bytes of readings on one core.
 Lower is better.

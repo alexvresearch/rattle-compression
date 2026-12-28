@@ -1,6 +1,8 @@
 # Archiving a gateway log batch
 
-[Latest comparison · Allocating the DEFLATE token buffer](workload-token-buffer.md)
+[Latest comparison · Level-six DEFLATE encoding](workload-emission.md)
+
+[Previous comparison · Allocating the DEFLATE token buffer](workload-token-buffer.md)
 
 [Previous comparison · Keeping the DEFLATE token loop separate](workload-tokens.md)
 

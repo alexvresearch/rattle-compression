@@ -1,6 +1,6 @@
 # Finding the first different byte in a DEFLATE match
 
-[Latest comparison · Allocating the DEFLATE token buffer](workload-token-buffer.md)
+[Latest comparison · Level-six DEFLATE encoding](workload-emission.md)
 
 The [match finder](../compression_codecs/src/matches.rt) now compares
 eight bytes at a time when both inputs have room. It reads each group as

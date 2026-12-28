@@ -163,8 +163,8 @@ deflate-impl-Writer-low-loop-left-init known =
   let partial : used < 8 = known.ranges.self-invariant.partial in let small : word < 2 ^ used = known.ranges.self-invariant.small in
   let whole : 2 ^ (used + width) ≡ 2 ^ used * 2 ^ width = pow-add 2 used width in
   let under : word + value * 2 ^ used < 2 ^ used * 2 ^ width = below-power word value (2 ^ used) (2 ^ width) small known.requires.1 in
-  let most : 2 ^ (used + width) ≤ 16777216 = two-pow-le-two-pow (used + width) 24 (omega (partial, known.requires.0)) in
-  let shifted : value * 2 ^ used % 4294967296 ≡ value * 2 ^ used = mod-eq_of_lt (omega only (under, whole, most)) in
+  let most : 2 ^ (used + width) ≤ 18446744073709551616 = two-pow-le-two-pow (used + width) 64 (omega (partial, known.requires.0)) in
+  let shifted : value * 2 ^ used % 18446744073709551616 ≡ value * 2 ^ used = mod-eq_of_lt (omega only (under, whole, most)) in
   let all-is : known.all.result ≡ word + value * 2 ^ used = known.all.is ∙ ap (λ it. word + it) shifted in
   let left-is : 2 ^ known.left.result ≡ 2 ^ used * 2 ^ width = ap (λ it. 2 ^ it) known.left.is ∙ whole in
   ( subst (λ it. known.all.result < it) (sym left-is) (subst (λ it. it < 2 ^ used * 2 ^ width) (sym all-is) under)

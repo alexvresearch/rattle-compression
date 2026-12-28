@@ -104,6 +104,16 @@ fn bucket(steps: &[(usize, usize)], value: usize, most: usize) -> (usize, u32, u
     (i, (value - base) as u32, extra as u32)
 }
 
+/// Place the second field above the first in DEFLATE's low-bit-first order.
+#[inline(always)]
+fn join_fields(low: u64, first: u32, high: u64, second: u32) -> u64
+    requires { (first + second ≤ 56) × (low < 2 ^ first) × (high < 2 ^ second) }
+    ensures fits { result < 2 ^ (first + second) }
+    ensures bits { specs.bits_in (first + second) result ≡ specs.bits_in first low ++ specs.bits_in second high }
+{
+    low + (high << first)
+}
+
 impl Writer {
     pub(crate) fn new(data: Vec<u8>) -> Writer
         ensures { (result.«data» ≡ «data») × (result.word ≡ 0) × (result.used ≡ 0) }
@@ -113,18 +123,18 @@ impl Writer {
 
     /// Add a number of `width` bits, the lowest first.
     #[inline(always)]
-    fn low(&mut self, value: u32, width: u32)
-        requires { (width ≤ 16) × (value < 2 ^ width) }
+    fn low(&mut self, value: u64, width: u32)
+        requires { (width ≤ 56) × (value < 2 ^ width) }
         ensures { specs.Wrote self.old self.new (specs.bits_in width value) }
     {
-        let mut all = self.word + (value << self.used);
+        let mut all = self.word as u64 + (value << self.used);
         let mut left = self.used + width;
         while left >= 8 {
             self.data.push((all % 256) as u8);
             all /= 256;
             left -= 8;
         }
-        self.word = all;
+        self.word = all as u32;
         self.used = left;
     }
 
@@ -146,7 +156,7 @@ impl Writer {
         if symbol >= table.entries.len() { return false; }
         let (value, width) = table.entries[symbol];
         if width == 0 { return false; }
-        self.low(value as u32, width as u32);
+        self.low(value as u64, width as u32);
         true
     }
 
@@ -156,12 +166,24 @@ impl Writer {
         ensures longer { specs.Longer self.old self.new }
     {
         if token.back == 0 { return self.symbol(literals, token.size as usize); }
-        let (symbol, rest, bits) = bucket(&LENGTHS, token.size as usize, 258);
-        if !self.symbol(literals, symbol + 257) { return false; }
-        self.low(rest, bits);
-        let (symbol, rest, bits) = bucket(&DISTANCES, token.back as usize, 32768);
-        if !self.symbol(distances, symbol) { return false; }
-        self.low(rest, bits);
+        let (symbol, extra, bits) = bucket(&LENGTHS, token.size as usize, 258);
+        let length = symbol + 257;
+        let (symbol, offset, more) = bucket(&DISTANCES, token.back as usize, 32768);
+        if length >= literals.entries.len() { return false; }
+        if symbol >= distances.entries.len() { return false; }
+        let (code, width) = literals.entries[length];
+        let (back, count) = distances.entries[symbol];
+        if width == 0 { return false; }
+        if count == 0 { return false; }
+
+        // Each code uses at most 15 bits and each extra field at most 13.
+        // Even with 7 pending bits the entire match fits in a single word.
+        let first = join_fields(code as u64, width as u32, extra as u64, bits);
+        let second = join_fields(back as u64, count as u32, offset as u64, more);
+        let front = width as u32 + bits;
+        let tail = count as u32 + more;
+        let both = join_fields(first, front, second, tail);
+        self.low(both, front + tail);
         true
     }
 
@@ -188,7 +210,7 @@ impl Writer {
         while i < 19 {
             let width = table.widths[ORDER[i]];
             if width > 7 { return false; }
-            self.low(width as u32, 3);
+            self.low(width as u64, 3);
             i += 1;
         }
         true
@@ -203,9 +225,9 @@ impl Writer {
         while i < runs.len() {
             let (symbol, more) = runs[i];
             if !self.symbol(table, symbol as usize) { return false; }
-            if symbol == 16 { self.low(more as u32 % 4, 2); }
-            else if symbol == 17 { self.low(more as u32 % 8, 3); }
-            else if symbol == 18 { self.low(more as u32 % 128, 7); }
+            if symbol == 16 { self.low(more as u64 % 4, 2); }
+            else if symbol == 17 { self.low(more as u64 % 8, 3); }
+            else if symbol == 18 { self.low(more as u64 % 128, 7); }
             i += 1;
         }
         true
@@ -222,8 +244,8 @@ impl Writer {
         all.extend_from_slice(&distances.widths);
         let Some(runs) = runs(&all) else { return false; };
         let Some(table) = Table::new(widths(&run_counts(&runs), 7), false) else { return false; };
-        self.low(many as u32 - 257, 5);
-        self.low(far as u32 - 1, 5);
+        self.low(many as u64 - 257, 5);
+        self.low(far as u64 - 1, 5);
         self.low(15, 4);
         self.small(&table) && self.runs(&table, &runs)
     }
@@ -388,10 +410,14 @@ fn tokens(input: &[u8], from: usize, places: &mut Places, effort: &Effort) -> (V
             out.push(Token { size: now.size as u16, back: (pos - now.at) as u16 });
             let end = pos + now.size;
             pos += if wait { 2 } else { 1 };
-            while pos < end {
+            // Only four-byte keys enter the history. Skip the final
+            // short suffix here instead of testing each insertion.
+            let through = input.len().saturating_sub(3).min(end);
+            while pos < through {
                 places.add(input, pos);
                 pos += 1;
             }
+            pos = end;
             now = look(input, places, pos, effort.tries, 0);
         }
     }

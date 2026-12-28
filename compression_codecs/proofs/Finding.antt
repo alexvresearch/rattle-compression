@@ -225,8 +225,8 @@ deflate-tokens-loop-pos-preserved known =
           way.pos-is (way.out-is ∙ way.push.ensures.value) way.now-at-is way.now-size-is
     | inr way ↦
         let now = known.loop-pos.now in let (near, _, fits, same) = found-bounds input pos now before.found in let bounds = near (omega way.if-size-lt4-then-len-lt32768.is) in
-        let token : deflate-Token = record { size = now.size; back = pos - now.at; } in let next = way.loop-pos-else-size-size.pos in
-        let at-end : pos + now.size ≡ next = omega (way.end.is, way.loop-pos-else-size-size.invariant.0, way.loop-pos-else-size-size-test.is) in
+        let token : deflate-Token = record { size = now.size; back = pos - now.at; } in let next = way.end.result in
+        let at-end : pos + now.size ≡ next = sym way.end.is in
         give next (known.loop-pos.out ++ (token ∷ [])) way.look-now-else-size-size.result (omega (at-end, before.begun, way.if-size-lt4-then-len-lt32768.is)) (omega (at-end, fits)) way.look-now-else-size-size.ensures.value
           (played-copy input from pos now.at known.loop-pos.out token before.same (omega bounds) (omega bounds) fits same ∙ ap (λ n. some (take n input)) at-end)
           way.pos-is (way.out-is ∙ way.push-else-size-size.ensures.value) way.now-at-is way.now-size-is

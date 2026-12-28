@@ -1,6 +1,6 @@
 # Following DEFLATE matches across the 32 KiB window
 
-[Latest comparison · Allocating the DEFLATE token buffer](workload-token-buffer.md)
+[Latest comparison · Level-six DEFLATE encoding](workload-emission.md)
 
 The encoder looks for repeated bytes in the preceding 32 KiB. Each
 candidate now gives the low 16 bits of the next position to inspect.

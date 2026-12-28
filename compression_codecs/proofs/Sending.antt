@@ -6,6 +6,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌
 from Rattle.compression_codecs.crate.proofs.Huffman {𝓁} use take-whole
 from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use got, joined, no-more, take-more
 from Rattle.compression_codecs.crate.proofs.Speaking {𝓁} use Means, byte-speaks, ends-on, pair-speaks, speaks-none, speaks-on, symbol-with
+from Rattle.compression_codecs.crate.proofs.Loading {𝓁} use grown
 from Rattle.compression_codecs.crate.proofs.Writing {𝓁} use wrote-on
 from Rattle.compression_codecs.specs.Deflate use Ends, Longer, Right, Speaks, SpokeBody, SpokeTokens, Symbol, Wrote, good_token, small_at, small_bits
 from Rattle.compression_codecs.specs use Rows, bits_in, rows_now, symbol_in, width_order
@@ -60,6 +61,26 @@ deflate-impl-Writer-symbol-returns-clause-good known _ =
   let (_, _, stands) = known.ranges.table-invariant.right known.args.symbol entry there (omega known.if-width-eq0.is) in
   (bits_in entry.1 entry.0, known.low.ensures.value, (λ rest. symbol-with (rows_now known.args.table.now.codes) 0 (bits_in entry.1 entry.0) known.args.symbol [] rest stands))
 
+-- ---- Packing adjacent fields
+
+pub deflate-join_fields-overflow_add-result : needs.deflate-join_fields-overflow_add-result-goal {𝓁}
+deflate-join_fields-overflow_add-result known =
+  let (few, low, high) = known.requires in
+  let (fits, _, room, _) = grown known.args.low known.args.first known.args.high known.args.second low (omega few) high in
+  omega only (fits, room)
+
+pub deflate-join_fields-returns-clause-fits : needs.deflate-join_fields-returns-clause-fits-goal {𝓁}
+deflate-join_fields-returns-clause-fits known =
+  let (few, low, high) = known.requires in
+  let (fits, under, _, _) = grown known.args.low known.args.first known.args.high known.args.second low (omega few) high in
+  subst (λ n. known.args.low + n < 2 ^ (known.args.first + known.args.second)) (sym fits) under
+
+pub deflate-join_fields-returns-clause-bits : needs.deflate-join_fields-returns-clause-bits-goal {𝓁}
+deflate-join_fields-returns-clause-bits known =
+  let (few, low, high) = known.requires in
+  let (fits, _, _, bits) = grown known.args.low known.args.first known.args.high known.args.second low (omega few) high in
+  ap (λ n. bits_in (known.args.first + known.args.second) (known.args.low + n)) fits ∙ bits
+
 -- ---- One token
 
 good-byte : (size back : ℕ) → good_token size back ≡ true → back ≡ 0 → size < 256
@@ -94,37 +115,90 @@ pub deflate-impl-Writer-token-bucket-symbol-2-requires-clause-most : needs.defla
 deflate-impl-Writer-token-bucket-symbol-2-requires-clause-most known =
   let (_, _, most) = good-pair known.args.token.now.size known.args.token.now.back known.ranges.token-invariant.good known.if-back-eq0.is in (most, omega)
 
-pub deflate-impl-Writer-token-returns-then-not-symbol-clause-longer : needs.deflate-impl-Writer-token-returns-then-not-symbol-clause-longer-goal {𝓁}
-deflate-impl-Writer-token-returns-then-not-symbol-clause-longer known =
-  same-longer known.args.self.old known.args.self.new (known.end-self ∙ known.symbol-2.ensures.bad known.if-not-symbol.is)
+pub deflate-impl-Writer-token-returns-then-length-len-clause-longer : needs.deflate-impl-Writer-token-returns-then-length-len-clause-longer-goal {𝓁}
+deflate-impl-Writer-token-returns-then-length-len-clause-longer known =
+  same-longer known.args.self.old known.args.self.new known.end-self
 
-pub deflate-impl-Writer-token-returns-then-not-symbol-2-clause-longer : needs.deflate-impl-Writer-token-returns-then-not-symbol-2-clause-longer-goal {𝓁}
-deflate-impl-Writer-token-returns-then-not-symbol-2-clause-longer known =
-  let a = known.args.self.old in let b = known.borrow-symbol-2.new in let c = known.borrow-low.new in let last = known.args.self.new in
-  longer-on a b last (symbol-longer known.args.literals.now (known.bucket-symbol.result.0 + 257) a b (known.symbol-2.ensures.good known.if-not-symbol.is))
-    (longer-on b c last (wrote-longer b c (bits_in known.bucket-symbol.result.2 known.bucket-symbol.result.1) known.low.ensures.value)
-      (same-longer c last (known.end-self ∙ known.symbol-3.ensures.bad known.if-not-symbol-2.is)))
+pub deflate-impl-Writer-token-returns-then-symbol-len-clause-longer : needs.deflate-impl-Writer-token-returns-then-symbol-len-clause-longer-goal {𝓁}
+deflate-impl-Writer-token-returns-then-symbol-len-clause-longer known =
+  same-longer known.args.self.old known.args.self.new known.end-self
+
+pub deflate-impl-Writer-token-returns-then-width-eq0-clause-longer : needs.deflate-impl-Writer-token-returns-then-width-eq0-clause-longer-goal {𝓁}
+deflate-impl-Writer-token-returns-then-width-eq0-clause-longer known =
+  same-longer known.args.self.old known.args.self.new known.end-self
+
+pub deflate-impl-Writer-token-returns-then-count-eq0-clause-longer : needs.deflate-impl-Writer-token-returns-then-count-eq0-clause-longer-goal {𝓁}
+deflate-impl-Writer-token-returns-then-count-eq0-clause-longer known =
+  same-longer known.args.self.old known.args.self.new known.end-self
+
+pub deflate-impl-Writer-token-join_fields-first-requires : needs.deflate-impl-Writer-token-join_fields-first-requires-goal {𝓁}
+unfolding Right
+deflate-impl-Writer-token-join_fields-first-requires known =
+  let code = known.element-value.value in
+  let at-code : get_elem? known.args.literals.now.entries known.length.result ≡ some code = grind (auto, known.element-value.is) in
+  let (width, small-code, _) = known.ranges.literals-invariant.right known.length.result code at-code (omega known.if-width-eq0.is) in
+  let (few, fits) = known.bucket-symbol.ensures.few in
+  (omega (width, few), small-code, fits)
+
+pub deflate-impl-Writer-token-join_fields-second-requires : needs.deflate-impl-Writer-token-join_fields-second-requires-goal {𝓁}
+unfolding Right
+deflate-impl-Writer-token-join_fields-second-requires known =
+  let back = known.element-value-2.value in
+  let at-back : get_elem? known.args.distances.now.entries known.bucket-symbol-2.result.0 ≡ some back = grind (auto, known.element-value-2.is) in
+  let (count, small-back, _) = known.ranges.distances-invariant.right known.bucket-symbol-2.result.0 back at-back (omega known.if-count-eq0.is) in
+  let (few, fits) = known.bucket-symbol-2.ensures.few in
+  (omega (count, few), small-back, fits)
+
+pub deflate-impl-Writer-token-join_fields-both-requires : needs.deflate-impl-Writer-token-join_fields-both-requires-goal {𝓁}
+unfolding Right
+deflate-impl-Writer-token-join_fields-both-requires known =
+  let code = known.element-value.value in
+  let at-code : get_elem? known.args.literals.now.entries known.length.result ≡ some code = grind (auto, known.element-value.is) in
+  let (width, _, _) = known.ranges.literals-invariant.right known.length.result code at-code (omega known.if-width-eq0.is) in
+  let back = known.element-value-2.value in
+  let at-back : get_elem? known.args.distances.now.entries known.bucket-symbol-2.result.0 ≡ some back = grind (auto, known.element-value-2.is) in
+  let (count, _, _) = known.ranges.distances-invariant.right known.bucket-symbol-2.result.0 back at-back (omega known.if-count-eq0.is) in
+  ( omega (width, count, known.bucket-symbol.ensures.few.0, known.bucket-symbol-2.ensures.few.0, known.front.is, known.tail.is)
+  , subst (λ n. known.join_fields-first.result < 2 ^ n) (sym known.front.is) known.join_fields-first.ensures.fits
+  , subst (λ n. known.join_fields-second.result < 2 ^ n) (sym known.tail.is) known.join_fields-second.ensures.fits )
+
+pub deflate-impl-Writer-token-low-requires : needs.deflate-impl-Writer-token-low-requires-goal {𝓁}
+unfolding Right
+deflate-impl-Writer-token-low-requires known =
+  let code = known.element-value.value in
+  let at-code : get_elem? known.args.literals.now.entries known.length.result ≡ some code = grind (auto, known.element-value.is) in
+  let (width, _, _) = known.ranges.literals-invariant.right known.length.result code at-code (omega known.if-width-eq0.is) in
+  let back = known.element-value-2.value in
+  let at-back : get_elem? known.args.distances.now.entries known.bucket-symbol-2.result.0 ≡ some back = grind (auto, known.element-value-2.is) in
+  let (count, _, _) = known.ranges.distances-invariant.right known.bucket-symbol-2.result.0 back at-back (omega known.if-count-eq0.is) in
+  (omega (width, count, known.bucket-symbol.ensures.few.0, known.bucket-symbol-2.ensures.few.0, known.front.is, known.tail.is), known.join_fields-both.ensures.fits)
 
 pub deflate-impl-Writer-token-returns-clause-good : needs.deflate-impl-Writer-token-returns-clause-good-goal {𝓁}
-unfolding SpokeTokens Symbol
+unfolding Right SpokeTokens
 deflate-impl-Writer-token-returns-clause-good known _ =
-  let a = known.args.self.old in let b = known.borrow-symbol-2.new in let c = known.borrow-low.new in let d = known.borrow-symbol-3.new in let last = known.args.self.new in
-  let size = known.bucket-symbol.result in let back = known.bucket-symbol-2.result in
-  let one = bits_in size.2 size.1 in let two = bits_in back.2 back.1 in
-  let (h, first, means) = known.symbol-2.ensures.good known.if-not-symbol.is in
-  let (far, third, far-means) = known.symbol-3.ensures.good known.if-not-symbol-2.is in
+  let code = known.element-value.value in
+  let at-code : get_elem? known.args.literals.now.entries known.length.result ≡ some code = grind (auto, known.element-value.is) in
+  let (width, _, means-code) = known.ranges.literals-invariant.right known.length.result code at-code (omega known.if-width-eq0.is) in
+  let back = known.element-value-2.value in
+  let at-back : get_elem? known.args.distances.now.entries known.bucket-symbol-2.result.0 ≡ some back = grind (auto, known.element-value-2.is) in
+  let (count, _, means-back) = known.ranges.distances-invariant.right known.bucket-symbol-2.result.0 back at-back (omega known.if-count-eq0.is) in
+  let size = known.bucket-symbol.result in let back-size = known.bucket-symbol-2.result in
+  let one = bits_in size.2 size.1 in let two = bits_in back-size.2 back-size.1 in
+  let h = bits_in code.1 code.0 in let far = bits_in back.1 back.0 in
+  let literals = rows_now known.args.literals.now.codes in let distances = rows_now known.args.distances.now.codes in
+  let lit : Means literals (size.0 + 257) h = λ rest. symbol-with literals 0 h (size.0 + 257) [] rest (means-code ∙ ap (λ n. some (n, [])) known.length.is) in
+  let dist : Means distances back-size.0 far = λ rest. symbol-with distances 0 far back-size.0 [] rest means-back in
+  let fields = known.join_fields-both.ensures.bits
+        ∙ (λ i. bits_in (known.front.is i) known.join_fields-first.result ++ bits_in (known.tail.is i) known.join_fields-second.result)
+        ∙ (λ i. known.join_fields-first.ensures.bits i ++ known.join_fields-second.ensures.bits i)
+        ∙ sym (joined (h ++ one) far two) in
   ( ((h ++ one) ++ far) ++ two
-  , wrote-on a d last ((h ++ one) ++ far) two (wrote-on a c d (h ++ one) far (wrote-on a b c h one first known.low.ensures.value) third) known.low-2.ensures.value
-  , pair-speaks (rows_now known.args.literals.now.codes) (rows_now known.args.distances.now.codes) known.args.token.now size.0 back.0 h one far two known.if-back-eq0.is means far-means
-      known.bucket-symbol.ensures.step known.bucket-symbol-2.ensures.step )
+  , subst (Wrote known.args.self.old known.args.self.new) fields known.low.ensures.value
+  , pair-speaks literals distances known.args.token.now size.0 back-size.0 h one far two known.if-back-eq0.is lit dist known.bucket-symbol.ensures.step known.bucket-symbol-2.ensures.step )
 
 pub deflate-impl-Writer-token-returns-clause-longer : needs.deflate-impl-Writer-token-returns-clause-longer-goal {𝓁}
 deflate-impl-Writer-token-returns-clause-longer known =
-  let a = known.args.self.old in let b = known.borrow-symbol-2.new in let c = known.borrow-low.new in let d = known.borrow-symbol-3.new in let last = known.args.self.new in
-  let size = known.bucket-symbol.result in let back = known.bucket-symbol-2.result in
-  longer-on a b last (symbol-longer known.args.literals.now (size.0 + 257) a b (known.symbol-2.ensures.good known.if-not-symbol.is))
-    (longer-on b c last (wrote-longer b c (bits_in size.2 size.1) known.low.ensures.value)
-      (longer-on c d last (symbol-longer known.args.distances.now back.0 c d (known.symbol-3.ensures.good known.if-not-symbol-2.is)) (wrote-longer d last (bits_in back.2 back.1) known.low-2.ensures.value)))
+  wrote-longer known.args.self.old known.args.self.new (bits_in (known.front.result + known.tail.result) known.join_fields-both.result) known.low.ensures.value
 
 -- ---- All tokens of a block
 

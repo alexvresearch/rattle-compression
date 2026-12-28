@@ -1,6 +1,6 @@
 # Searching for DEFLATE matches
 
-[Latest comparison · Allocating the DEFLATE token buffer](workload-token-buffer.md)
+[Latest comparison · Level-six DEFLATE encoding](workload-emission.md)
 
 The [match loop](../compression_codecs/src/matches.rt) gets the next
 link after checking the current distance and before comparing bytes.

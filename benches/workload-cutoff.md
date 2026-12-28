@@ -1,6 +1,6 @@
 # Checking the last usable four-byte DEFLATE key
 
-[Latest comparison · Allocating the DEFLATE token buffer](workload-token-buffer.md)
+[Latest comparison · Level-six DEFLATE encoding](workload-emission.md)
 
 The [match finder](../compression_codecs/src/matches.rt) records a
 position only if four bytes remain. It now compares the position

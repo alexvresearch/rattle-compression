@@ -2,6 +2,11 @@
 
 ## Unreleased on main
 
+- Write each DEFLATE match in one pass using a 64-bit accumulator.
+  Skip history positions with fewer than four bytes remaining.
+  The [gateway benchmark](benches/workload-emission.md) and 306 additional checks
+  produced identical archives before and after the change.
+
 - Reserve space for DEFLATE tokens once per block, capped at 32,768
   entries and at the number of remaining input bytes. This can reserve
   extra space up front for highly compressible input.

@@ -57,7 +57,7 @@ bytes-bits (suc count) n =
 
 -- ---- Loading more
 
-grown : (word left more count : ℕ) → word < 2 ^ left → left + count ≤ 64 → more < 2 ^ count
+pub grown : (word left more count : ℕ) → word < 2 ^ left → left + count ≤ 64 → more < 2 ^ count
   → (more * 2 ^ left % 2 ^ 64 ≡ more * 2 ^ left) × (word + more * 2 ^ left < 2 ^ (left + count)) × (word + more * 2 ^ left < 2 ^ 64)
     × (bits_in (left + count) (word + more * 2 ^ left) ≡ bits_in left word ++ bits_in count more)
 grown word left more count small few less =

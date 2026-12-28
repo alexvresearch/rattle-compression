@@ -1,5 +1,7 @@
 # Allocating the DEFLATE token buffer
 
+[Latest comparison · Level-six DEFLATE encoding](workload-emission.md)
+
 The [DEFLATE encoder](../compression_codecs/src/deflate.rt) reserves
 space for up to 32,768 tokens when it starts a block. Each token
 consumes at least one input byte, so the remaining input length can

@@ -175,7 +175,7 @@ deflate-bucket = record {
 
 abbrev pub deflate-impl-Writer-low : goal.deflate-impl-Writer-low-given {0}
 deflate-impl-Writer-low = record {
-  loop-left = λ now. (now.all < 2 ^ now.left) × (now.left < 24) × ((more : List ℕ) × (now.self.old.«data» ≡ now.args.self.old.«data» ++ more)
+  loop-left = λ now. (now.all < 2 ^ now.left) × (now.left < 64) × ((more : List ℕ) × (now.self.old.«data» ≡ now.args.self.old.«data» ++ more)
     × (specs.all_bits more ++ specs.bits_in now.left now.all ≡ specs.bits_in now.args.self.old.used now.args.self.old.word ++ specs.bits_in now.width now.value));
   loop-left-measure = λ now. now.left;
 }

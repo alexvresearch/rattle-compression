@@ -1,6 +1,6 @@
 # Reusing the DEFLATE search key
 
-[Latest comparison · Allocating the DEFLATE token buffer](workload-token-buffer.md)
+[Latest comparison · Level-six DEFLATE encoding](workload-emission.md)
 
 The [encoder](../compression_codecs/src/matches.rt) used to read the
 same four bytes for every candidate in a chain. A longer match must

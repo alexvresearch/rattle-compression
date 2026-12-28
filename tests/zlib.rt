@@ -134,6 +134,16 @@ fn code_boundaries() {
     history[..14].copy_from_slice(b"abcdefghijklmn");
     assert_eq!(raw::encode_with(&history, b"!abcdefghijklmn", 6), &[83, 68, 77, 100, 0]);
 
+    // Four nine-bit literals leave seven pending bits after the header.
+    // The 257-byte match at distance 32768 adds 8 + 5 + 5 + 13 bits.
+    let mut history = vec![0u8; 32768];
+    history[4..8].copy_from_slice(b"abcd");
+    let mut input = vec![144u8, 145, 146, 147];
+    input.extend_from_slice(&history[4..261]);
+    let stream = raw::encode_with(&history, &input, 6);
+    assert_eq!(stream, &[155, 48, 113, 210, 228, 17, 127, 255, 63, 0]);
+    assert_eq!(raw::decode_with(&history, &stream, input.len()).as_deref(), Some(&input[..]));
+
     for back in [255usize, 256, 257, 384, 385, 512, 513, 16384, 16385, 32768] {
         let mut history = vec![0u8; back];
         history[..4].copy_from_slice(b"abcd");
