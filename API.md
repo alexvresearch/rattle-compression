@@ -32,7 +32,7 @@ except where noted below.
 - `lz4::decode_frame` and `lz4::decode_frame_within` read exactly one frame.
   Both return `None` for concatenated frames or any other trailing bytes.
 - `lz4` and `zstd` don't read files that need a dictionary.
-- `zstd` refuses files with a window above 512 MiB.
+- `zstd` caps explicit window descriptors at 512 MiB. For single-segment frames the window is the content size, bounded by the output limit in the aggregate readers.
 - Only the last 32 KiB of a `zlib` or `raw` dictionary are of use. Reading needs the same one.
 
 ## GZIP member metadata (unreleased on main)
@@ -117,6 +117,31 @@ header, arbitrary trailing bytes or excess output rejects the entire input.
 
 See [two log batches separated by metadata](examples/lz4_frames.rt).
 Use `decode_frame_within` to require exactly one frame.
+
+## Reading one Zstandard frame (unreleased on main)
+
+`zstd::decode_frame(input, limit, window_limit)` returns `Option<zstd::Frame>`.
+Both limits are in bytes. Each successful read consumes exactly one complete
+frame and leaves `rest` pointing to the following input.
+
+- A data frame returns its decoded `data` and `skipped == None`, even for
+  empty content. Decoding starts with fresh history, checks any declared
+  content size and verifies the optional checksum before returning data.
+- A skippable frame returns empty `data` and `skipped == Some((id, payload))`.
+  The ID is 0 through 15. The payload borrows the input and consumes no
+  output budget. The whole payload must be present.
+
+A data frame must fit `limit`. Its window must fit both `window_limit`
+and 512 MiB, including the content size used for a single-segment window.
+A small output can still require a larger advertised window. These limits
+do not cap input length or all memory used.
+
+Missing, incomplete, unsupported, damaged and over-budget frames return
+`None`. Keep the input if you plan to retry. This API needs a complete
+frame in memory. For a stream of frames, pass the suffix on and subtract
+each output length as in [the batch reader](examples/zstd_reader.rt).
+Earlier batches can succeed even when a later checksum fails. The aggregate
+readers still check the entire sequence and require at least one data frame.
 
 ## Zstandard content checksums (unreleased on main)
 

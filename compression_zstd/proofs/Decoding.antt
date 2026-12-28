@@ -3,7 +3,7 @@ mod Decoding {𝓁} ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.compression_zstd.crate.needs use decode-decode_within-loop-source-preserved-goal, decode-blocks-returns-in_err-block-clause-exact-goal, decode-blocks-returns-then-block-clause-exact-goal, decode-blocks-loop-source-preserved-goal, sequences-grow-returns-clause-grown-goal, sequences-sequences-loop-left-preserved-goal, decode-block-returns-then-kind-eq1-clause-exact-goal
+from Rattle.compression_zstd.crate.needs use decode-magic-returns-clause-progress-goal, decode-decode_within-loop-source-preserved-goal, decode-blocks-returns-in_err-block-clause-exact-goal, decode-blocks-returns-then-block-clause-exact-goal, decode-blocks-loop-source-preserved-goal, sequences-grow-returns-clause-grown-goal, sequences-sequences-loop-left-preserved-goal, decode-block-returns-then-kind-eq1-clause-exact-goal
 from Rattle.compression_zstd.crate.proofs.Listing use copied-long, take-past
 from Rattle.compression_zstd.specs use frame_in, frames_in, taken, Chunk, Coding, Past, Recent, Rest, Step, Turn, byte_in, chunk_in, chunk_with, chunks_in, coding_now, grown_by, number_in, on_some, past_now, step_in, steps_from, turn_after
 from Rattle.core.specs.Numbers.Bits use of_little_endian
@@ -234,3 +234,9 @@ decode-decode_within-loop-source-preserved known =
               ∙ ap (λ it. on_some it (λ it. frames_in less it.1 found out limit)) passed
               ∙ (λ i. frames_in less (sym way.source-rest-is i).now (sym way.found-is i) (sym way.out-is i) limit) ) )
     ]
+
+pub decode-magic-returns-clause-progress : decode-magic-returns-clause-progress-goal {𝓁}
+decode-magic-returns-clause-progress known it is =
+  let text = known.args.source.old.rest.now in let rest = known.args.source.new.rest.now in
+  let step : number_in 4 text ≡ some (it, rest) = grind auto in
+  number-shorter 4 text (it, rest) omega step

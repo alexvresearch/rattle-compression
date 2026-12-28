@@ -60,10 +60,22 @@ abbrev pub checked : Header → (start : ℕ) → (out text : List ℕ) → Opti
 checked (_, sized, end, summed) start out text = cond (sized && cond (eqb (length out) end) false true) none
   (cond summed (on_some (number_in 4 text) (λ sum. cond (eqb sum.0 (xxh64_low (drop start out))) (some (out, sum.1)) none)) (some (out, text)))
 
+abbrev pub payload_in : List ℕ → (out : List ℕ) → Header → Option (List ℕ × List ℕ)
+payload_in text out head = on_some (chunks_in (length text) text fresh out (length out) head.0 head.2)
+  (λ body. checked head (length out) body.0 body.1)
+
 -- The output with this frame's content, and what follows the frame.
 abbrev pub frame_in : List ℕ → (out : List ℕ) → (expected : ℕ) → Option (List ℕ × List ℕ)
-frame_in text out expected = on_some (header_in text (length out) expected) (λ header.
-  on_some (chunks_in (length header.1) header.1 fresh out (length out) header.0.0 header.0.2) (λ body. checked header.0 (length out) body.0 body.1))
+frame_in text out expected = on_some (header_in text (length out) expected) (λ header. payload_in header.1 out header.0)
+
+-- One frame with fresh history. A skip returns its ID and payload in place.
+abbrev pub one_frame : List ℕ → (limit window : ℕ) → Option (List ℕ × Option (ℕ × List ℕ) × List ℕ)
+one_frame text limit window = on_some (number_in 4 text) (λ magic.
+  cond (eqb magic.0 4247762216)
+    (on_some (header_in magic.1 0 limit) (λ head. cond (ltb (min window 536870912) head.0.0) none
+      (on_some (payload_in head.1 [] head.0) (λ body. some (body.0, none, body.1)))))
+    (cond (eqb (magic.0 / 16) 25481893) (on_some (number_in 4 magic.1) (λ size.
+      on_some (taken size.0 size.1) (λ it. some ([], some (magic.0 % 16, it.0), it.1)))) none))
 
 -- Frames in a row. Those to skip have a size and any content.
 abbrev pub frames_in : (steps : ℕ) → List ℕ → (found : Bool) → (out : List ℕ) → (limit : ℕ) → Option (List ℕ)

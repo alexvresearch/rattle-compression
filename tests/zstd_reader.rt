@@ -1,0 +1,58 @@
+use compression::zstd;
+
+fn main() {
+    let packed = zstd::encode_with_checksum(b"hello");
+    let mut sequence = vec![95u8, 42, 77, 24, 3, 0, 0, 0, 97, 98, 99];
+    sequence.extend_from_slice(&packed);
+    let skip = zstd::decode_frame(&sequence, 0, 0).unwrap();
+    assert_eq!(skip.skipped, Some((15, &b"abc"[..])));
+    assert!(skip.data.is_empty());
+    assert_eq!(skip.rest, packed.as_slice());
+    let frame = zstd::decode_frame(skip.rest, 5, 5).unwrap();
+    assert_eq!(frame.skipped, None);
+    assert_eq!(frame.data, b"hello".to_vec());
+    assert!(frame.rest.is_empty());
+    assert!(zstd::decode_frame(skip.rest, 4, 5).is_none());
+    assert!(zstd::decode_frame(skip.rest, 5, 4).is_none());
+    for cut in 0..packed.len() {
+        assert!(zstd::decode_frame(&packed[..cut], 5, 5).is_none());
+    }
+    for cut in 0..11 {
+        assert!(zstd::decode_frame(&sequence[..cut], 0, 0).is_none());
+    }
+    assert!(zstd::decode_within(&sequence[..11], 0).is_none());
+    for id in 0u8..16 {
+        let empty = [80 + id, 42, 77, 24, 0, 0, 0, 0, 9];
+        let record = zstd::decode_frame(&empty, 0, 0).unwrap();
+        assert_eq!(record.skipped, Some((id as usize, &b""[..])));
+        assert_eq!(record.rest, &[9][..]);
+    }
+    assert!(zstd::decode_frame(&[96, 42, 77, 24, 0, 0, 0, 0], 0, 0).is_none());
+    assert!(zstd::decode_frame(&[80, 42, 77, 24, 255, 255, 255, 255], 0, 0).is_none());
+    let empty = zstd::encode_with_checksum(b"");
+    let record = zstd::decode_frame(&empty, 0, 0).unwrap();
+    assert!(record.data.is_empty());
+    assert!(record.skipped.is_none());
+    assert!(record.rest.is_empty());
+
+    // RLE, no declared size. The descriptor advertises a 1 KiB window.
+    let mut run = [40u8, 181, 47, 253, 0, 0, 51, 0, 0, b'z'];
+    assert!(zstd::decode_frame(&run, 5, 1024).is_none());
+    assert!(zstd::decode_frame(&run, 6, 1023).is_none());
+    assert_eq!(zstd::decode_frame(&run, 6, 1024).unwrap().data, vec![b'z'; 6]);
+    run[5] = 152;
+    assert!(zstd::decode_frame(&run, 6, 536870912).is_some());
+    run[5] = 153;
+    assert!(zstd::decode_frame(&run, 6, usize::MAX).is_none());
+
+    let mut damaged = packed.clone();
+    let last = damaged.len() - 1;
+    damaged[last] ^= 1;
+    sequence.extend_from_slice(&damaged);
+    let metadata = zstd::decode_frame(&sequence, 0, 0).unwrap();
+    let one = zstd::decode_frame(metadata.rest, 5, 5).unwrap();
+    assert_eq!(one.rest, damaged.as_slice());
+    assert!(zstd::decode_frame(one.rest, 5, 5).is_none());
+    assert!(zstd::decode_within(&sequence, 10).is_none());
+    println!("ok Zstandard frame limits, skippable IDs, suffixes and checksum failures");
+}

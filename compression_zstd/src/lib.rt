@@ -15,7 +15,7 @@ mod out;
 mod search;
 mod sequences;
 
-pub use decode::{decode, decode_within};
+pub use decode::{Frame, decode, decode_frame, decode_within};
 pub use encode::{encode, encode_at, encode_at_with_checksum, encode_with_checksum};
 
 const MAGIC: usize = 0xfd2f_b528;

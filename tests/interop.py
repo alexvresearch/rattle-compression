@@ -171,6 +171,29 @@ fn main() {
     assert!(gzip::decode_member(damaged, original.len()).is_none());
     assert!(gzip::decode_within(&archive, original.len()).is_none());
 """
+    # An unknown-size multi-block frame, a skippable record and a second checksum.
+    first = subprocess.check_output(["zstd", "-q", "-c", "--check"], input=DATA[:131073])
+    second = subprocess.check_output(["zstd", "-q", "-c", "--check"], input=DATA[131073:])
+    stream = first + struct.pack("<II", 0x184D2A59, 3) + b"log" + second
+    if subprocess.check_output(["zstd", "-q", "-d", "-c"], input=stream) != DATA:
+        raise ValueError("Zstandard reference rejected the sequence")
+    source += f"""
+    let mut records = {list(stream)};
+    let cap = 512 * 1024 * 1024;
+    assert!(zstd::decode_frame(&records, 131072, cap).is_none());
+    let batch = zstd::decode_frame(&records, 131073, cap).unwrap();
+    assert_eq!(batch.data.as_slice(), &original[..131073]);
+    assert_eq!(batch.rest, &records[{len(first)}..]);
+    let note = zstd::decode_frame(batch.rest, 0, 0).unwrap();
+    assert_eq!(note.skipped, Some((9, &b"log"[..])));
+    assert_eq!(note.rest, &records[{len(first) + 11}..]);
+    let end = zstd::decode_frame(note.rest, original.len() - batch.data.len(), cap).unwrap();
+    assert_eq!(end.data.as_slice(), &original[131073..]);
+    assert!(end.rest.is_empty());
+    records[{len(stream) - 1}] ^= 1;
+    assert!(zstd::decode_frame(&records[{len(first) + 11}..], original.len(), cap).is_none());
+    assert!(zstd::decode_within(&records, original.len()).is_none());
+"""
     # Separate linked blocks, checksums and a metadata record. Split in
     # the middle of a row so swapping frames cannot preserve the output.
     left = subprocess.check_output(["lz4", "-q", "-c", "-B4", "-BD", "-BX"], input=DATA[:90001])

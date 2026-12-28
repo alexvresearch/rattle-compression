@@ -1,0 +1,27 @@
+use compression::zstd;
+
+// Consume complete batches from an archive, limiting the total decoded
+// bytes and the window of each frame separately.
+fn process(mut rest: &[u8], mut remaining: usize) -> Option<usize> {
+    let mut batches = 0usize;
+    while !rest.is_empty() {
+        let frame = zstd::decode_frame(rest, remaining, 8 * 1024 * 1024)?;
+        if let Some((id, payload)) = frame.skipped {
+            println!("Metadata {id} has {} bytes", payload.len());
+        } else {
+            remaining -= frame.data.len();
+            batches += 1;
+            println!("Batch {batches} has {} bytes", frame.data.len());
+        }
+        rest = frame.rest;
+    }
+    Some(batches)
+}
+
+fn main() {
+    let mut stream = zstd::encode_with_checksum(b"Oslo,18\n");
+    stream.extend_from_slice(&[81, 42, 77, 24, 3, 0, 0, 0, 108, 111, 103]);
+    stream.extend_from_slice(&zstd::encode_with_checksum(b"Lima,21\n"));
+    assert_eq!(process(&stream, 16), Some(2));
+    assert!(process(&stream, 15).is_none());
+}

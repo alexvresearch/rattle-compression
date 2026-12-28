@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- [Read one Zstandard frame](API.md#reading-one-zstandard-frame-unreleased-on-main)
+  with output and window limits. Keep the unread suffix and borrow skippable payloads.
+
 - [Read one GZIP member](API.md#reading-one-gzip-member-unreleased-on-main) under an output limit and keep the unread suffix.
 - Write [GZIP members with names, timestamps and comments](API.md#gzip-member-metadata-unreleased-on-main).
   Set a byte limit for the optional text fields. Existing writers retain
