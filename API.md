@@ -44,6 +44,34 @@ order. Both readers check the value when present and return `None` for a
 missing or incorrect trailer on a flagged frame. The original `encode` and
 `encode_at` still omit the checksum. See the [working example](examples/zstd_checksum.rt).
 
+## Incremental framed Snappy reads
+
+On main, use `snappy_frames::Reader::new(total_limit)` to track the stream identifier
+and a cumulative decoded byte limit. Feed `reader.read(input, capacity)` the unread
+bytes starting at the next chunk. It returns `Result<(Vec<u8>, &[u8]), ReadError>`.
+On success process the decoded bytes and keep the borrowed suffix. A successful
+read always consumes one chunk, including when an identifier or skippable chunk
+produces no bytes. A repeated identifier leaves the cumulative limit in force.
+
+Every error leaves the reader unchanged. Keep the entire input on a retry.
+Checks occur in the order shown.
+
+| `snappy_frames::ReadError` | Meaning and next step |
+| --- | --- |
+| `NeedInput` | The four-byte header or its declared body is incomplete. Append more bytes and retry. |
+| `InvalidChunk` | The complete chunk failed the identifier, kind, payload, format size or checksum check. Reject it. |
+| `TotalLimit(size)` | The checked chunk would exceed `reader.remaining()`. Stop. |
+| `NeedOutput(size)` | The checked chunk fits the stream budget. Retry with capacity of at least `size` bytes. |
+
+Both size fields give the full decoded chunk length. The reader may decode up to
+65,536 bytes to verify a checksum even when capacity is zero. Capacity limits the
+output returned by a call. Bound the pending input separately, since a declared
+body can use the full 24-bit length field.
+
+At end of input, require an empty pending buffer and
+`!reader.needs_identifier()`. To read another independent stream, create a new
+reader. See [the example with split input](examples/snappy_reader.rt).
+
 ## Reading framed Snappy one chunk at a time
 
 On main, `snappy_frames::decode_chunk(input, first, limit)` returns

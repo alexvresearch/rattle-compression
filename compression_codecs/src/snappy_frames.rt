@@ -7,8 +7,9 @@ use crate::cursor::Cursor;
 use crate::snappy;
 
 ghost { from Prim.Native.Nat use min, ◌+◌, ◌≤◌, ◌<◌ };
-ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from RattleGenerated.Prelude use None, Some, Ok, Err };
 ghost { from native.List use length };
+ghost { from std.Bool use true };
 ghost { from std.List use ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
@@ -78,6 +79,74 @@ pub fn decode_chunk<'a>(input: &'a [u8], first: bool, limit: usize) -> Option<(V
     let mut out = Vec::new();
     add(&mut out, kind, body, limit.min(65536))?;
     Some((out, cursor.rest))
+}
+
+/// No input or budget is consumed on an error.
+#[derive(Clone, Copy)]
+pub enum ReadError {
+    /// Supply the same prefix with more bytes.
+    NeedInput,
+    /// A complete chunk failed its format or checksum check.
+    InvalidChunk,
+    /// The checked chunk needs this many output bytes in this call.
+    NeedOutput(usize),
+    /// The checked chunk needs more than the remaining stream budget.
+    TotalLimit(usize),
+}
+
+/// Incremental framed Snappy reader. The caller retains incomplete input.
+#[derive(Drop)]
+pub struct Reader {
+    first: bool,
+    remaining: usize,
+}
+
+impl Reader {
+    /// Require a stream identifier and cap total decoded bytes.
+    pub fn new(limit: usize) -> Self
+        ensures { (result.first ≡ true) × (result.remaining ≡ limit) }
+    {
+        Self { first: true, remaining: limit }
+    }
+
+    /// True until a stream identifier has been accepted.
+    pub fn needs_identifier(&self) -> bool
+        ensures { result ≡ self.now.first }
+    {
+        self.first
+    }
+
+    /// Unspent decoded bytes across all successful reads.
+    pub fn remaining(&self) -> usize
+        ensures { result ≡ self.now.remaining }
+    {
+        self.remaining
+    }
+
+    /// Validate one chunk before checking the total and per-call output limits.
+    /// On success return its bytes and the unconsumed suffix of this input.
+    pub fn read<'a>(&mut self, input: &'a [u8], capacity: usize) -> Result<(Vec<u8>, &'a [u8]), ReadError>
+        ensures {
+            elim result [
+                Ok it ↦ specs.AcceptedChunk self.old self.new input.now capacity it.0 it.1.now
+              | Err error ↦ (self.new ≡ self.old) × specs.StoppedChunk self.old input.now capacity error
+            ]
+        }
+    {
+        let Some((bytes, rest)) = decode_chunk(input, self.first, 65536) else {
+            let mut cursor = Cursor { rest: input };
+            return match chunk(&mut cursor) {
+                None => Err(ReadError::NeedInput),
+                Some(_) => Err(ReadError::InvalidChunk),
+            };
+        };
+        let size = bytes.len();
+        if size > self.remaining { return Err(ReadError::TotalLimit(size)); }
+        if size > capacity { return Err(ReadError::NeedOutput(size)); }
+        self.remaining -= size;
+        self.first = false;
+        Ok((bytes, rest))
+    }
 }
 
 /// The bytes, if there are at most `limit` and every checksum is right.

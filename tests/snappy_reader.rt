@@ -1,0 +1,53 @@
+use compression::snappy_frames::{encode, Reader, ReadError};
+
+fn main() {
+    let stream = encode(b"Oslo\n");
+    let mut reader = Reader::new(5);
+    for cut in 0..10 {
+        let Err(ReadError::NeedInput) = reader.read(&stream[..cut], 0) else { panic!(); };
+        assert_eq!(reader.remaining(), 5);
+        assert!(reader.needs_identifier());
+    }
+    let Err(ReadError::InvalidChunk) = reader.read(&stream[10..], 0) else { panic!(); };
+    assert!(reader.needs_identifier());
+    let Ok((start, body)) = reader.read(&stream, 0) else { panic!(); };
+    assert!(start.is_empty());
+    assert_eq!(body, &stream[10..]);
+    assert!(!reader.needs_identifier());
+    for cut in 0..body.len() {
+        let Err(ReadError::NeedInput) = reader.read(&body[..cut], 0) else { panic!(); };
+    }
+    let mut bad = body.to_vec();
+    bad[4] ^= 1;
+    let Err(ReadError::InvalidChunk) = reader.read(&bad, 0) else { panic!(); };
+    let Err(ReadError::InvalidChunk) = reader.read(&[2, 0, 0, 0], 0) else { panic!(); };
+    for cap in 0..5 {
+        let Err(ReadError::NeedOutput(n)) = reader.read(body, cap) else { panic!(); };
+        assert_eq!(n, 5);
+        assert_eq!(reader.remaining(), 5);
+    }
+    let Ok((part, rest)) = reader.read(body, 5) else { panic!(); };
+    assert_eq!(part, b"Oslo\n".to_vec());
+    assert!(rest.is_empty());
+    assert_eq!(reader.remaining(), 0);
+
+    // Identifiers and skipped chunks can still advance, without resetting the limit.
+    let Ok((_, tail)) = reader.read(&stream, 0) else { panic!(); };
+    let Ok((_, skip)) = reader.read(&[128, 1, 0, 0, 42, 7], 0) else { panic!(); };
+    assert_eq!(skip, &[7][..]);
+    let Err(ReadError::TotalLimit(n)) = reader.read(tail, 0) else { panic!(); };
+    assert_eq!(n, 5);
+    let Err(ReadError::InvalidChunk) = reader.read(&bad, 0) else { panic!(); };
+    assert_eq!(reader.remaining(), 0);
+
+    // A short final chunk exceeds the cumulative limit by one byte.
+    let frame = encode(&vec![42; 65539]);
+    let mut capped = Reader::new(65538);
+    let Ok((_, first)) = capped.read(&frame, 0) else { panic!(); };
+    let Ok((block, last)) = capped.read(first, 65536) else { panic!(); };
+    assert_eq!(block.len(), 65536);
+    let Err(ReadError::TotalLimit(n)) = capped.read(last, 3) else { panic!(); };
+    assert_eq!(n, 3);
+    assert_eq!(capped.remaining(), 2);
+    println!("ok framed Snappy incremental input, retry and cumulative limits");
+}

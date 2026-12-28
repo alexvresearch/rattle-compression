@@ -159,7 +159,18 @@ fn main() {
     chunk = bytes([0, len(body), 0, 0]) + body
     source += f"""
     let fixture = {list(chunk + b'next')};
+    let mut reader = snappy_frames::Reader::new(10);
+    let Ok(_) = reader.read(&[255, 6, 0, 0, 115, 78, 97, 80, 112, 89], 0) else {{ panic!(); }};
+    for cut in 0..{len(chunk)} {{
+        let Err(snappy_frames::ReadError::NeedInput) = reader.read(&fixture[..cut], 10) else {{ panic!(); }};
+    }}
+    let Err(snappy_frames::ReadError::NeedOutput(n)) = reader.read(&fixture, 9) else {{ panic!(); }};
+    assert_eq!(n, 10);
+    let Ok((block, tail)) = reader.read(&fixture, 10) else {{ panic!(); }};
+    assert_eq!(reader.remaining(), 0);
     let (part, suffix) = snappy_frames::decode_chunk(&fixture, false, 10).unwrap();
+    assert_eq!(block, part);
+    assert_eq!(tail, suffix);
     assert_eq!(part, b"AAAAAAAAAA".to_vec());
     assert_eq!(suffix, &fixture[{len(chunk)}..]);
 """

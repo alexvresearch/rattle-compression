@@ -1,9 +1,10 @@
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌^◌, ◌≤◌, ◌<◌
 from Rattle.compression_codecs.specs.Gzip use crc32c
 from Rattle.compression_codecs.specs.Snappy use byte_in, number_in, on_some, size_in, snappy_out, taken
+from Rattle.compression_codecs.types use snappy_frames-Reader, snappy_frames-ReadError
 from native.Bool use eqb, leb, ltb
 from native.List use get_or, length
-from std.Bool use Bool, cond, ◌&&◌
+from std.Bool use Bool, cond, true, false, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -37,6 +38,26 @@ unfoldable pub read_chunk : Bool → ℕ → List ℕ → Option (List ℕ × Li
 read_chunk first limit text = on_some (chunk_in text) (λ it.
   cond (first && ltb it.0.0 255) none
     (on_some (chunk_step (min limit 65536) [] it.0.0 it.0.1) (λ out. some (out, it.1))))
+
+-- A complete chunk is checked before applying either caller limit.
+abbrev pub AcceptedChunk : snappy_frames-Reader → snappy_frames-Reader → List ℕ → ℕ → List ℕ → List ℕ → Type 0
+AcceptedChunk old new text capacity bytes rest =
+  (read_chunk old.first 65536 text ≡ some (bytes, rest)) × (length rest < length text)
+  × (length bytes ≤ 65536) × (length bytes ≤ old.remaining) × (length bytes ≤ capacity)
+  × (new.first ≡ false) × (new.remaining + length bytes ≡ old.remaining)
+
+abbrev pub checked_size : snappy_frames-Reader → List ℕ → Option ℕ
+checked_size old text = on_some (read_chunk old.first 65536 text) (λ it. some (length it.0))
+
+abbrev pub StoppedChunk : snappy_frames-Reader → List ℕ → ℕ → snappy_frames-ReadError → Type 0
+StoppedChunk old text _ snappy_frames-ReadError.NeedInput =
+  (chunk_in text ≡ none) × (read_chunk old.first 65536 text ≡ none)
+StoppedChunk old text _ snappy_frames-ReadError.InvalidChunk =
+  (on_some (chunk_in text) (λ _. some true) ≡ some true) × (read_chunk old.first 65536 text ≡ none)
+StoppedChunk old text _ (snappy_frames-ReadError.TotalLimit n) =
+  (checked_size old text ≡ some n) × (old.remaining < n)
+StoppedChunk old text capacity (snappy_frames-ReadError.NeedOutput n) =
+  (checked_size old text ≡ some n) × (n ≤ old.remaining) × (capacity < n)
 
 abbrev pub chunks_from : (steps limit : ℕ) → (out text : List ℕ) → Option (List ℕ)
 chunks_from _ _ out [] = some out

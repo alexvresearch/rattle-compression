@@ -1,0 +1,32 @@
+use compression::snappy_frames::{encode, Reader, ReadError};
+
+fn main() {
+    let input = b"sensor,23\n".repeat(10000);
+    let frame = encode(&input);
+    let mut reader = Reader::new(input.len());
+    let mut pending = Vec::new();
+    let mut capacity = 4096;
+    let mut output = Vec::new();
+    // A transport can split any header, checksum or payload.
+    let mut at = 0usize;
+    while at < frame.len() {
+        let end = (at + 127).min(frame.len());
+        pending.extend_from_slice(&frame[at..end]);
+        at = end;
+        while !pending.is_empty() {
+            match reader.read(&pending, capacity) {
+                Ok((bytes, rest)) => {
+                    output.extend_from_slice(&bytes);
+                    pending = rest.to_vec();
+                }
+                Err(ReadError::NeedInput) => break,
+                Err(ReadError::NeedOutput(size)) => { capacity = size; }
+                Err(_) => panic!(),
+            }
+        }
+    }
+    // At EOF, reject a missing identifier or an unfinished chunk.
+    assert!(!reader.needs_identifier() && pending.is_empty());
+    assert_eq!(reader.remaining(), 0);
+    assert_eq!(output, input);
+}

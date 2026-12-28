@@ -2,6 +2,10 @@
 
 ## Unreleased on main
 
+- Retry [framed Snappy reads](API.md#incremental-framed-snappy-reads) after
+  supplying more input or output capacity. The reader checks each chunk and
+  tracks the total decoded byte limit across calls.
+
 - Read [one framed Snappy chunk](API.md#reading-framed-snappy-one-chunk-at-a-time)
   with a decoded size limit and keep the unread suffix for the next call.
 
