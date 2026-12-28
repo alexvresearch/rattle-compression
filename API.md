@@ -29,6 +29,8 @@ and can't fail, except as noted for Snappy.
 
 - A Snappy block holds less than 4 GiB. `snappy::encode` returns no bytes for more. `snappy_frames` has no such limit.
 - Readers of `gzip` and `zstd` accept several members or frames in a row and join them.
+- `lz4::decode_frame` and `lz4::decode_frame_within` read exactly one frame.
+  Both return `None` for concatenated frames or any other trailing bytes.
 - `lz4` and `zstd` don't read files that need a dictionary.
 - `zstd` refuses files with a window above 512 MiB.
 - Only the last 32 KiB of a `zlib` or `raw` dictionary are of use. Reading needs the same one.
