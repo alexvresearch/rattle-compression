@@ -7,7 +7,7 @@ from Rattle.compression_codecs.crate.proofs.Finding {𝓁} use four-back
 from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use joined, no-more, take-all
 from Rattle.compression_codecs.crate.proofs.Snappy {𝓁} use held, never, number-less, taken-front, taken-less
 from Rattle.compression_codecs.specs.Deflate use added
-from Rattle.compression_codecs.specs.Frames use Chunk, chunk_in, chunk_step, chunks_from, content, masked, named, snappy_frames
+from Rattle.compression_codecs.specs.Frames use Chunk, chunk_in, chunk_step, chunks_from, content, masked, named, read_chunk, snappy_frames
 from Rattle.compression_codecs.specs.Gzip use crc32c, sum
 from Rattle.compression_codecs.specs.Snappy use little, number_in, on_some, size_in, snappy_from, snappy_out, taken
 from Rattle.compression_codecs.specs.Zlib use exactly, room
@@ -110,6 +110,30 @@ chunk-less (byte ∷ text) it is =
   let (body, two, rest) = held (taken size.0 size.1) (λ it. some ((byte, it.0), it.1)) rest in
   let a = number-less 3 text size one in let b = taken-less size.0 size.1 body two in
   let same : body.1 ≡ it.1 = grind only rest in omega (a, b, ap length same)
+
+pub snappy_frames-decode_chunk-returns-in_err-kind-clause-exact : needs.snappy_frames-decode_chunk-returns-in_err-kind-clause-exact-goal {𝓁}
+unfolding read_chunk
+snappy_frames-decode_chunk-returns-in_err-kind-clause-exact known = grind auto
+
+pub snappy_frames-decode_chunk-returns-then-kind-lt255-clause-exact : needs.snappy_frames-decode_chunk-returns-then-kind-lt255-clause-exact-goal {𝓁}
+unfolding read_chunk
+snappy_frames-decode_chunk-returns-then-kind-lt255-clause-exact known = grind auto
+
+pub snappy_frames-decode_chunk-returns-in_err-add-clause-exact : needs.snappy_frames-decode_chunk-returns-in_err-add-clause-exact-goal {𝓁}
+unfolding read_chunk
+snappy_frames-decode_chunk-returns-in_err-add-clause-exact known = grind auto
+
+pub snappy_frames-decode_chunk-returns-clause-exact : needs.snappy_frames-decode_chunk-returns-clause-exact-goal {𝓁}
+unfolding read_chunk
+snappy_frames-decode_chunk-returns-clause-exact known = grind auto
+
+pub snappy_frames-decode_chunk-returns-clause-progress : needs.snappy_frames-decode_chunk-returns-clause-progress-goal {𝓁}
+snappy_frames-decode_chunk-returns-clause-progress known it is =
+  let rest = known.borrow-chunk.new.rest.now in let kind = known.in_ok-kind.field-0.0 in let body = known.in_ok-kind.field-0.1.now in
+  let there : chunk_in known.args.input.now ≡ some ((kind, body), rest) = grind auto in
+  let less = chunk-less known.args.input.now ((kind, body), rest) there in
+  let same : it.1.now ≡ rest = grind only is in
+  omega only (less, ap length same)
 
 -- Any number of steps will do, if it is as large as the number of bytes.
 alike : (a b limit : ℕ) (out text : List ℕ) → length text ≤ a → length text ≤ b → chunks_from a limit out text ≡ chunks_from b limit out text

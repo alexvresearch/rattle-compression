@@ -2,7 +2,7 @@
 
 Import from `compression`. The [guide](docs/README.md) helps to choose a format.
 
-Readers return `Option<Vec<u8>>`. `None` means that the input is damaged, incomplete,
+Whole-buffer readers return `Option<Vec<u8>>`. `None` means that the input is damaged, incomplete,
 too large for the limit, or uses something that isn't supported. Writers return `Vec<u8>`
 and can't fail, except as noted for Snappy.
 
@@ -43,6 +43,25 @@ ends with the low 32 bits of XXH64 of its uncompressed bytes, in little-endian
 order. Both readers check the value when present and return `None` for a
 missing or incorrect trailer on a flagged frame. The original `encode` and
 `encode_at` still omit the checksum. See the [working example](examples/zstd_checksum.rt).
+
+## Reading framed Snappy one chunk at a time
+
+On main, `snappy_frames::decode_chunk(input, first, limit)` returns
+`Option<(Vec<u8>, &[u8])>`. Pass `true` for the first chunk of a stream
+to require its identifier. Pass `false` for subsequent chunks. On success
+the pair holds the decoded bytes and the unread suffix of the input.
+Each call consumes one complete chunk. Identifiers and skippable chunks
+produce an empty vector, so use the suffix to decide whether to continue.
+
+Data chunks must pass their CRC32C check and produce at most the smaller
+of `limit` and 65,536 bytes. For a total limit, subtract each result's
+length from the remaining budget as in [the example](examples/snappy_chunks.rt).
+Only the current chunk is checked. A later chunk can still fail.
+
+`None` covers incomplete chunks, invalid data, unsupported mandatory kinds
+and exceeded limits. The call keeps no state. If more input is expected,
+retain the original bytes and retry with the missing suffix. The limit
+applies to decoded bytes, so bound the input buffer separately.
 
 ## Checksums
 

@@ -151,6 +151,18 @@ fn main() {
     assert_eq!(c, {zlib.crc32(DATA)}u32);
     assert_eq!(s, {crc32c(DATA)}u32);
 """
+    # A literal A followed by a nine-byte copy at distance one.
+    plain = b"A" * 10
+    crc = crc32c(plain)
+    masked = ((crc >> 15 | crc << 17) + 0xa282ead8) & 0xffffffff
+    body = struct.pack("<I", masked) + bytes([10, 0, 65, 34, 1, 0])
+    chunk = bytes([0, len(body), 0, 0]) + body
+    source += f"""
+    let fixture = {list(chunk + b'next')};
+    let (part, suffix) = snappy_frames::decode_chunk(&fixture, false, 10).unwrap();
+    assert_eq!(part, b"AAAAAAAAAA".to_vec());
+    assert_eq!(suffix, &fixture[{len(chunk)}..]);
+"""
     for name, frame in frames.items():
         suffix = "_frame" if name == "lz4" else ""
         variant = {"gzip": "Gzip", "lz4": "Lz4Frame", "zstd": "Zstd"}[name]

@@ -32,6 +32,12 @@ unfoldable pub chunk_step : (limit : ℕ) → (out : List ℕ) → (kind : ℕ) 
 chunk_step limit out kind body = cond (eqb kind 255) (cond (named body) (some out) none) (cond (ltb 127 kind) (some out) (cond (ltb 1 kind) none
   (on_some (number_in 4 body) (λ sum. on_some (content kind sum.1 (min (limit - length out) 65536)) (λ bytes. cond (eqb (masked (crc32c bytes)) sum.0) (some (out ++ bytes)) none)))))
 
+-- A single complete chunk, leaving the following bytes untouched.
+unfoldable pub read_chunk : Bool → ℕ → List ℕ → Option (List ℕ × List ℕ)
+read_chunk first limit text = on_some (chunk_in text) (λ it.
+  cond (first && ltb it.0.0 255) none
+    (on_some (chunk_step (min limit 65536) [] it.0.0 it.0.1) (λ out. some (out, it.1))))
+
 abbrev pub chunks_from : (steps limit : ℕ) → (out text : List ℕ) → Option (List ℕ)
 chunks_from _ _ out [] = some out
 chunks_from zero _ _ (_ ∷ _) = none

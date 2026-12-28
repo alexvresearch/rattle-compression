@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- Read [one framed Snappy chunk](API.md#reading-framed-snappy-one-chunk-at-a-time)
+  with a decoded size limit and keep the unread suffix for the next call.
+
 - Continue CRC32, CRC32C and Adler-32 across chunks with
   [three update functions](API.md#checksums). Each call returns the checksum
   of all bytes seen so far.

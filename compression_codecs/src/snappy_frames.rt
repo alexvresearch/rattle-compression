@@ -6,7 +6,7 @@ use crate::crc::crc32c;
 use crate::cursor::Cursor;
 use crate::snappy;
 
-ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
+ghost { from Prim.Native.Nat use min, ◌+◌, ◌≤◌, ◌<◌ };
 ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from native.List use length };
 ghost { from std.List use ◌++◌ };
@@ -62,6 +62,22 @@ fn add(out: &mut Vec<u8>, kind: u8, body: &[u8], limit: usize) -> Option<()>
     if masked(crc32c(&bytes)) != sum { return None; }
     out.extend_from_slice(&bytes);
     Some(())
+}
+
+/// Read one complete chunk. Set `first` at stream start to require the identifier.
+/// The result holds the checked bytes and the unread suffix. Identifiers and
+/// skippable chunks consume input without producing bytes.
+pub fn decode_chunk<'a>(input: &'a [u8], first: bool, limit: usize) -> Option<(Vec<u8>, &'a [u8])>
+    ensures exact { elim result [ Some it ↦ Some (it.0, it.1.now) | None ↦ None ] ≡ specs.read_chunk first limit input.now }
+    ensures progress { (it : _) → result ≡ Some it → length it.1.now < length input.now }
+    ensures room { (it : _) → result ≡ Some it → length it.0 ≤ min limit 65536 }
+{
+    let mut cursor = Cursor { rest: input };
+    let (kind, body) = chunk(&mut cursor)?;
+    if first && kind < 255 { return None; }
+    let mut out = Vec::new();
+    add(&mut out, kind, body, limit.min(65536))?;
+    Some((out, cursor.rest))
 }
 
 /// The bytes, if there are at most `limit` and every checksum is right.

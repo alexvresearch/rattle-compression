@@ -1,0 +1,18 @@
+use compression::snappy_frames::{decode_chunk, encode};
+
+fn main() {
+    let input = b"sensor,23\n".repeat(10000);
+    let frame = encode(&input);
+    let mut rest = &frame[..];
+    let mut budget = 100000;
+    let mut first = true;
+    loop {
+        let (bytes, next) = decode_chunk(rest, first, budget).unwrap();
+        // Process these bytes before requesting another chunk.
+        budget -= bytes.len();
+        first = false;
+        rest = next;
+        if rest.is_empty() { break; }
+    }
+    assert_eq!(budget, 0);
+}

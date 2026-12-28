@@ -1,4 +1,4 @@
-use compression::{crc::crc32c, snappy, snappy_frames::{decode, decode_within, encode}};
+use compression::{crc::crc32c, snappy, snappy_frames::{decode, decode_chunk, decode_within, encode}};
 
 const START: [u8; 10] = [255, 6, 0, 0, 115, 78, 97, 80, 112, 89];
 
@@ -12,13 +12,31 @@ fn chunk(out: &mut Vec<u8>, kind: u8, body: &[u8], bytes: &[u8]) {
 }
 
 fn main() {
+    assert_eq!(decode_chunk(&START, true, 0), Some((Vec::new(), &START[10..])));
     assert_eq!(encode(b""), START.to_vec());
+    let mut wrong = START;
+    wrong[9] ^= 1;
+    assert!(decode_chunk(&wrong, true, 0).is_none());
+    assert!(decode_chunk(&wrong, false, 0).is_none());
     let mut noise = Vec::new();
     let mut state = 7u32;
     for _ in 0..70_000 { state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); noise.push((state / 0x100_0000) as u8); }
     for len in [0, 1, 5, 65_535, 65_536, 65_537, 70_000] {
         for bytes in [&noise[..len], &b"north,12\n".repeat(8_000)[..len]] {
             let framed = encode(bytes);
+            let mut rest = &framed[..];
+            let mut first = true;
+            let mut at = 0;
+            while !rest.is_empty() {
+                let (part, next) = decode_chunk(rest, first, len - at).unwrap();
+                assert!(next.len() < rest.len());
+                assert!(part.len() <= 65536);
+                assert_eq!(&part[..], &bytes[at..at + part.len()]);
+                at += part.len();
+                rest = next;
+                first = false;
+            }
+            assert_eq!(at, len);
             assert_eq!(decode(&framed, len), Some(bytes.to_vec()));
             assert_eq!(decode_within(&framed, len + 9), Some(bytes.to_vec()));
             assert_eq!(decode(&framed, len + 1), None);
@@ -35,14 +53,39 @@ fn main() {
     assert_eq!(decode_within(&mixed, 100), Some(b"Oslo\nLima\n".to_vec()));
     // Every cut inside a chunk is an error, and so is every changed byte of a checksum.
     let whole = [10, 23, 29, 34, 44, mixed.len()];
+    let mut start = 0;
+    for end in whole {
+        let input = &mixed[start..];
+        for cut in 0..end - start {
+            assert!(decode_chunk(&input[..cut], start == 0, 100).is_none());
+        }
+        let (bytes, rest) = decode_chunk(input, start == 0, 5).unwrap();
+        assert_eq!(rest, &mixed[end..]);
+        if end == 23 || end == mixed.len() {
+            assert!(decode_chunk(input, true, 100).is_none());
+            assert!(decode_chunk(input, false, 4).is_none());
+            assert_eq!(bytes, if end == 23 { b"Oslo\n".to_vec() } else { b"Lima\n".to_vec() });
+        } else {
+            assert!(bytes.is_empty());
+            assert!(decode_chunk(input, start == 0, 0).is_some());
+        }
+        start = end;
+    }
     for end in 0..mixed.len() { assert_eq!(decode_within(&mixed[..end], 100).is_some(), whole.contains(&end)); }
-    for i in 14..18 { let mut bad = mixed.clone(); bad[i] ^= 1; assert_eq!(decode_within(&bad, 100), None); }
+    for i in 14..23 {
+        let mut bad = mixed.clone();
+        bad[i] ^= 1;
+        assert!(decode_chunk(&bad[10..], false, 100).is_none());
+        assert_eq!(decode_within(&bad, 100), None);
+    }
     // A kind that readers may not skip, and a chunk with too many bytes.
     let mut bad = START.to_vec();
     bad.extend_from_slice(&[2, 0, 0, 0]);
+    assert!(decode_chunk(&bad[10..], false, 100).is_none());
     assert_eq!(decode_within(&bad, 100), None);
     let mut bad = START.to_vec();
     chunk(&mut bad, 1, &noise[..65_537], &noise[..65_537]);
+    assert!(decode_chunk(&bad[10..], false, 100_000).is_none());
     assert_eq!(decode_within(&bad, 100_000), None);
     println!("ok framed Snappy, skipped chunks, checksums and limits");
 }
