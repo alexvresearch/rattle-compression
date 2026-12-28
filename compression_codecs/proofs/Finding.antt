@@ -14,7 +14,7 @@ from Rattle.compression_codecs.crate.proofs.Speaking {𝓁} use played-on
 from Rattle.compression_codecs.crate.proofs.Telling {𝓁} use are-all, are-both, are-joined, says-none, says-on
 from Rattle.compression_codecs.crate.proofs.Writing {𝓁} use all-joined, filled, NextBound
 from Rattle.compression_codecs.specs.Deflate use Matches, Says, are_bits, good_token, joins, ordered, play, played, step_of, trimmed_by, trimmed_to
-from Rattle.compression_codecs.specs.Gzip use after_check, after_extra, after_member, after_zero, all_bits, bits_in, blocks_from, bytes_left, crc32, gzip_out, if_on, member_step, on, sum
+from Rattle.compression_codecs.specs.Gzip use after_check, after_extra, after_header, after_member, after_zero, field_bytes, fixed_header, gzip_header, all_bits, bits_in, blocks_from, bytes_left, crc32, gzip_out, if_on, member_step, on, sum
 from Rattle.compression_codecs.specs.Snappy use Read, SameRun, copied, little, number_in, on_some
 from Rattle.compression_codecs.types use deflate-Token, deflate-Writer, matches-Match
 from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
@@ -23,7 +23,7 @@ from RattleGenerated.Prelude use Some
 from native.Bool use eqb, leb, ltb
 from native.List use drop, drop_of_length-le, get_elem?, get_or, length, length-append, replicate, take
 from std.Bool use Bool, cond, false, true, ◌&&◌
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -360,9 +360,6 @@ deflate-packed-returns known =
 pub four-back : (n : ℕ) (rest : List ℕ) → n < 2 ^ 32 → number_in 4 (little_endian 4 n ++ rest) ≡ some (n, rest)
 four-back n rest small = ap (λ it. on_some it (λ it. some (little it.0, it.1))) (taken-front (little_endian 4 n) rest) ∙ ap (λ n. some (n, rest)) (let it : little (little_endian 4 n) ≡ n = omega small in it)
 
-abbrev header : List ℕ
-header = 31 ∷ (139 ∷ (8 ∷ (0 ∷ (0 ∷ (0 ∷ (0 ∷ (0 ∷ (0 ∷ (255 ∷ [])))))))))
-
 four-bytes : (n i byte : ℕ) → get_elem? (little_endian 4 n) i ≡ Some byte → byte < 256
 four-bytes n zero byte is = (let same : n % 256 ≡ byte = grind only is in omega same)
 four-bytes n (suc zero) byte is = (let same : n / 256 % 256 ≡ byte = grind only is in omega same)
@@ -370,11 +367,11 @@ four-bytes n (suc (suc zero)) byte is = (let same : n / 256 / 256 % 256 ≡ byte
 four-bytes n (suc (suc (suc zero))) byte is = (let same : n / 256 / 256 / 256 % 256 ≡ byte = grind only is in omega same)
 four-bytes n (suc (suc (suc (suc _)))) byte is = absurd (grind only is)
 
-member-back : (input more pad : List ℕ) → length pad < 8 → crc32 input < 2 ^ 32
+member-back : (header input more pad : List ℕ) → ((rest : List ℕ) → after_header (header ++ rest) ≡ some rest) → length pad < 8 → crc32 input < 2 ^ 32
   → ((after : List ℕ) → blocks_from (length (all_bits more ++ all_bits after)) (length input) 0 [] (all_bits more ++ all_bits after) ≡ some (input, pad ++ all_bits after))
   → member_step (length input) [] (header ++ (more ++ (little_endian 4 (crc32 input) ++ little_endian 4 (length input % 2 ^ 32)))) ≡ some (input, [])
-member-back input more pad short small reads =
-  ap (λ it. on_some it Second) (ap (λ it. on_some it Known) (taken-front header (more ++ trailer)))
+member-back header input more pad opens-header short small reads =
+  ap (λ it. on_some it Second) (opens-header (more ++ trailer))
     ∙ ap (λ it. on_some (blocks_from (length it) (length input) 0 [] it) Third) (all-joined more trailer) ∙ ap (λ it. on_some it Third) (reads trailer)
     ∙ ap (after_member 0 input) (bytes-after pad trailer short bytes)
     ∙ ap (λ it. on_some it Size) (four-back (crc32 input) (little_endian 4 size) small)
@@ -385,16 +382,10 @@ member-back input more pad short small reads =
     size = length input % 2 ^ 32
     trailer : List ℕ
     trailer = little_endian 4 (crc32 input) ++ little_endian 4 size
-    text : List ℕ
-    text = header ++ (more ++ trailer)
     Third : List ℕ × List ℕ → Read
     Third it = after_member 0 it.0 (bytes_left it.1)
     Second : List ℕ → Read
     Second rest = on_some (blocks_from (length (all_bits rest)) (length input) 0 [] (all_bits rest)) Third
-    Known : List ℕ × List ℕ → Option (List ℕ)
-    Known it = cond (eqb (get_or it.0 0 0) 31 && (eqb (get_or it.0 1 0) 139 && (eqb (get_or it.0 2 0) 8 && ltb (get_or it.0 3 0) 32)))
-      (on_some (if_on (on (get_or it.0 3 0) 4) after_extra it.1) (λ rest. on_some (if_on (on (get_or it.0 3 0) 8) after_zero rest) (λ rest.
-        on_some (if_on (on (get_or it.0 3 0) 16) after_zero rest) (if_on (on (get_or it.0 3 0) 2) (after_check text))))) none
     Fine : ℕ → ℕ × List ℕ → Read
     Fine sum size = cond (eqb sum (crc32 (drop 0 input)) && eqb size.0 ((length input - 0) % 2 ^ 32)) (some (input, size.1)) none
     Size : ℕ × List ℕ → Read
@@ -406,8 +397,9 @@ member-back input more pad short small reads =
     bytes (suc (suc (suc zero))) byte is = four-bytes (crc32 input) 3 byte is
     bytes (suc (suc (suc (suc i)))) byte is = four-bytes size i byte is
 
-pub gzip-encode_at-returns : needs.gzip-encode_at-returns-goal {𝓁}
-gzip-encode_at-returns known =
+pub gzip-build-returns : needs.gzip-build-returns-goal {𝓁}
+gzip-build-returns known =
+  let header = known.args.start in
   let input = known.args.input.now in let limit = length input in let (more, pad, out-is, short, reads) = known.packed-out.ensures.value in
   let sum = little_endian 4 (crc32 input) in let size = little_endian 4 (limit % 2 ^ 32) in
   let small : crc32 input < 2 ^ 32 = subst (λ n. n < 2 ^ 32) known.crc32.ensures.value known.crc32.range in
@@ -416,8 +408,66 @@ gzip-encode_at-returns known =
   let first : known.borrow-extend_from_slice.new ≡ known.packed-out.result ++ known.to_le_bytes.result = grind only (with_exact_clones, known.extend_from_slice.ensures.value) in
   let second : known.borrow-extend_from_slice-2.new ≡ known.borrow-extend_from_slice.new ++ known.to_le_bytes-2.result = grind only (with_exact_clones, known.extend_from_slice-2.ensures.value) in
   let text = header ++ (more ++ (sum ++ size)) in
-  let made : known.packed-out.result ≡ header ++ more = out-is ∙ ap (λ it. it ++ more) known.vec!from_array.ensures.value in
+  let made : known.packed-out.result ≡ header ++ more = out-is in
   let all : known.borrow-extend_from_slice-2.new ≡ text =
         second ∙ (λ i. first i ++ two i) ∙ (λ i. (made i ++ one i) ++ size) ∙ joined (header ++ more) sum size ∙ joined header more (sum ++ size) in
-  let (less, _, step) = next-member (length text) limit [] text input [] omega (member-back input more pad short small reads) in
-  ap (gzip_out limit) all ∙ ap (λ it. on_some it (Finished limit)) step ∙ ap (λ it. cond it (some input) none) (let it : eqb limit limit ≡ true = grind in it)
+  let (less, _, step) = next-member (length text) limit [] text input [] omega (member-back header input more pad known.requires short small reads) in
+  (more, all, ap (gzip_out limit) all ∙ ap (λ it. on_some it (Finished limit)) step ∙ ap (λ it. cond it (some input) none) (let it : eqb limit limit ≡ true = grind in it) )
+
+-- A validated field has no zero before the terminator we append.
+terminated : (field rest : List ℕ) → after_zero field ≡ none
+  → after_zero ((field ++ [ 0 ]) ++ rest) ≡ some rest
+terminated [] _ _ = refl
+terminated (x ∷ xs) rest clean =
+  let nz : eqb x 0 ≡ false = grind only clean in
+  let tail : after_zero xs ≡ none = grind only (clean, nz) in
+  ap (λ b. cond b (some ((xs ++ [ 0 ]) ++ rest)) (after_zero ((xs ++ [ 0 ]) ++ rest))) nz
+    ∙ terminated xs rest tail
+
+abbrev fields : List ℕ → List ℕ × List ℕ → Option (List ℕ)
+fields text it = cond (eqb (get_or it.0 0 0) 31 && (eqb (get_or it.0 1 0) 139 && (eqb (get_or it.0 2 0) 8 && ltb (get_or it.0 3 0) 32)))
+      (on_some (if_on (on (get_or it.0 3 0) 4) after_extra it.1) (λ rest. on_some (if_on (on (get_or it.0 3 0) 8) after_zero rest) (λ rest.
+        on_some (if_on (on (get_or it.0 3 0) 16) after_zero rest) (if_on (on (get_or it.0 3 0) 2) (after_check text))))) none
+
+fixed-back : (flags mtime : ℕ) (rest : List ℕ)
+  → after_header (fixed_header flags mtime ++ rest)
+    ≡ fields (fixed_header flags mtime ++ rest) (fixed_header flags mtime, rest)
+fixed-back flags mtime rest =
+  ap (λ it. on_some it (fields (fixed_header flags mtime ++ rest))) (taken-front (fixed_header flags mtime) rest)
+
+present : (x : ℕ) (xs : List ℕ) → eqb (length (x ∷ xs)) 0 ≡ false
+present x xs = grind
+
+layout : (mtime : ℕ) (name comment : List ℕ) (a b : Bool)
+  → eqb (length name) 0 ≡ a → eqb (length comment) 0 ≡ b
+  → gzip_header mtime name comment ≡ fixed_header (cond a 0 8 + cond b 0 16) mtime
+      ++ (cond a [] (name ++ [ 0 ]) ++ cond b [] (comment ++ [ 0 ]))
+layout mtime name comment a b left right =
+  λ i. fixed_header (cond (left i) 0 8 + cond (right i) 0 16) mtime
+      ++ (cond (left i) [] (name ++ [ 0 ]) ++ cond (right i) [] (comment ++ [ 0 ]))
+
+header-back : (mtime : ℕ) (name comment rest : List ℕ) → after_zero name ≡ none → after_zero comment ≡ none
+  → after_header (gzip_header mtime name comment ++ rest) ≡ some rest
+header-back mtime [] [] rest _ _ = fixed-back 0 mtime rest
+header-back mtime [] (x ∷ xs) rest _ clean =
+  ap (λ head. after_header (head ++ rest)) (layout mtime [] (x ∷ xs) true false refl (present x xs))
+    ∙ fixed-back 16 mtime (((x ∷ xs) ++ [ 0 ]) ++ rest)
+    ∙ ap (λ it. on_some it some) (terminated (x ∷ xs) rest clean)
+header-back mtime (x ∷ xs) [] rest clean _ =
+  let a = (x ∷ xs) ++ [ 0 ] in
+  ap (λ head. after_header (head ++ rest)) (layout mtime (x ∷ xs) [] false true (present x xs) refl)
+    ∙ ap (λ it. after_header (fixed_header 8 mtime ++ (it ++ rest))) (no-more a)
+    ∙ fixed-back 8 mtime (a ++ rest) ∙ ap (λ it. on_some it some) (terminated (x ∷ xs) rest clean)
+header-back mtime (x ∷ xs) (y ∷ ys) rest left right =
+  let a = (x ∷ xs) ++ [ 0 ] in let b = (y ∷ ys) ++ [ 0 ] in
+  ap (λ head. after_header (head ++ rest)) (layout mtime (x ∷ xs) (y ∷ ys) false false (present x xs) (present y ys))
+    ∙ ap (λ it. after_header (fixed_header 24 mtime ++ it)) (joined a b rest)
+    ∙ fixed-back 24 mtime (a ++ (b ++ rest))
+    ∙ ap (λ it. on_some it (λ tail. on_some (after_zero tail) some)) (terminated (x ∷ xs) (b ++ rest) left)
+    ∙ ap (λ it. on_some it some) (terminated (y ∷ ys) rest right)
+
+pub gzip-make_header-returns-clause-read : needs.gzip-make_header-returns-clause-read-goal {𝓁}
+gzip-make_header-returns-clause-read known rest =
+  let head : known.borrow-append_field-2.new ≡ gzip_header known.args.mtime known.args.name.now known.args.comment.now = grind (auto, append_assoc, append-nil) in
+  ap (λ it. after_header (it ++ rest)) head
+    ∙ header-back known.args.mtime known.args.name.now known.args.comment.now rest known.requires.0 known.requires.1

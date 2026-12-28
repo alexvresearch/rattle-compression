@@ -1,0 +1,11 @@
+use compression::gzip;
+
+fn main() {
+    let mut archive = Vec::new();
+    for (name, rows) in [(b"north.csv", b"north,12\n"), (b"south.csv", b"south,97\n")] {
+        let member = gzip::encode_member(rows, 6, 1700000000, name, b"sensor log", 64).unwrap();
+        archive.extend_from_slice(&member);
+    }
+    let data = gzip::decode_within(&archive, 1024).unwrap();
+    assert_eq!(data, b"north,12\nsouth,97\n".to_vec());
+}

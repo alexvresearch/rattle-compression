@@ -4,7 +4,7 @@ Import from `compression`. The [guide](docs/README.md) helps to choose a format.
 
 Whole-buffer readers return `Option<Vec<u8>>`. `None` means that the input is damaged, incomplete,
 too large for the limit, or uses something that isn't supported. Writers return `Vec<u8>`
-and can't fail, except as noted for Snappy.
+except where noted below.
 
 ## Formats
 
@@ -34,6 +34,29 @@ and can't fail, except as noted for Snappy.
 - `lz4` and `zstd` don't read files that need a dictionary.
 - `zstd` refuses files with a window above 512 MiB.
 - Only the last 32 KiB of a `zlib` or `raw` dictionary are of use. Reading needs the same one.
+
+## GZIP member metadata (unreleased on main)
+
+`gzip::encode_member(input, level, mtime, name, comment, budget)` returns
+`Option<Vec<u8>>` for one complete member. Levels 0 to 9 work as for
+`encode_at`. The `mtime` argument is a `u32` Unix timestamp in seconds.
+Use zero for an unknown timestamp.
+
+Supply the file name and comment as byte slices. Empty slices omit those
+fields. Use a base name without directories and Latin-1 bytes as specified
+by [RFC 1952](https://www.rfc-editor.org/rfc/rfc1952#section-2.3.1).
+The writer copies the bytes without path handling or character conversion.
+
+The `usize` budget covers both optional text fields, including one terminating
+zero for each nonempty field. It excludes the fixed ten-byte header, which
+already includes the timestamp. The call returns `None` if either slice
+contains a zero or the combined cost exceeds the budget.
+
+Concatenate complete members to store several batches. Each carries its
+own CRC32 and uncompressed length. The existing `decode` and `decode_within`
+readers join their contents and discard the metadata. The existing writers
+still omit both text fields and use timestamp zero.
+See [two named CSV batches](examples/gzip_metadata.rt).
 
 ## Incremental LZ4 writing (unreleased on main)
 

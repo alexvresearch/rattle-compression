@@ -4,9 +4,10 @@ use crate::cursor::Cursor;
 use crate::deflate::packed;
 use crate::inflate::inflate;
 
-ghost { from Prim.Native.Nat use ◌≤◌ };
+ghost { from Prim.Native.Nat use ◌≤◌, ◌+◌, ◌<◌ };
 ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from native.List use length };
+ghost { from std.List use List, ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// Go past a zero byte.
@@ -86,15 +87,79 @@ pub fn decode(input: &[u8], expected: usize) -> Option<Vec<u8>>
     if out.len() == expected { Some(out) } else { None }
 }
 
+/// Check the budget before scanning for an embedded terminator.
+fn charge(text: &[u8], budget: usize) -> Option<usize>
+    ensures {
+        elim result [
+            Some left ↦ (left + specs.field_cost text.now ≡ budget) × (specs.after_zero text.now ≡ None)
+          | None ↦ (specs.after_zero text.now ≡ None → budget < specs.field_cost text.now)
+        ]
+    }
+{
+    if text.is_empty() { return Some(budget); }
+    if text.len() >= budget { return None; }
+    let mut cursor = Cursor { rest: text };
+    if let Some(_) = after_zero(&mut cursor) { return None; }
+    Some(budget - text.len() - 1)
+}
+
+fn append_field(out: &mut Vec<u8>, text: &[u8])
+    ensures { out.new ≡ out.old ++ specs.field_bytes text.now }
+{
+    if !text.is_empty() {
+        out.extend_from_slice(text);
+        out.push(0);
+    }
+}
+
+fn make_header(mtime: u32, name: &[u8], comment: &[u8]) -> Vec<u8>
+    requires { (specs.after_zero name.now ≡ None) × (specs.after_zero comment.now ≡ None) }
+    ensures layout { result ≡ specs.gzip_header mtime name.now comment.now }
+    ensures read { (rest : List _) → specs.after_header (result ++ rest) ≡ Some rest }
+{
+    let file = if name.is_empty() { 0u8 } else { 8 };
+    let note = if comment.is_empty() { 0u8 } else { 16 };
+    let mut out = vec![31, 139, 8, file + note];
+    out.extend_from_slice(&mtime.to_le_bytes());
+    out.extend_from_slice(&[0, 255]);
+    append_field(&mut out, name);
+    append_field(&mut out, comment);
+    out
+}
+
+fn build(input: &[u8], level: u32, start: Vec<u8>) -> Vec<u8>
+    requires { (rest : List _) → specs.after_header (start ++ rest) ≡ Some rest }
+    ensures { specs.MemberBytes start input.now result }
+{
+    let mut out = packed(input, 0, start, level);
+    out.extend_from_slice(&crc32(input).to_le_bytes());
+    out.extend_from_slice(&((input.len() % 0x1_0000_0000) as u32).to_le_bytes());
+    out
+}
+
+/// Write a member with optional name and comment bytes and a Unix timestamp.
+/// Empty fields are absent. The budget includes both text terminators.
+pub fn encode_member(input: &[u8], level: u32, mtime: u32, name: &[u8], comment: &[u8], budget: usize) -> Option<Vec<u8>>
+    ensures {
+        elim result [
+            Some bytes ↦ specs.FitsHeader name.now comment.now budget
+              × specs.MemberBytes (specs.gzip_header mtime name.now comment.now) input.now bytes
+          | None ↦ ¬ (specs.FitsHeader name.now comment.now budget)
+        ]
+    }
+{
+    let left = charge(name, budget)?;
+    charge(comment, left)?;
+    let start = make_header(mtime, name, comment);
+    Some(build(input, level, start))
+}
+
 /// One GZIP member. The level goes from 0, which only stores, to 9, which is
 /// the slowest and the smallest.
 pub fn encode_at(input: &[u8], level: u32) -> Vec<u8>
     ensures { specs.gzip_out (length input.now) result ≡ Some input.now }
 {
-    let mut out = packed(input, 0, vec![31, 139, 8, 0, 0, 0, 0, 0, 0, 255], level);
-    out.extend_from_slice(&crc32(input).to_le_bytes());
-    out.extend_from_slice(&((input.len() % 0x1_0000_0000) as u32).to_le_bytes());
-    out
+    build(input, level, make_header(0, b"", b""))
 }
 
 /// One GZIP member at level 6.

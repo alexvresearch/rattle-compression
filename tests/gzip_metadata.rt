@@ -1,0 +1,39 @@
+use compression::gzip;
+
+fn main() {
+    let member = gzip::encode_member(b"log", 6, 123, b"a", b"b", 4).unwrap();
+    assert_eq!(gzip::decode(&member, 3), Some(b"log".to_vec()));
+    assert_eq!(&member[..14], &[31, 139, 8, 24, 123, 0, 0, 0, 0, 255, 97, 0, 98, 0][..]);
+    for cut in 0..14 { assert!(gzip::decode_within(&member[..cut], 3).is_none()); }
+    for budget in 0..4 { assert!(gzip::encode_member(b"log", 6, 123, b"a", b"b", budget).is_none()); }
+    for bad in [&[0u8][..], &[97, 0, 98][..], &[97, 0][..]] {
+        assert!(gzip::encode_member(b"", 0, 0, bad, b"", usize::MAX).is_none());
+        assert!(gzip::encode_member(b"", 0, 0, b"", bad, usize::MAX).is_none());
+    }
+    let original = b"sensor,23\n".repeat(120);
+    for level in 0u32..10 {
+        let plain = gzip::encode_at(&original, level);
+        assert_eq!(&plain[..10], &[31, 139, 8, 0, 0, 0, 0, 0, 0, 255][..]);
+        assert_eq!(gzip::encode_member(&original, level, 0, b"", b"", 0).unwrap(), plain);
+        let named = gzip::encode_member(&original, level, 0x12345678, b"one", b"", 4).unwrap();
+        assert_eq!(&named[3..14], &[8, 120, 86, 52, 18, 0, 255, 111, 110, 101, 0][..]);
+        assert_eq!(&named[14..], &plain[10..]);
+        let note = gzip::encode_member(&original, level, u32::MAX, b"", &[255], 2).unwrap();
+        assert_eq!(&note[3..12], &[16, 255, 255, 255, 255, 0, 255, 255, 0][..]);
+        assert_eq!(&note[12..], &plain[10..]);
+        assert_eq!(gzip::decode(&note, original.len()).unwrap(), original);
+    }
+
+    let mut joined = gzip::encode_member(b"", 0, 0, b"empty", b"", 6).unwrap();
+    joined.extend_from_slice(&member);
+    joined.extend_from_slice(&gzip::encode_member(b"end", 9, 9, b"", b"last", 5).unwrap());
+    assert_eq!(gzip::decode(&joined, 6), Some(b"logend".to_vec()));
+    assert!(gzip::decode_within(&joined, 5).is_none());
+    let last = joined.len();
+    for pos in [last - 8, last - 4] {
+        let mut corrupt = joined.clone();
+        corrupt[pos] ^= 1;
+        assert!(gzip::decode_within(&corrupt, 6).is_none());
+    }
+    println!("ok GZIP metadata budgets, optional fields, payloads and member checks");
+}

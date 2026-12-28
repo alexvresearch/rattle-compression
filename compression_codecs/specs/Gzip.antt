@@ -301,3 +301,28 @@ gzip_within limit text = members_from (length text) limit [] text
 -- The same with exactly this many.
 abbrev pub gzip_out : (expected : ℕ) → List ℕ → Option (List ℕ)
 gzip_out expected text = on_some (gzip_within expected text) (λ out. cond (eqb (length out) expected) (some out) none)
+
+-- Optional fields cost their bytes and the terminating zero. Empty fields
+-- are absent. An embedded zero would terminate the field prematurely.
+abbrev pub field_cost : List ℕ → ℕ
+field_cost text = cond (eqb (length text) 0) 0 (length text + 1)
+
+abbrev pub FitsHeader : List ℕ → List ℕ → ℕ → Type 0
+FitsHeader name comment budget = (field_cost name + field_cost comment ≤ budget)
+  × (after_zero name ≡ none) × (after_zero comment ≡ none)
+
+abbrev pub field_bytes : List ℕ → List ℕ
+field_bytes text = cond (eqb (length text) 0) [] (text ++ [ 0 ])
+
+abbrev pub fixed_header : ℕ → ℕ → List ℕ
+fixed_header flags mtime = 31 ∷ (139 ∷ (8 ∷ (flags ∷ (little_endian 4 mtime ++ (0 ∷ (255 ∷ []))))))
+
+abbrev pub gzip_header : ℕ → List ℕ → List ℕ → List ℕ
+gzip_header mtime name comment =
+  let flags = cond (eqb (length name) 0) 0 8 + cond (eqb (length comment) 0) 0 16 in
+  fixed_header flags mtime ++ (field_bytes name ++ field_bytes comment)
+
+abbrev pub MemberBytes : (head input result : List ℕ) → Type 0
+MemberBytes head input result = (payload : List ℕ)
+  × (result ≡ head ++ (payload ++ (little_endian 4 (crc32 input) ++ little_endian 4 (length input % 2 ^ 32))))
+  × (gzip_out (length input) result ≡ some input)

@@ -2,6 +2,10 @@
 
 ## Unreleased on main
 
+- Write [GZIP members with names, timestamps and comments](API.md#gzip-member-metadata-unreleased-on-main).
+  Set a byte limit for the optional text fields. Existing writers retain
+  their default header.
+
 - Write [LZ4 frames incrementally](API.md#incremental-lz4-writing-unreleased-on-main)
   with independent blocks and a reusable output buffer.
 

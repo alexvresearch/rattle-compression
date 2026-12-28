@@ -7,7 +7,7 @@ The original tools and their format documents are the reference: zlib, `snappy`,
 
 | Format | Supported | Limits |
 | --- | --- | --- |
-| GZIP | Reading and writing, levels 0 to 9, several members in a row | No file names or times in what it writes |
+| GZIP | Reading and writing, levels 0 to 9, several members in a row, writing names, timestamps and comments (unreleased on main) | Readers discard metadata |
 | zlib, plain DEFLATE | Reading and writing, levels 0 to 9, dictionaries | |
 | Snappy | Blocks, frames with checksums and incremental writing and reading with a total read limit (unreleased on main) | Blocks below 4 GiB |
 | LZ4 | Blocks and frames, levels 1 to 9, checksums, incremental writing and reading frame sequences including skippable frames (unreleased on main) | No dictionaries |
@@ -28,4 +28,4 @@ whole buffers. Checksums can continue across chunks with one 32-bit value each.
 4. Incremental LZ4 content checksums and partial frame reads.
 5. Faster writing at the high levels, and faster CRC32.
 6. Zstandard levels above 9.
-7. File names, times and comments in GZIP.
+7. Expose GZIP member boundaries and metadata when reading.

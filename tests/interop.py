@@ -234,6 +234,12 @@ fn main() {
     }
     sink.write_all(&(frames.len() as u32).to_le_bytes()).unwrap();
     sink.write_all(&frames).unwrap();
+    let first = gzip::encode_member(&original[..90001], 6, 1700000000, b"one.csv", b"first", 14).unwrap();
+    let second = gzip::encode_member(&original[90001..], 0, 42, b"", b"last", 5).unwrap();
+    for member in [first, second] {
+        sink.write_all(&(member.len() as u32).to_le_bytes()).unwrap();
+        sink.write_all(&member).unwrap();
+    }
     let framed = snappy_frames::encode(&original);
     sink.write_all(&(framed.len() as u32).to_le_bytes()).unwrap();
     sink.write_all(&framed).unwrap();
@@ -286,6 +292,23 @@ def main():
     if len(sequence) != size or subprocess.check_output(["lz4", "-q", "-d", "-c"], input=sequence) != DATA:
         raise ValueError("Incremental LZ4 changed the original bytes")
     print("ok incremental LZ4 with an empty middle frame, read by the lz4 tool")
+    archive = bytearray()
+    for flags, stamp, fields, data in [
+        (24, 1700000000, b"one.csv\0first\0", DATA[:90001]),
+        (16, 42, b"last\0", DATA[90001:]),
+    ]:
+        size, = struct.unpack("<I", result[:4])
+        member, result = result[4:4 + size], result[4 + size:]
+        head = struct.pack("<BBBBIBB", 31, 139, 8, flags, stamp, 0, 255) + fields
+        tail = struct.pack("<II", zlib.crc32(data), len(data))
+        if len(member) != size or not member.startswith(head) or member[-8:] != tail:
+            raise ValueError("Wrong GZIP metadata or member trailer")
+        if zlib.decompress(member[len(head):-8], -15) != data:
+            raise ValueError("Wrong DEFLATE payload after GZIP metadata")
+        archive.extend(member)
+    if gzip.decompress(bytes(archive)) != DATA:
+        raise ValueError("GZIP metadata changed the multi-member payload")
+    print("ok named and commented GZIP members, read by Python gzip and zlib")
     size, = struct.unpack("<I", result[:4])
     framed, result = result[4:4 + size], result[4 + size:]
     if snappy_frames(framed) != DATA:
