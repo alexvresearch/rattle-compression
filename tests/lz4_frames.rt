@@ -1,0 +1,62 @@
+use compression::lz4::{decode_frame, decode_frame_within, decode_frames_within, encode_frame};
+
+fn main() {
+    let mut stream = encode_frame(b"north");
+    stream.extend_from_slice(&encode_frame(b"south"));
+    assert_eq!(decode_frames_within(&stream, 10), Some(b"northsouth".to_vec()));
+    assert_eq!(decode_frames_within(&stream, 11), Some(b"northsouth".to_vec()));
+    assert_eq!(decode_frames_within(&stream, 9), None);
+    assert_eq!(decode_frame(&stream, 10), None);
+    assert_eq!(decode_frame_within(&stream, 10), None);
+    assert_eq!(decode_frames_within(b"", 0), None);
+    assert_eq!(decode_frames_within(&encode_frame(b""), 0), Some(Vec::new()));
+
+    // Every skippable magic, including a zero-sized frame and embedded magic.
+    let mut skip = Vec::new();
+    for kind in 80u8..96 {
+        skip.extend_from_slice(&[kind, 42, 77, 24, 4, 0, 0, 0, 4, 34, 77, 24]);
+    }
+    skip.extend_from_slice(&[80, 42, 77, 24, 0, 0, 0, 0]);
+    assert_eq!(decode_frames_within(&skip, 20), None);
+    let mut mixed = skip.clone();
+    mixed.extend_from_slice(&encode_frame(b"a"));
+    mixed.extend_from_slice(&skip);
+    mixed.extend_from_slice(&encode_frame(b""));
+    mixed.extend_from_slice(&encode_frame(b"b"));
+    mixed.extend_from_slice(&skip);
+    assert_eq!(decode_frames_within(&mixed, 2), Some(b"ab".to_vec()));
+    assert_eq!(decode_frames_within(&mixed, 1), None);
+
+    // Every incomplete suffix must reject the earlier valid frame too.
+    let first = encode_frame(b"first");
+    let checked = [
+        4, 34, 77, 24, 116, 64, 189,
+        3, 0, 0, 128, 97, 98, 99, 255, 83, 209, 50,
+        0, 0, 0, 0, 255, 83, 209, 50,
+    ];
+    for suffix in [&skip[..12], &checked[..]] {
+        for cut in 1..suffix.len() {
+            let mut bad = first.clone();
+            bad.extend_from_slice(&suffix[..cut]);
+            assert_eq!(decode_frames_within(&bad, 8), None);
+        }
+    }
+    let mut good = first.clone();
+    good.extend_from_slice(&checked);
+    assert_eq!(decode_frames_within(&good, 8), Some(b"firstabc".to_vec()));
+    assert_eq!(decode_frames_within(&good, 7), None);
+    for pos in [0usize, 6, 11, 14, 22] {
+        let mut bad = good.clone();
+        bad[first.len() + pos] ^= 1;
+        assert_eq!(decode_frames_within(&bad, 8), None);
+    }
+    // A linked block must not copy from a previous frame.
+    let mut linked = first.clone();
+    linked.extend_from_slice(&[4, 34, 77, 24, 64, 64, 192,
+        9, 0, 0, 0, 3, 1, 0, 80, 98, 99, 100, 101, 102, 0, 0, 0, 0]);
+    assert_eq!(decode_frames_within(&linked, 100), None);
+    let mut huge = first.clone();
+    huge.extend_from_slice(&[95, 42, 77, 24, 255, 255, 255, 255]);
+    assert_eq!(decode_frames_within(&huge, usize::MAX), None);
+    println!("ok LZ4 sequence limits, skips, frame boundaries and checksums");
+}

@@ -1,0 +1,95 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Sequence {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_lz4.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.compression_lz4.crate.proofs.Steps {𝓁} use chunk-step, no-chunk
+from Rattle.compression_lz4.specs use chunk_bytes, chunk_in, chunks_after, frames_after, frames_within, member_in, on, on_some, xxh32
+from native.List use length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub decode-blocks-loop-src-init : needs.decode-blocks-loop-src-init-goal {𝓁}
+decode-blocks-loop-src-init known =
+  let out-is = known.new-out.ensures.value in
+  ( omega (ap length out-is), omega, length known.args.input.now, omega
+  , ap (λ out. chunks_after (length known.args.input.now) known.args.flags known.args.max known.args.expected out known.args.input.now) (sym out-is) )
+
+pub decode-blocks-loop-src-preserved : needs.decode-blocks-loop-src-preserved-goal {𝓁}
+decode-blocks-loop-src-preserved known =
+  let (_, bounded, steps, short, same) = known.loop-src.invariant in
+  let flags = known.args.flags in let max = known.args.max in
+  let went : known.chunk.result ≡ some true = known.in_ok-chunk.is ∙ ap some known.loop-src-test.is in
+  let (stored, body, read, _) = known.chunk.ensures.more went in
+  let end = known.borrow-chunk.new.rest.now in
+  let out = known.borrow-chunk-2.new in
+  let more : chunk_in flags max known.args.expected known.loop-src.out known.loop-src.src.rest.now ≡ some (some out, end) =
+        known.chunk.ensures.exact ∙ ap (λ it. elim it as (λ _. Option (Option (List ℕ) × List ℕ)) [ none ↦ none | some more ↦ some (cond more (some out) none, end) ]) went in
+  let (less, steps-is, step) = chunk-step steps flags max known.args.expected known.loop-src.out known.loop-src.src.rest.now (some out, end) more short in
+  let summed = on flags 16 in
+  let some-tag = length-append (chunk_bytes summed (stored, body, out)) end in
+  let four = length-append (little_endian 4 (length body + cond stored 2147483648 0)) (body ++ cond summed (little_endian 4 (xxh32 body)) []) in
+  ( known.chunk.ensures.room true went, omega (bounded, some-tag, ap length read)
+  , less, omega (short, steps-is, some-tag, four, ap length read), same ∙ step )
+
+pub decode-blocks-returns-in_err-chunk-clause-exact : needs.decode-blocks-returns-in_err-chunk-clause-exact-goal {𝓁}
+decode-blocks-returns-in_err-chunk-clause-exact known =
+  let (_, _, steps, _, same) = known.loop-src.invariant in
+  let failed : chunk_in known.args.flags known.args.max known.args.expected known.loop-src.out known.loop-src.src.rest.now ≡ none = grind auto in
+  same ∙ no-chunk steps known.args.flags known.args.max known.args.expected known.loop-src.out known.loop-src.src.rest.now failed
+
+pub decode-blocks-returns-clause-exact : needs.decode-blocks-returns-clause-exact-goal {𝓁}
+decode-blocks-returns-clause-exact known =
+  let (_, _, steps, short, same) = known.loop-src.invariant in
+  let after = known.borrow-chunk.new.rest.now in let flags = known.args.flags in let max = known.args.max in
+  let done = known.in_ok-chunk.is ∙ ap some known.loop-src-test.is in
+  let stops : chunk_in flags max known.args.expected known.loop-src.out known.loop-src.src.rest.now ≡ some (none, after) =
+        known.chunk.ensures.exact ∙ ap (λ it. elim it as (λ _. Option (Option (List ℕ) × List ℕ)) [ none ↦ none | some more ↦ some (cond more (some known.borrow-chunk-2.new) none, after) ]) done in
+  let (_, _, step) = chunk-step steps flags max known.args.expected known.loop-src.out known.loop-src.src.rest.now (none, after) stops short in
+  same ∙ step ∙ ap (λ out. some (out, after)) (sym (known.chunk.ensures.done done).1)
+
+-- The remaining step count bounds the remaining bytes. A successful
+-- member consumes input even when it contributes no decoded bytes.
+next-member : (steps limit : ℕ) (found : Bool) (out text : List ℕ) → 0 < length text → length text ≤ steps
+  → (n : ℕ) × (steps ≡ suc n) × (frames_after steps limit found out text ≡ on_some (member_in limit found out text)
+       (λ it. frames_after n limit it.0 it.1 it.2))
+next-member _ _ _ _ [] more _ = absurd (omega more)
+next-member zero _ _ _ (_ ∷ _) _ short = absurd (omega short)
+next-member (suc n) _ _ _ (_ ∷ _) _ _ = (n, refl, refl)
+
+pub decode-decode_frames_within-loop-rest-init : needs.decode-decode_frames_within-loop-rest-init-goal {𝓁}
+decode-decode_frames_within-loop-rest-init known =
+  let out-is = known.new-out.ensures.value in
+  ( omega (ap length out-is), length known.args.input.now, omega
+  , ap (λ out. frames_after (length known.args.input.now) known.args.limit false out known.args.input.now) (sym out-is) )
+
+pub decode-decode_frames_within-loop-rest-preserved : needs.decode-decode_frames_within-loop-rest-preserved-goal {𝓁}
+decode-decode_frames_within-loop-rest-preserved known =
+  let (_, steps, short, same) = known.loop-rest.invariant in
+  let text = known.loop-rest.rest.now in let limit = known.args.limit in let found = known.loop-rest.found in let out = known.loop-rest.out in
+  let (n, size, step) = next-member steps limit found out text (grind auto) short in
+  let pair = known.in_ok-seen.field-0 in
+  let less = known.member-seen.ensures.shorter pair known.in_ok-seen.is in
+  let ok : member_in limit found out text ≡ some (pair.0, known.borrow-member.new, pair.1.now) = grind auto in
+  ( known.member-seen.ensures.room pair known.in_ok-seen.is, n, omega (size, short, less)
+  , same ∙ step ∙ ap (λ it. on_some it (λ item. frames_after n limit item.0 item.1 item.2)) ok )
+
+pub decode-decode_frames_within-returns-in_err-seen-clause-exact : needs.decode-decode_frames_within-returns-in_err-seen-clause-exact-goal {𝓁}
+decode-decode_frames_within-returns-in_err-seen-clause-exact known =
+  let (_, steps, short, same) = known.loop-rest.invariant in
+  let text = known.loop-rest.rest.now in let limit = known.args.limit in let found = known.loop-rest.found in let out = known.loop-rest.out in
+  let (n, _, step) = next-member steps limit found out text (grind auto) short in
+  let bad : member_in limit found out text ≡ none = grind auto in
+  sym (same ∙ step ∙ ap (λ it. on_some it (λ item. frames_after n limit item.0 item.1 item.2)) bad)
+
+pub decode-decode_frames_within-returns-clause-exact : needs.decode-decode_frames_within-returns-clause-exact-goal {𝓁}
+decode-decode_frames_within-returns-clause-exact known =
+  let (_, steps, _, same) = known.loop-rest.invariant in
+  let empty : known.loop-rest.rest.now ≡ [] = grind auto in
+  let end : frames_within known.args.limit known.args.input.now ≡ cond known.loop-rest.found (some known.loop-rest.out) none =
+    same ∙ ap (frames_after steps known.args.limit known.loop-rest.found known.loop-rest.out) empty in
+  grind (auto, end)

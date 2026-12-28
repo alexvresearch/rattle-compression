@@ -337,3 +337,33 @@ frame_within limit frame = elim (declared frame) as (λ _. Option (List ℕ)) [
     some size ↦ cond (ltb limit size) none (frame_by false frame size)
   | none ↦ frame_by true frame (min limit (255 * length frame))
   ]
+
+-- A data frame in a sequence leaves its suffix for the next member.
+abbrev pub frame_prefix : (any : Bool) → (expected : ℕ) → List ℕ → Option (List ℕ × List ℕ)
+frame_prefix any expected text = on_some (header_in expected text) (λ head.
+  on_some (chunks_after (length head.1) head.0.0 head.0.1 expected [] head.1) (λ last.
+    cond (any || eqb (length last.0) expected)
+      (on_some (after_sum (on head.0.0 4) last.0 last.1) (λ rest. some (last.0, rest))) none))
+
+abbrev pub prefix_within : ℕ → List ℕ → Option (List ℕ × List ℕ)
+prefix_within limit text = elim (declared text) as (λ _. Option (List ℕ × List ℕ)) [
+    some size ↦ cond (ltb limit size) none (frame_prefix false size text)
+  | none ↦ frame_prefix true limit text
+  ]
+
+-- 0x184D2A50 through 0x184D2A5F. Skip exactly the declared payload.
+abbrev pub member_in : ℕ → Bool → List ℕ → List ℕ → Option (Bool × List ℕ × List ℕ)
+member_in limit found out text = on_some (word_in text) (λ magic.
+  cond (eqb (magic.0 / 16) 25481893)
+    (on_some (word_in magic.1) (λ n. on_some (taken n.0 n.1) (λ it. some (found, out, it.1))))
+    (on_some (prefix_within (limit - length out) text) (λ it. some (true, out ++ it.0, it.1))))
+
+-- At least one data frame is required. Each member consumes input.
+abbrev pub frames_after : (steps limit : ℕ) → Bool → List ℕ → List ℕ → Option (List ℕ)
+frames_after _ _ found out [] = cond found (some out) none
+frames_after zero _ _ _ (_ ∷ _) = none
+frames_after (suc steps) limit found out (x ∷ xs) = on_some (member_in limit found out (x ∷ xs))
+  (λ it. frames_after steps limit it.0 it.1 it.2)
+
+abbrev pub frames_within : ℕ → List ℕ → Option (List ℕ)
+frames_within limit text = frames_after (length text) limit false [] text

@@ -129,3 +129,19 @@ search-impl-Places-find = record {
   loop-start = λ now. (now.args.pos ≤ now.start) × specs.IsCopy now.input.now now.from now.start now.size;
   loop-start-measure = λ now. length now.input - now.start;
 }
+
+abbrev pub decode-blocks : goal.decode-blocks-given {0}
+decode-blocks = record {
+  loop-src = λ now. (length now.out ≤ now.expected) × (length now.src.rest.now ≤ length now.input.now)
+    × (steps : ℕ) × (length now.src.rest.now ≤ steps)
+    × (specs.chunks_after (length now.input.now) now.flags now.max now.expected [] now.input.now
+         ≡ specs.chunks_after steps now.flags now.max now.expected now.out now.src.rest.now);
+  loop-src-measure = λ now. length now.src.rest.now;
+}
+
+abbrev pub decode-decode_frames_within : goal.decode-decode_frames_within-given {0}
+decode-decode_frames_within = record {
+  loop-rest = λ now. (length now.out ≤ now.limit) × (steps : ℕ) × (length now.rest.now ≤ steps)
+    × (specs.frames_within now.limit now.input.now ≡ specs.frames_after steps now.limit now.found now.out now.rest.now);
+  loop-rest-measure = λ now. length now.rest;
+}

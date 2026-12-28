@@ -155,6 +155,21 @@ fn main() {
     assert_eq!(c, {zlib.crc32(DATA)}u32);
     assert_eq!(s, {crc32c(DATA)}u32);
 """
+    # Separate linked blocks, checksums and a metadata record. Split in
+    # the middle of a row so swapping frames cannot preserve the output.
+    left = subprocess.check_output(["lz4", "-q", "-c", "-B4", "-BD", "-BX"], input=DATA[:90001])
+    right = subprocess.check_output(["lz4", "-q", "-c"], input=DATA[90001:])
+    sequence = left + struct.pack("<II", 0x184D2A5F, 3) + b"log" + right
+    if subprocess.check_output(["lz4", "-q", "-d", "-c"], input=sequence) != DATA:
+        raise ValueError("LZ4 reference rejected the sequence")
+    source += f"""
+    let mut sequence = {list(sequence)};
+    assert_eq!(lz4::decode_frames_within(&sequence, original.len()).unwrap(), original);
+    assert!(lz4::decode_frame_within(&sequence, original.len()).is_none());
+    assert!(lz4::decode_frames_within(&sequence, original.len() - 1).is_none());
+    sequence[{len(sequence) - 1}] ^= 1;
+    assert!(lz4::decode_frames_within(&sequence, original.len()).is_none());
+"""
     # A literal A followed by a nine-byte copy at distance one.
     plain = b"A" * 10
     crc = crc32c(plain)

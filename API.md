@@ -35,6 +35,22 @@ and can't fail, except as noted for Snappy.
 - `zstd` refuses files with a window above 512 MiB.
 - Only the last 32 KiB of a `zlib` or `raw` dictionary are of use. Reading needs the same one.
 
+## LZ4 frame sequences (unreleased on main)
+
+`lz4::decode_frames_within(input, limit)` returns `Some(bytes)` for one or
+more complete data frames. It joins their decoded bytes in order. Each
+frame starts with a fresh match history. The limit applies to their
+combined decoded size.
+
+Skippable frames may appear before, between or after data frames. The reader
+skips exactly the declared payload, including any frame magic inside it.
+Empty input and a sequence of only skippable frames return `None`. An empty
+data frame is valid. A bad checksum, incomplete final frame, unsupported
+header, arbitrary trailing bytes or excess output rejects the entire input.
+
+See [two log batches separated by metadata](examples/lz4_frames.rt).
+Use `decode_frame_within` to require exactly one frame.
+
 ## Zstandard content checksums (unreleased on main)
 
 Use `zstd::encode_with_checksum(input)` for level 3 or

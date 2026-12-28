@@ -1,0 +1,13 @@
+use compression::lz4::{decode_frames_within, encode_frame};
+
+fn main() {
+    // Two independent log batches with a skippable metadata record.
+    let mut log = encode_frame(b"north,12\n");
+    log.extend_from_slice(&[80, 42, 77, 24, 2, 0, 0, 0]);
+    log.extend_from_slice(b"v1");
+    log.extend_from_slice(&encode_frame(b"south,97\n"));
+
+    let rows = decode_frames_within(&log, 1024).unwrap();
+    assert_eq!(rows, b"north,12\nsouth,97\n".to_vec());
+    assert!(decode_frames_within(&log, rows.len() - 1).is_none());
+}

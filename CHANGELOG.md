@@ -2,6 +2,10 @@
 
 ## Unreleased on main
 
+- Read [LZ4 frame sequences](API.md#lz4-frame-sequences-unreleased-on-main)
+  under a combined decoded byte limit. The existing single-frame readers
+  continue to reject trailing bytes.
+
 - Write [framed Snappy incrementally](API.md#incremental-framed-snappy-writes)
   with one identifier per stream and up to 64 KiB of input per call.
 

@@ -9,6 +9,7 @@ pub mod Frames
 pub mod Exact
 pub mod Back
 pub mod Search
+pub mod Sequence
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
