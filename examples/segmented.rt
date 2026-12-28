@@ -1,0 +1,22 @@
+use compression::pages::{Decoder, Format, ReadError};
+
+fn main() {
+    // Two Snappy pages arrive in two packets. The second packet straddles
+    // the page boundary. Each page has three encoded bytes and one value.
+    let mut decoder = Decoder::new(1, 2);
+    let Ok(mut page) = decoder.buffer(3, 1, 64) else { panic!(); };
+    assert!(page.push(&[1, 0]).is_empty());
+    let Err(ReadError::Truncated(0)) = decoder.read_buffer(&page, Format::Snappy) else { panic!(); };
+    assert_eq!(page.missing(), 1);
+    assert_eq!(decoder.remaining(), 2);
+
+    let tail = page.push(&[42, 1, 0, 17]);
+    let Ok(first) = decoder.read_buffer(&page, Format::Snappy) else { panic!(); };
+    assert_eq!(first, &[42]);
+
+    let Ok(mut second) = decoder.buffer(3, 1, 64) else { panic!(); };
+    assert!(second.push(tail).is_empty());
+    let Ok(last) = decoder.read_buffer(&second, Format::Snappy) else { panic!(); };
+    assert_eq!(last, &[17]);
+    assert_eq!(decoder.remaining(), 0);
+}

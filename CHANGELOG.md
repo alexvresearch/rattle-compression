@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- [Read segmented pages](docs/pages.md#segmented-input) under separate input and output limits.
+  Retry incomplete pages and keep the next page's bytes, including for Parquet V2.
+
 - Read [flat Parquet V2 PLAIN INT64 columns](docs/parquet.md#flat-plain-int32-and-int64-columns)
   with a row limit and one signed value or null per row.
 

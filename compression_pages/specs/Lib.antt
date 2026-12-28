@@ -1,4 +1,4 @@
-from Prim.Native.Nat use log2, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use log2, min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use of_little_endian
 from Rattle.core.specs.Numbers.Int use signed
 from RattleIntegers.Integer use ℤ
@@ -6,7 +6,7 @@ from RattleGenerated.Prelude use Err, Ok, Result
 from RattleOwnership.References use RefValue
 from Rattle.compression_codecs.specs use gzip_out, hybrid_out, snappy_out
 from Rattle.compression_lz4.specs use block_read, frame_out, on_some
-from Rattle.compression_pages.types use Decoder, Descriptor, Encoder, Error, FlatColumn, Format, LevelError, Page, PlainError, ReadError, Reader, V2Descriptor, V2Payload, Values
+from Rattle.compression_pages.types use BufferError, PageBuffer, Decoder, Descriptor, Encoder, Error, FlatColumn, Format, LevelError, Page, PlainError, ReadError, Reader, V2Descriptor, V2Payload, Values
 from Rattle.compression_zstd.specs use decoded
 from native.Bool use eqb, leb, ltb
 from native.List use drop, length, replicate, take
@@ -49,6 +49,23 @@ Failure old size outcome (Error.InvalidPage i) = (i ≡ old.position) × Fits ol
 
 abbrev pub Rejected : Decoder → Format → List ℕ → ℕ → Error → Type 0
 Rejected old format input size error = Failure old size (read format input size) error
+
+-- A buffered page reuses the ordinary reader with the current decoder state.
+abbrev pub at_buffer : Decoder → List ℕ → Reader
+at_buffer decoder input = record { decoder = decoder; rest = record { now = input } }
+
+abbrev pub buffer_descriptor : PageBuffer → Format → Descriptor
+buffer_descriptor page format = record { format = format; compressed_size = page.compressed_size; size = page.size }
+
+abbrev pub buffer_v2_descriptor : PageBuffer → Option Format → ℕ → ℕ → V2Descriptor
+buffer_v2_descriptor page format rep def = record {
+  format = format; compressed_size = page.compressed_size; size = page.size;
+  repetition_size = rep; definition_size = def
+}
+
+abbrev pub BufferFailure : Decoder → ℕ → ℕ → ℕ → BufferError → Type 0
+BufferFailure d wire _ cap (BufferError.InputLimit i) = (i ≡ d.position) × (cap < wire)
+BufferFailure d wire size cap (BufferError.Decode error) = (wire ≤ cap) × ((outcome : _) → Failure d size outcome error)
 
 -- Only the declared prefix enters the codec. The exact suffix remains.
 abbrev pub Consumed : Reader → Reader → Descriptor → List ℕ → Type 0
@@ -102,6 +119,32 @@ V2Unread old page (ReadError.Truncated i) = (i ≡ old.decoder.position) × (len
 V2Unread old page (ReadError.Decode error) = (page.compressed_size ≤ length old.rest.now)
   × Failure old.decoder page.size (v2_values page (take page.compressed_size old.rest.now)) error
 V2Unread _ _ (ReadError.TrailingBytes _) = ⊥
+
+abbrev pub Pushed : PageBuffer → PageBuffer → List ℕ → List ℕ → Type 0
+Pushed old new segment rest =
+  let n = min (length segment) (old.compressed_size - length old.bytes) in
+  (new.bytes ≡ old.bytes ++ take n segment) × (rest ≡ drop n segment)
+  × (length new.bytes ≡ length old.bytes + n) × (length rest + n ≡ length segment)
+
+abbrev pub Buffered : Decoder → Decoder → PageBuffer → Format → Result (List ℕ) ReadError → Type 0
+Buffered before after page format result =
+  let old = at_buffer before page.bytes in
+  let new = at_buffer after (drop page.compressed_size page.bytes) in
+  let desc = buffer_descriptor page format in
+  elim result [
+      Ok bytes ↦ Consumed old new desc bytes
+    | Err error ↦ (after ≡ before) × Unread old desc error
+  ]
+
+abbrev pub BufferedV2 : Decoder → Decoder → PageBuffer → Option Format → ℕ → ℕ → Result V2Payload ReadError → Type 0
+BufferedV2 before after page format rep def result =
+  let old = at_buffer before page.bytes in
+  let new = at_buffer after (drop page.compressed_size page.bytes) in
+  let desc = buffer_v2_descriptor page format rep def in
+  elim result [
+      Ok body ↦ V2Consumed old new desc body
+    | Err error ↦ (after ≡ before) × V2Unread old desc error
+  ]
 
 -- The schema may exclude some values that fit the encoded width.
 abbrev pub in_range : ℕ → List ℕ → Bool

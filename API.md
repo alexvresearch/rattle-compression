@@ -251,6 +251,19 @@ See [checksums across chunks](examples/checksums.rt).
 
 An error leaves everything as it was, so you can try again.
 
+## Segmented pages (unreleased on main)
+
+Use a `pages::Decoder` with a `pages::PageBuffer` for each payload that
+arrives in pieces. See [retrying a short page](docs/pages.md#segmented-input).
+
+| Call | Result |
+| --- | --- |
+| `decoder.buffer(compressed_size, size, max_input)` | An empty buffer after checking the encoded size and current output budgets, or a `BufferError`. |
+| `page.push(segment)` | The borrowed suffix after copying at most the missing bytes. |
+| `page.bytes()`, `page.missing()` | Encoded bytes received and number still needed. |
+| `decoder.read_buffer(&page, format)` | Decoded bytes or a `ReadError`. |
+| `decoder.read_buffer_v2(&page, format, repetition_size, definition_size)` | A `V2Payload` or a `ReadError`. Use `None` for raw values. |
+
 ## Parquet
 
 [Parquet pages](docs/parquet.md) explains these with examples.

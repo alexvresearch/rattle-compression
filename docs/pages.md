@@ -81,6 +81,36 @@ successful uncompressed bytes only. Limit encoded payload sizes and decoding
 attempts separately. Temporary codec buffers and spare vector capacity can
 increase memory use beyond the uncompressed size.
 
+## Segmented input
+
+On main, run `./run examples/segmented.rt` to [retry a short Snappy page
+and start a second one from the same packet](../examples/segmented.rt).
+
+1. Call `decoder.buffer(compressed_size, size, max_input)` once per page.
+   Use the encoded and decoded sizes from the descriptor. Choose a trusted
+   cap on encoded bytes independently of the decoded page and total limits.
+   An oversized encoded page gives `BufferError::InputLimit(index)`. The
+   decoder then checks its output limits and page count, reporting failures
+   as `BufferError::Decode(error)`. These checks precede any copying.
+2. Pass each incoming slice to `page.push(segment)`. The buffer grows as
+   bytes arrive. Empty slices are fine. Save the returned suffix for the
+   next page. A full buffer returns the entire segment.
+3. Use `decoder.read_buffer(&page, format)` to decode. On
+   `ReadError::Truncated(index)`, keep the buffer and supply the missing
+   bytes. You can also wait until `page.missing() == 0` before trying.
+   A failed read leaves the decoder position, balance and buffered bytes
+   unchanged. A complete corrupt page needs replacement or corrected
+   metadata. Its buffer cannot absorb extra bytes.
+4. A successful read advances the decoder by one page and charges the
+   decoded size. Buffer creation reserves no output, so the read checks
+   the current balance again. Discard the buffer after use. Reading it
+   successfully a second time charges a second page.
+
+For [Parquet V2](parquet.md), include both level streams in the two sizes
+and call `decoder.read_buffer_v2(&page, format, repetition_size, definition_size)`.
+Use the same effective codec and level lengths as for `Reader::read_v2`.
+Keep the buffer alive while the payload borrows levels or raw values.
+
 ## Reading a column chunk
 
 Run `./run examples/chunk.rt` to [count warm hours](../examples/chunk.rt)

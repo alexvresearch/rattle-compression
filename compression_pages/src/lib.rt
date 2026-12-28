@@ -6,7 +6,7 @@
 
 use compression_codecs::{gzip, hybrid, snappy};
 
-ghost { from Prim.Native.Nat use ◌+◌, ◌*◌, ◌≤◌ };
+ghost { from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
 ghost { from RattleGenerated.Prelude use Some, Ok, Err };
 ghost { from native.List use drop, length };
 ghost { from std.List use [] };
@@ -521,6 +521,110 @@ pub enum ReadError {
     Decode(Error),
     /// Number of input bytes left when checking for the end of the chunk.
     TrailingBytes(usize),
+}
+
+/// Failure before accepting any encoded bytes.
+#[derive(Clone, Copy)]
+pub enum BufferError {
+    /// The declared wire size exceeds the caller's input limit.
+    InputLimit(usize),
+    /// The declared output cannot fit the current decoder budget.
+    Decode(Error),
+}
+
+/// One encoded payload assembled from any number of input segments.
+#[derive(Drop)]
+pub struct PageBuffer {
+    compressed_size: usize,
+    size: usize,
+    bytes: Vec<u8>,
+}
+
+impl PageBuffer {
+    /// Number of encoded bytes still needed by this page.
+    pub fn missing(&self) -> usize
+        ensures { result ≡ self.now.compressed_size - length self.now.bytes }
+    {
+        self.compressed_size.saturating_sub(self.bytes.len())
+    }
+
+    /// Encoded bytes received so far, retained across failed reads.
+    pub fn bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now.bytes }
+    {
+        self.bytes.as_slice()
+    }
+
+    /// Copy only the missing prefix. Return the unconsumed part of this segment.
+    pub fn push<'a>(&mut self, segment: &'a [u8]) -> &'a [u8]
+        ensures extent { (self.new.compressed_size ≡ self.old.compressed_size) × (self.new.size ≡ self.old.size) }
+        ensures exact {
+            specs.Pushed self.old self.new segment.now result.now
+        }
+        ensures bound { length self.old.bytes ≤ self.old.compressed_size → length self.new.bytes ≤ self.old.compressed_size }
+    {
+        let n = segment.len().min(self.missing());
+        let (part, tail) = segment.split_at(n);
+        self.bytes.extend_from_slice(part);
+        tail
+    }
+}
+
+impl Decoder {
+    /// Check wire and output caps before buffering. No budget is reserved.
+    pub fn buffer(&self, compressed_size: usize, size: usize, max_input: usize) -> Result<PageBuffer, BufferError>
+        ensures exact {
+            elim result [
+                Ok page ↦ (compressed_size ≤ max_input) × specs.Fits self.now size
+                  × (self.now.position + 1 < 2 ^ 64) × (page.bytes ≡ [])
+                  × (page.compressed_size ≡ compressed_size) × (page.size ≡ size)
+              | Err error ↦ specs.BufferFailure self.now compressed_size size max_input error
+            ]
+        }
+    {
+        if compressed_size > max_input { return Err(BufferError::InputLimit(self.position)); }
+        match self.after_page(size) {
+            Ok(_) => {}
+            Err(error) => return Err(BufferError::Decode(error)),
+        }
+        Ok(PageBuffer { compressed_size, size, bytes: Vec::new() })
+    }
+
+    // Run the ordinary reader against a snapshot. Commit only after validation.
+    fn buffered<'a>(&self, page: &'a PageBuffer) -> Reader<'a>
+        ensures { result ≡ specs.at_buffer self.now page.now.bytes }
+    {
+        let decoder = Decoder { max_page: self.max_page, remaining: self.remaining, position: self.position };
+        Reader { rest: page.bytes(), decoder }
+    }
+
+    /// Decode one buffered page. After Truncated, push more bytes and retry.
+    pub fn read_buffer(&mut self, page: &PageBuffer, format: Format) -> Result<Vec<u8>, ReadError>
+        ensures exact {
+            specs.Buffered self.old self.new page.now format result
+        }
+    {
+        let mut reader = self.buffered(page);
+        let desc = Descriptor { format, compressed_size: page.compressed_size, size: page.size };
+        let bytes = reader.read(desc)?;
+        *self = reader.decoder;
+        Ok(bytes)
+    }
+
+    /// Levels and raw values borrow the buffer. A failed read charges nothing.
+    pub fn read_buffer_v2<'a>(&mut self, page: &'a PageBuffer, format: Option<Format>, repetition_size: usize, definition_size: usize) -> Result<V2Payload<'a>, ReadError>
+        ensures exact {
+            specs.BufferedV2 self.old self.new page.now format repetition_size definition_size result
+        }
+    {
+        let mut reader = self.buffered(page);
+        let desc = V2Descriptor {
+            format, compressed_size: page.compressed_size, size: page.size, repetition_size, definition_size,
+        };
+        let body = reader.read_v2(desc)?;
+        *self = reader.decoder;
+        Ok(body)
+    }
 }
 
 /// Borrow consecutive payloads. The caller supplies each page's metadata.
