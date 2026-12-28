@@ -190,6 +190,8 @@ abbrev pub matches-impl-Places-longest : goal.matches-impl-Places-longest-given 
 matches-impl-Places-longest = record {
   loop-left = λ now. specs.Matches now.input.now now.pos now.end now.best;
   loop-left-measure = λ now. now.left;
+  loop-remaining = λ now. (now.remaining ≤ now.left) × specs.Matches now.input.now now.pos now.end now.best;
+  loop-remaining-measure = λ now. now.remaining;
 }
 
 abbrev pub deflate-impl-Writer-body : goal.deflate-impl-Writer-body-given {0}

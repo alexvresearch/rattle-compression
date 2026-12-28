@@ -1,0 +1,297 @@
+{
+  "encode": {
+    "workload": {
+      "peer": "Python zlib",
+      "version": "1.3.1",
+      "requests": 16384,
+      "level": 6,
+      "format": "zlib",
+      "wbits": 15
+    },
+    "sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be",
+    "check": {
+      "input_bytes": 2489994,
+      "rattle_bytes": 400552,
+      "peer_bytes": 430167
+    },
+    "samples_ns": [
+      {
+        "after": 21001933,
+        "python": 19090054,
+        "before": 21546394
+      },
+      {
+        "python": 18932553,
+        "before": 21474560,
+        "after": 20729558
+      },
+      {
+        "python": 19279137,
+        "after": 19845097,
+        "before": 21744686
+      },
+      {
+        "before": 21692102,
+        "python": 18639511,
+        "after": 20076764
+      },
+      {
+        "after": 19460304,
+        "before": 21989019,
+        "python": 19540846
+      },
+      {
+        "before": 21983853,
+        "after": 20595015,
+        "python": 19433387
+      },
+      {
+        "after": 19968556,
+        "python": 18994178,
+        "before": 21960311
+      },
+      {
+        "python": 19803972,
+        "before": 22015229,
+        "after": 20441557
+      },
+      {
+        "python": 18737261,
+        "after": 20961184,
+        "before": 22330354
+      },
+      {
+        "before": 21424560,
+        "python": 19559221,
+        "after": 20604891
+      },
+      {
+        "after": 20216723,
+        "before": 22050645,
+        "python": 19002386
+      },
+      {
+        "before": 21466977,
+        "after": 20167139,
+        "python": 19681680
+      },
+      {
+        "after": 20258807,
+        "python": 19324846,
+        "before": 22187312
+      },
+      {
+        "python": 18956220,
+        "before": 21663811,
+        "after": 19936139
+      },
+      {
+        "python": 18916345,
+        "after": 19877555,
+        "before": 22310479
+      }
+    ],
+    "binary_sha256": {
+      "before": "ad38b6f409122359a8765ac41a8fc9b71fc6f9ca873e84b176b1d2d03b982e1a",
+      "after": "42b1cc050939039e2744ddf84b832166e656987132bf600931b9a439d0e0dcbf"
+    },
+    "medians_ns": {
+      "before": 21960311,
+      "after": 20216723,
+      "python": 19090054
+    },
+    "wins_against_before": {
+      "after": 15,
+      "python": 15
+    }
+  },
+  "stages": {
+    "samples_ns": [
+      {
+        "before": {
+          "tokenize_match": 18191634,
+          "code": 3344428,
+          "encode": 21984894,
+          "decode": 3441843
+        },
+        "after": {
+          "tokenize_match": 16406294,
+          "code": 3136010,
+          "encode": 19967181,
+          "decode": 3229718
+        }
+      },
+      {
+        "after": {
+          "tokenize_match": 16456629,
+          "code": 3115715,
+          "encode": 20014848,
+          "decode": 3546635
+        },
+        "before": {
+          "tokenize_match": 17960507,
+          "code": 3380007,
+          "encode": 21773227,
+          "decode": 3419343
+        }
+      },
+      {
+        "before": {
+          "tokenize_match": 17942219,
+          "code": 3300927,
+          "encode": 21712727,
+          "decode": 3394343
+        },
+        "after": {
+          "tokenize_match": 16266088,
+          "code": 3150593,
+          "encode": 19856555,
+          "decode": 3311260
+        }
+      },
+      {
+        "after": {
+          "tokenize_match": 16719251,
+          "code": 3164052,
+          "encode": 20327432,
+          "decode": 3486259
+        },
+        "before": {
+          "tokenize_match": 17633256,
+          "code": 3371508,
+          "encode": 21463268,
+          "decode": 3514385
+        }
+      },
+      {
+        "before": {
+          "tokenize_match": 18051631,
+          "code": 3383718,
+          "encode": 21874187,
+          "decode": 3535718
+        },
+        "after": {
+          "tokenize_match": 16234127,
+          "code": 2982548,
+          "encode": 19661055,
+          "decode": 3399510
+        }
+      },
+      {
+        "after": {
+          "tokenize_match": 16575087,
+          "code": 3132634,
+          "encode": 20155473,
+          "decode": 3437510
+        },
+        "before": {
+          "tokenize_match": 17891422,
+          "code": 3317343,
+          "encode": 21655143,
+          "decode": 3393010
+        }
+      },
+      {
+        "before": {
+          "tokenize_match": 17760300,
+          "code": 3287260,
+          "encode": 21457185,
+          "decode": 3262634
+        },
+        "after": {
+          "tokenize_match": 16262836,
+          "code": 3104508,
+          "encode": 19793097,
+          "decode": 3390801
+        }
+      }
+    ],
+    "medians_ms": {
+      "before": {
+        "tokenize_match": 17.942219,
+        "code": 3.344428,
+        "encode": 21.712727,
+        "decode": 3.419343
+      },
+      "after": {
+        "tokenize_match": 16.406294,
+        "code": 3.132634,
+        "encode": 19.967181,
+        "decode": 3.39951
+      }
+    },
+    "check": {
+      "input_bytes": 2489994,
+      "rattle_bytes": 400552,
+      "peer_bytes": 430167
+    },
+    "output_sha256": "172e4b2af380dcae90ddb165a789492e90c0ea93100f79bfdac07e76f05b3602"
+  },
+  "hints": {
+    "samples_ns": {
+      "base": [
+        22839197,
+        23589824,
+        23177156,
+        23816908,
+        23502532,
+        23799158,
+        23515198,
+        24083201,
+        23050572,
+        24047492,
+        22791113,
+        23308240,
+        23823116,
+        23517241,
+        23377532,
+        23946909,
+        24514202,
+        23947575,
+        23665908,
+        23457907,
+        23019780,
+        24922579,
+        23072156,
+        25030079,
+        23785783,
+        23487532,
+        23185614
+      ],
+      "both": [
+        23295323,
+        22836363,
+        23224490,
+        23267656,
+        23381240,
+        23375740,
+        23559032,
+        23353324,
+        23409532,
+        22978322,
+        23336282,
+        23048030,
+        23285364,
+        23188281,
+        23155572,
+        23312615,
+        23573741,
+        23270322,
+        23475032,
+        23291614,
+        22860655,
+        24037658,
+        23111572,
+        24061908,
+        23321406,
+        23282448,
+        23000072
+      ]
+    },
+    "binary_sha256": {
+      "base": "ffb9ac6bd427621f3c0873e55589cb11f9d71443577e87bf03d85ba1d916a78d",
+      "both": "609424d6c58ddf42900f73c06b7e60a3984804b3efb11b43ced8ed426b2448c7"
+    },
+    "archive_sha256": "fc449763d91c0648db020e59d85582a7179190741b833753200b6ee1815e05be"
+  }
+}

@@ -1,6 +1,6 @@
 # Writing DEFLATE tokens
 
-[Latest comparison · Searching for DEFLATE matches](workload-search.md)
+[Latest comparison · Reusing the DEFLATE search key](workload-matches.md)
 
 The [encoder](../compression_codecs/src/deflate.rt) now asks the
 compiler to inline three small operations that write a token, a symbol

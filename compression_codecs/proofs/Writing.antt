@@ -17,7 +17,7 @@ from native.List use drop, get_elem?, length, length-append, replicate, take
 from native.Nat use div-div-eq-div-mul, div-lt_iff_lt-mul, mod-eq_of_lt, mul-le-mul_right, pow-add
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -74,25 +74,71 @@ few-more [] _ _ _ is = absurd (never is)
 few-more (step ∷ steps) zero it all is = grind only (all, is)
 few-more (step ∷ steps) (suc i) it all is = few-more steps i it (grind only all) is
 
+-- The validated hint and the scan both stop just before a larger base.
+abbrev pub NextBound : Steps → ℕ → ℕ → Type 0
+NextBound steps i value =
+  (length steps ≤ i + 1) ⊎ ((next : ℕ × ℕ) × (get_elem? steps (i + 1) ≡ some next) × (value < next.0))
+
+within-step : (most : ℕ) (steps : Steps) (i value : ℕ) (step : ℕ × ℕ) → joins most steps ≡ true
+  → get_elem? steps i ≡ some step → value ≤ most
+  → NextBound steps i value
+  → value < step.0 + 2 ^ step.1
+within-step most steps i value step joined here bound high =
+  let (last, more) = spans most steps i step joined here in
+  elim high [
+    inl end ↦ omega (last end, bound)
+  | inr later ↦ omega (more later.0 later.1, later.2)
+  ]
+
 pub deflate-bucket-cast-result-2 : deflate-bucket-cast-result-2-goal {𝓁}
-deflate-bucket-cast-result-2 known = let it = few-more known.args.steps.now known.loop-i.i known.element-steps.value known.requires.small known.element-steps.is in omega it
+deflate-bucket-cast-result-2 known = let it = few-more known.args.steps.now known.after-if-guess-len.i known.element-steps.value known.requires.small known.element-steps.is in omega it
 
 pub deflate-bucket-returns-clause-few : deflate-bucket-returns-clause-few-goal {𝓁}
 deflate-bucket-returns-clause-few known =
-  let step = known.element-steps.value in let least = known.loop-i.invariant.2 step known.element-steps.is in
-  let less : known.args.value < step.0 + 2 ^ step.1 = elim known.not-then-i-len.branch [
-      inl way ↦ (let it = (spans known.args.most known.args.steps.now known.loop-i.i step known.requires.joins known.element-steps.is).0 (omega (way.if-i-len.is, known.len-2.ensures.value)) in omega (it, known.requires.most))
-    | inr way ↦ (let it = (spans known.args.most known.args.steps.now known.loop-i.i step known.requires.joins known.element-steps.is).1 way.element-steps.value way.element-steps.is in omega (it, way.if-steps-value-then-i-len.is))
+  let step = known.element-steps.value in
+  let i = known.after-if-guess-len.i in let steps = known.args.steps.now in let value = known.args.value in
+  let least : step.0 ≤ value = elim known.after-if-guess-len.branch [
+      inl way ↦ way.loop-i.invariant.2 step (ap (get_elem? steps) (sym way.i-is) ∙ known.element-steps.is)
+    | inr way ↦
+        let both = sym (ap (get_elem? steps) way.i-is ∙ way.element-steps.is) ∙ known.element-steps.is in
+        let eq : way.element-steps.value ≡ step = grind only both in
+        subst (λ x. x.0 ≤ value) eq way.if-steps-value.is
     ] in
-  (few-more known.args.steps.now known.loop-i.i step known.requires.small known.element-steps.is, omega (less, least))
+  let high : NextBound steps i value = elim known.after-if-guess-len.branch [
+      inl way ↦ elim way.not-then-i-len.branch [
+          inl end ↦ inl (omega (way.i-is, way.len-then-steps-value.ensures.value, end.if-i-len.is))
+        | inr more ↦ inr (more.element-steps.value, ap (λ n. get_elem? steps (n + 1)) way.i-is ∙ more.element-steps.is, more.if-steps-value-then-i-len.is)
+        ]
+    | inr way ↦ elim way.not-then-guess-len.branch [
+          inl end ↦ inl (omega (way.i-is, way.len-else-steps-value.ensures.value, end.if-guess-len-else-steps-value.is))
+        | inr more ↦ inr (more.element-steps-2.value, ap (λ n. get_elem? steps (n + 1)) way.i-is ∙ more.element-steps-2.is, more.if-steps-value-then-guess-len.is)
+        ]
+    ] in
+  let less = within-step known.args.most steps i value step known.requires.joins known.element-steps.is known.requires.most.0 high in
+  (few-more known.args.steps.now known.after-if-guess-len.i step known.requires.small known.element-steps.is, omega (less, least))
 
 pub deflate-bucket-returns-clause-step : deflate-bucket-returns-clause-step-goal {𝓁}
 deflate-bucket-returns-clause-step known rest =
-  let step = known.element-steps.value in let least = known.loop-i.invariant.2 step known.element-steps.is in
-  let less : known.args.value < step.0 + 2 ^ step.1 = elim known.not-then-i-len.branch [
-      inl way ↦ (let it = (spans known.args.most known.args.steps.now known.loop-i.i step known.requires.joins known.element-steps.is).0 (omega (way.if-i-len.is, known.len-2.ensures.value)) in omega (it, known.requires.most))
-    | inr way ↦ (let it = (spans known.args.most known.args.steps.now known.loop-i.i step known.requires.joins known.element-steps.is).1 way.element-steps.value way.element-steps.is in omega (it, way.if-steps-value-then-i-len.is))
+  let step = known.element-steps.value in
+  let i = known.after-if-guess-len.i in let steps = known.args.steps.now in let value = known.args.value in
+  let least : step.0 ≤ value = elim known.after-if-guess-len.branch [
+      inl way ↦ way.loop-i.invariant.2 step (ap (get_elem? steps) (sym way.i-is) ∙ known.element-steps.is)
+    | inr way ↦
+        let both = sym (ap (get_elem? steps) way.i-is ∙ way.element-steps.is) ∙ known.element-steps.is in
+        let eq : way.element-steps.value ≡ step = grind only both in
+        subst (λ x. x.0 ≤ value) eq way.if-steps-value.is
     ] in
+  let high : NextBound steps i value = elim known.after-if-guess-len.branch [
+      inl way ↦ elim way.not-then-i-len.branch [
+          inl end ↦ inl (omega (way.i-is, way.len-then-steps-value.ensures.value, end.if-i-len.is))
+        | inr more ↦ inr (more.element-steps.value, ap (λ n. get_elem? steps (n + 1)) way.i-is ∙ more.element-steps.is, more.if-steps-value-then-i-len.is)
+        ]
+    | inr way ↦ elim way.not-then-guess-len.branch [
+          inl end ↦ inl (omega (way.i-is, way.len-else-steps-value.ensures.value, end.if-guess-len-else-steps-value.is))
+        | inr more ↦ inr (more.element-steps-2.value, ap (λ n. get_elem? steps (n + 1)) way.i-is ∙ more.element-steps-2.is, more.if-steps-value-then-guess-len.is)
+        ]
+    ] in
+  let less = within-step known.args.most steps i value step known.requires.joins known.element-steps.is known.requires.most.0 high in
   let bits = bits_in step.1 (known.args.value - step.0) ++ rest in
   ap (λ it. on_some it (λ step. on_some (number_bits step.1 bits) (λ more. some (step.0 + more.0, more.1)))) known.element-steps.is
     ∙ ap (λ it. on_some it (λ more. some (step.0 + more.0, more.1))) (number-back step.1 (known.args.value - step.0) rest (omega (less, least)))

@@ -22,7 +22,7 @@ unfoldable pub added : (input : List ℕ) → (pos : ℕ) → matches-Places →
 added input pos places = cond (ltb (length input - pos) 4) (0, places)
   (get_or places.last (slot_of input pos) 0, record {
     last = set places.last (slot_of input pos) (pos + 1);
-    before = set places.before (pos % 32768)
+    before = set places.before (pos % 65536)
       (cond (ltb (pos - 32768) (get_or places.last (slot_of input pos) 0))
         ((get_or places.last (slot_of input pos) 0 - 1) % 65536)
         ((pos % 65536 + 32768) % 65536));

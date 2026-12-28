@@ -87,10 +87,11 @@ Run one with `./run examples/pipeline.rt`.
 
 ## Benchmarks
 
-On [16,384 gateway events](benches/workload-search.md), the level-six
-zlib round trip took 25.1–25.5 ms here and 22.4–22.6 ms with Python zlib.
+On [16,384 gateway events](benches/workload-matches.md), the level-six
+zlib round trip took 23.50–23.71 ms in Rattle and 22.19–22.58 ms in Python zlib.
 The archives were 400,552 and 430,167 bytes, respectively. Those ranges
 span the medians of three seven-round runs in x86-64 Linux Docker.
+The faster match search costs an extra 64 KiB per active table.
 
 The earlier figures below use four million bytes of readings on one core.
 Lower is better.

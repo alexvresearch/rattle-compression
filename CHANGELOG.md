@@ -2,6 +2,10 @@
 
 ## Unreleased on main
 
+- Reuse the DEFLATE search key across misses, index predecessor links
+  directly and validate suggested code intervals. The [gateway benchmark](benches/workload-matches.md) covers
+  encoding time, archive checks and the extra 64 KiB of working memory.
+
 - Read the next DEFLATE link before comparing a match and keep
   block coding in a separate function. See [encoding and round-trip
   measurements](benches/workload-search.md).

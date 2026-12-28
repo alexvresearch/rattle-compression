@@ -1,5 +1,7 @@
 # Searching for DEFLATE matches
 
+[Latest comparison · Reusing the DEFLATE search key](workload-matches.md)
+
 The [match loop](../compression_codecs/src/matches.rt) gets the next
 link after checking the current distance and before comparing bytes.
 A full match or the far edge of the window still ends the search, so the

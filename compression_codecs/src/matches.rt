@@ -11,13 +11,14 @@ pub(crate) const REACH: usize = 32768;
 
 /// The last place of each hash, and for each place the one before with the
 /// same hash. Heads count from one. Links store positions modulo 65,536 so the next
-/// link can be read without first computing a distance.
+/// link can be read without first computing a distance. Give each such
+/// position a slot so the link itself indexes the table.
 #[derive(Drop)]
 pub(crate) struct Places {
     last: Vec<usize>,
     before: Vec<u16>,
     ghost many_last: { length last ≡ 32768 },
-    ghost many_before: { length before ≡ 32768 },
+    ghost many_before: { length before ≡ 65536 },
 }
 
 /// Bytes that are the same as `size` bytes at another place.
@@ -27,17 +28,13 @@ pub(crate) struct Match {
     pub(crate) size: usize,
 }
 
-/// A copy needs four bytes and must beat the current length. Compare
-/// the four bytes ending at that first winning length before scanning.
+/// Length of the common prefix, up to the end of the search.
 #[inline(always)]
-fn same(input: &[u8], at: usize, pos: usize, end: usize, beat: usize) -> usize
+fn same(input: &[u8], at: usize, pos: usize, end: usize) -> usize
     requires { (at < pos) × (pos ≤ end) × (end ≤ length input.now) }
     ensures room { pos + result ≤ end }
     ensures same { specs.SameRun input.now at pos result }
 {
-    let offset = beat.saturating_sub(3);
-    if end - pos < 4 || offset > end - pos - 4 { return 0; }
-    if word(input, at + offset) != word(input, pos + offset) { return 0; }
     let mut len = 0;
     while pos + len < end && input[at + len] == input[pos + len] { len += 1; }
     len
@@ -56,9 +53,9 @@ fn slot(input: &[u8], pos: usize) -> usize
 impl Places {
     pub(crate) fn new() -> Places
         ensures last { result.last ≡ replicate 32768 0 }
-        ensures before { result.before ≡ replicate 32768 0 }
+        ensures before { result.before ≡ replicate 65536 0 }
     {
-        Places { last: vec![0; 32768], before: vec![0; REACH] }
+        Places { last: vec![0; 32768], before: vec![0; 65536] }
     }
 
     /// This place becomes the last with its hash. The one before it, from one.
@@ -70,7 +67,7 @@ impl Places {
         let slot = slot(input, pos);
         let seen = self.last[slot];
         self.last[slot] = pos + 1;
-        let place = pos % REACH;
+        let place = pos % 65536;
         // A missing predecessor points 32 KiB back. A search reaches this
         // link after 1..32,767 bytes, so it sees a distance of 32,769 to
         // 65,535, outside the window even after the position wraps.
@@ -96,16 +93,27 @@ impl Places {
         let mut link = ((first - 1) % 65536) as u16;
         let mut left = tries;
         while left > 0 {
-            let back = here.wrapping_sub(link) as usize;
-            if back == 0 || back > pos.min(REACH) { break; }
-            // Fetch the next candidate while comparing this one.
-            link = self.before[link as usize % REACH];
-            let at = pos - back;
-            let size = same(input, at, pos, end, best.size.max(previous));
-            if size > best.size { best = Match { at, size }; }
-            // The ring slot at the far edge now belongs to pos itself.
-            if size == end - pos || back == REACH { break; }
-            left -= 1;
+            // A winning copy must agree on the four bytes ending at
+            // the first winning length. Reuse that word across misses.
+            let offset = best.size.max(previous).saturating_sub(3);
+            if end - pos < 4 || offset > end - pos - 4 { break; }
+            let key = word(input, pos + offset);
+            let mut remaining = left;
+            while remaining > 0 {
+                let back = here.wrapping_sub(link) as usize;
+                if back == 0 || back > pos.min(REACH) { return best; }
+                link = self.before[link as usize];
+                let at = pos - back;
+                remaining -= 1;
+                if word(input, at + offset) == key {
+                    let size = same(input, at, pos, end);
+                    if size > best.size { best = Match { at, size }; }
+                    if size == end - pos || back == REACH { return best; }
+                    break;
+                }
+                if back == REACH { return best; }
+            }
+            left = remaining;
         }
         best
     }

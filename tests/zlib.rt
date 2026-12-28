@@ -7,6 +7,15 @@ fn match_choices() {
     assert_eq!(raw::decode(&stream, pairs.len()).as_deref(), Some(&pairs[..]));
     assert_eq!(stream, &[75, 76, 74, 78, 73, 77, 51, 132, 80, 70, 32, 202, 24, 42, 164, 8, 161, 237, 19, 147, 146, 1]);
 
+    // Level 1 visits two candidates. The second misses the longer key,
+    // so the older seven-byte copy is out of budget until level 2.
+    let short = b"abcdXabcdY";
+    let chain = b"abcdefg!abcdXabcdY";
+    let text = b"abcdefg";
+    let two = raw::encode_with(short, text, 1);
+    assert_eq!(raw::encode_with(chain, text, 1), two);
+    assert!(raw::encode_with(chain, text, 2) != two);
+
     // Follow a shorter match to the exact start of the 32 KiB window.
     let mut window = vec![0u8; 32768];
     window[..8].copy_from_slice(b"abcdefgh");

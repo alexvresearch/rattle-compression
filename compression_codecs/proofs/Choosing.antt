@@ -130,6 +130,11 @@ unfolding Matches
 matches-impl-Places-longest-returns-then-first-pos known =
   grind (auto, got, opens)
 
+pub matches-impl-Places-longest-returns-then-back-eq32768 : needs.matches-impl-Places-longest-returns-then-back-eq32768-goal {𝓁}
+unfolding Matches
+matches-impl-Places-longest-returns-then-back-eq32768 known =
+  grind (auto, got, opens)
+
 pub matches-impl-Places-longest-returns : needs.matches-impl-Places-longest-returns-goal {𝓁}
 unfolding Matches
 matches-impl-Places-longest-returns known =

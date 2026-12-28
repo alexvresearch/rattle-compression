@@ -1,6 +1,8 @@
 # Archiving a gateway log batch
 
-[Latest comparison · Searching for DEFLATE matches](workload-search.md)
+[Latest comparison · Reusing the DEFLATE search key](workload-matches.md)
+
+[Previous comparison · Searching for DEFLATE matches](workload-search.md)
 
 [Previous comparison · Writing DEFLATE tokens](workload-writer.md)
 

@@ -12,7 +12,7 @@ from Rattle.compression_codecs.crate.proofs.Running {𝓁} use both-true
 from Rattle.compression_codecs.crate.proofs.Snappy {𝓁} use never, taken-front
 from Rattle.compression_codecs.crate.proofs.Speaking {𝓁} use played-on
 from Rattle.compression_codecs.crate.proofs.Telling {𝓁} use are-all, are-both, are-joined, says-none, says-on
-from Rattle.compression_codecs.crate.proofs.Writing {𝓁} use all-joined, filled
+from Rattle.compression_codecs.crate.proofs.Writing {𝓁} use all-joined, filled, NextBound
 from Rattle.compression_codecs.specs.Deflate use Matches, Says, are_bits, good_token, joins, ordered, play, played, step_of, trimmed_by, trimmed_to
 from Rattle.compression_codecs.specs.Gzip use after_check, after_extra, after_member, after_zero, all_bits, bits_in, blocks_from, bytes_left, crc32, gzip_out, if_on, member_step, on, sum
 from Rattle.compression_codecs.specs.Snappy use Read, SameRun, copied, little, number_in, on_some
@@ -66,50 +66,54 @@ has-step (_ ∷ _) _ _ = omega
 
 pub deflate-bucket-loop-i-init : needs.deflate-bucket-loop-i-init-goal {𝓁}
 deflate-bucket-loop-i-init known =
-  let steps = known.args.steps.now in let value = known.args.value in
-  let start = known.after-if-guess-len in
-  elim start.branch [
-    inl way ↦
-      let entry = way.element-steps.value in
-      let low = way.if-steps-value.is in
-      let here : get_elem? steps start.i ≡ some entry = ap (get_elem? steps) way.i-is ∙ way.element-steps.is in
-      let began : step_of (drop start.i steps) value start.i ≡ step_of steps value 0 =
-        ap (step_of (drop start.i steps) value) (let eq : start.i ≡ 0 + start.i = omega in eq)
-          ∙ skip-bases steps start.i 0 value entry known.requires.ordered here low in
-      (began, omega (way.i-is, way.if-guess-len.is, known.len.ensures.value),
-       λ it there. let eq : entry ≡ it = (let both = sym here ∙ there in grind only both) in subst (λ x. x.0 ≤ value) eq low)
-  | inr way ↦
-      let empty = way.i-is in
-      let n = has-step steps known.args.most known.requires.joins in
-      ((λ j. step_of (drop (empty j) steps) value (empty j)), omega (empty, n),
-       λ it there. known.requires.first it (ap (get_elem? steps) (sym empty) ∙ there))
-  ]
+  (refl, has-step known.args.steps.now known.args.most known.requires.joins, known.requires.first)
 
 pub deflate-bucket-loop-i-preserved : needs.deflate-bucket-loop-i-preserved-goal {𝓁}
 unfolding step_of
 deflate-bucket-loop-i-preserved known =
   let i = known.loop-i.i in let steps = known.args.steps.now in let value = known.args.value in let next = known.element-steps.value in let (same, _, _) = known.loop-i.invariant in
   let is : known.i.result ≡ suc i = omega known.i.is in
-  let (it, here) = item-there steps i (omega (known.if-i-len.is, known.len-2.ensures.value)) in
+  let (it, here) = item-there steps i (omega (known.if-i-len.is, known.len-then-steps-value.ensures.value)) in
   let after : get_elem? steps (suc i) ≡ some next = ap (get_elem? steps) (let it : suc i ≡ i + 1 = omega in it) ∙ known.element-steps.is in
   let rest = drop (suc (suc i)) steps in
   let one : step_of (drop i steps) value i ≡ step_of (next ∷ rest) value (suc i) =
         ap (λ it. step_of it value i) (opens steps i here ∙ ap (λ more. it ∷ more) (opens steps (suc i) after))
           ∙ ap (λ far. cond far (step_of (next ∷ rest) value (suc i)) (i, it.1)) (let it : leb next.0 value ≡ true = grind only known.if-steps-value-then-i-len.is in it) in
   ( (λ j. step_of (drop (is j) steps) value (is j)) ∙ ap (λ it. step_of it value (suc i)) (opens steps (suc i) after) ∙ sym one ∙ same
-  , omega (known.i.is, known.if-i-len.is, known.len-2.ensures.value)
+  , omega (known.i.is, known.if-i-len.is, known.len-then-steps-value.ensures.value)
   , (λ step there. let found : next ≡ step = (let both : some next ≡ some step = sym known.element-steps.is ∙ ap (get_elem? steps) (sym known.i.is) ∙ there in grind only both) in subst (λ it. it.0 ≤ value) found known.if-steps-value-then-i-len.is) )
 
 pub deflate-bucket-returns-clause-place : needs.deflate-bucket-returns-clause-place-goal {𝓁}
 unfolding step_of
 deflate-bucket-returns-clause-place known =
-  let i = known.loop-i.i in let steps = known.args.steps.now in let value = known.args.value in let it = known.element-steps.value in let (same, _, _) = known.loop-i.invariant in
-  let last : step_of (it ∷ drop (suc i) steps) value i ≡ (i, it.1) = elim known.not-then-i-len.branch [
-      inl way ↦ ap (λ rest. step_of (it ∷ rest) value i) (drop_of_length-le steps {i = suc i} (omega (way.if-i-len.is, known.len-2.ensures.value)))
+  let it = known.element-steps.value in
+  let i = known.after-if-guess-len.i in let steps = known.args.steps.now in let value = known.args.value in
+  let least : it.0 ≤ value = elim known.after-if-guess-len.branch [
+      inl way ↦ way.loop-i.invariant.2 it (ap (get_elem? steps) (sym way.i-is) ∙ known.element-steps.is)
     | inr way ↦
-        let next = way.element-steps.value in let after : get_elem? steps (suc i) ≡ some next = ap (get_elem? steps) (let it : suc i ≡ i + 1 = omega in it) ∙ way.element-steps.is in
+        let both = sym (ap (get_elem? steps) way.i-is ∙ way.element-steps.is) ∙ known.element-steps.is in
+        let eq : way.element-steps.value ≡ it = grind only both in
+        subst (λ x. x.0 ≤ value) eq way.if-steps-value.is
+    ] in
+  let high : NextBound steps i value = elim known.after-if-guess-len.branch [
+      inl way ↦ elim way.not-then-i-len.branch [
+          inl end ↦ inl (omega (way.i-is, way.len-then-steps-value.ensures.value, end.if-i-len.is))
+        | inr more ↦ inr (more.element-steps.value, ap (λ n. get_elem? steps (n + 1)) way.i-is ∙ more.element-steps.is, more.if-steps-value-then-i-len.is)
+        ]
+    | inr way ↦ elim way.not-then-guess-len.branch [
+          inl end ↦ inl (omega (way.i-is, way.len-else-steps-value.ensures.value, end.if-guess-len-else-steps-value.is))
+        | inr more ↦ inr (more.element-steps-2.value, ap (λ n. get_elem? steps (n + 1)) way.i-is ∙ more.element-steps-2.is, more.if-steps-value-then-guess-len.is)
+        ]
+    ] in
+  let same : step_of (drop i steps) value i ≡ step_of steps value 0 =
+        ap (step_of (drop i steps) value) (let eq : i ≡ 0 + i = omega in eq)
+          ∙ skip-bases steps i 0 value it known.requires.ordered known.element-steps.is least in
+  let last : step_of (it ∷ drop (suc i) steps) value i ≡ (i, it.1) = elim high [
+      inl end ↦ ap (λ rest. step_of (it ∷ rest) value i) (drop_of_length-le steps {i = suc i} (omega end))
+    | inr later ↦
+        let next = later.0 in let after : get_elem? steps (suc i) ≡ some next = ap (get_elem? steps) (let it : suc i ≡ i + 1 = omega in it) ∙ later.1 in
         ap (λ rest. step_of (it ∷ rest) value i) (opens steps (suc i) after)
-          ∙ ap (λ far. cond far (step_of (next ∷ drop (suc (suc i)) steps) value (suc i)) (i, it.1)) (let it : leb next.0 value ≡ false = grind only way.if-steps-value-then-i-len.is in it)
+          ∙ ap (λ far. cond far (step_of (next ∷ drop (suc (suc i)) steps) value (suc i)) (i, it.1)) (let it : leb next.0 value ≡ false = grind only later.2 in it)
     ] in
   sym (ap (λ it. step_of it value i) (opens steps i known.element-steps.is) ∙ last) ∙ same
 

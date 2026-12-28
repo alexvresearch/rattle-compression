@@ -1,6 +1,6 @@
 # Archiving gateway logs
 
-[Latest comparison · Searching for DEFLATE matches](workload-search.md)
+[Latest comparison · Reusing the DEFLATE search key](workload-matches.md)
 
 [Previous comparison · Following DEFLATE matches across the 32 KiB window](workload-links.md)
 
