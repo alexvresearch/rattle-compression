@@ -5,7 +5,7 @@ use crate::cursor::Cursor;
 use crate::deflate::packed;
 use crate::raw::{joined, room, unpack};
 
-ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌, ◌%◌, ◌/◌ };
+ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌, ◌%◌, ◌/◌ };
 ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from std.Bool use cond };
 ghost { from native.List use length };
@@ -15,6 +15,7 @@ ghost { from std.Path use ◌≡◌ };
 /// Four bytes, the highest first.
 fn big(cursor: &mut Cursor<'_>) -> Option<u32>
     ensures { elim result [ Some it ↦ Some (it, cursor.new.rest.now) | None ↦ None ] ≡ specs.big_in cursor.old.rest.now }
+    ensures shorter { (it : _) → result ≡ Some it → length cursor.new.rest.now < length cursor.old.rest.now }
 {
     let part = cursor.take(4)?;
     Some(part[0] as u32 * 0x100_0000 + part[1] as u32 * 0x1_0000 + part[2] as u32 * 0x100 + part[3] as u32)
@@ -24,6 +25,7 @@ fn big(cursor: &mut Cursor<'_>) -> Option<u32>
 fn start<'a>(dictionary: &'a [u8], cursor: &mut Cursor<'_>) -> Option<&'a [u8]>
     ensures { elim result [ Some it ↦ Some (it.now, cursor.new.rest.now) | None ↦ None ] ≡ specs.after_start dictionary.now cursor.old.rest.now }
     ensures size { (it : _) → result ≡ Some it → length it.now ≤ length dictionary.now }
+    ensures shorter { (it : _) → result ≡ Some it → length cursor.new.rest.now ≤ length cursor.old.rest.now }
 {
     let head = cursor.take(2)?;
     if head[0] % 16 != 8 || head[0] >= 128 || (head[0] as u32 * 256 + head[1] as u32) % 31 != 0 { return None; }
@@ -32,16 +34,44 @@ fn start<'a>(dictionary: &'a [u8], cursor: &mut Cursor<'_>) -> Option<&'a [u8]>
     Some(dictionary)
 }
 
-fn whole(dictionary: &[u8], input: &[u8], limit: usize) -> Option<Vec<u8>>
+fn stream<'a>(dictionary: &[u8], input: &'a [u8], limit: usize) -> Option<(Vec<u8>, &'a [u8])>
     requires { length dictionary.now + limit ≤ 18446744073709551615 }
-    ensures { result ≡ specs.zlib_out dictionary.now limit input.now }
+    ensures { elim result [ Some it ↦ Some (it.0, it.1.now) | None ↦ None ] ≡ specs.zlib_step dictionary.now limit input.now }
+    ensures size { (it : _) → result ≡ Some it → length it.0 ≤ limit }
+    ensures progress { (it : _) → result ≡ Some it → length it.1.now < length input.now }
 {
     let mut cursor = Cursor { rest: input };
     let dictionary = start(dictionary, &mut cursor)?;
     let (out, rest) = unpack(dictionary, cursor.rest, limit)?;
     let mut cursor = Cursor { rest };
     let sum = big(&mut cursor)?;
-    if sum == adler32(&out) && cursor.rest.is_empty() { Some(out) } else { None }
+    if sum == adler32(&out) { Some((out, cursor.rest)) } else { None }
+}
+
+/// Read the first complete zlib stream and return the bytes after its Adler-32.
+pub fn decode_stream<'a>(input: &'a [u8], limit: usize) -> Option<(Vec<u8>, &'a [u8])>
+    ensures { elim result [ Some it ↦ Some (it.0, it.1.now) | None ↦ None ] ≡ specs.zlib_step [] limit input.now }
+    ensures size { (it : _) → result ≡ Some it → length it.0 ≤ limit }
+    ensures progress { (it : _) → result ≡ Some it → length it.1.now < length input.now }
+{
+    stream(&[], input, limit)
+}
+
+/// Use the supplied dictionary only when the stream requests its identifier.
+pub fn decode_stream_with<'a>(dictionary: &[u8], input: &'a [u8], limit: usize) -> Option<(Vec<u8>, &'a [u8])>
+    ensures { elim result [ Some it ↦ Some (it.0, it.1.now) | None ↦ None ] ≡ specs.zlib_step dictionary.now (specs.room dictionary.now limit) input.now }
+    ensures size { (it : _) → result ≡ Some it → length it.0 ≤ limit }
+    ensures progress { (it : _) → result ≡ Some it → length it.1.now < length input.now }
+{
+    stream(dictionary, input, room(dictionary, limit))
+}
+
+fn whole(dictionary: &[u8], input: &[u8], limit: usize) -> Option<Vec<u8>>
+    requires { length dictionary.now + limit ≤ 18446744073709551615 }
+    ensures { result ≡ specs.zlib_out dictionary.now limit input.now }
+{
+    let (out, rest) = stream(dictionary, input, limit)?;
+    if rest.is_empty() { Some(out) } else { None }
 }
 
 /// The bytes, if there are exactly `expected`, the checksum is right and

@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- [Read a single zlib stream](API.md#reading-one-zlib-stream-unreleased-on-main)
+  with an output limit and optional preset dictionary. Keep the unread suffix.
+
 - Read [flat Parquet V2 dictionary IDs](docs/parquet.md#flat-dictionary-indices)
   with a row limit, null placement and dictionary bounds checks.
 

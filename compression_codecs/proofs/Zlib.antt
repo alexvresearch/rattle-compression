@@ -4,19 +4,20 @@ mod Zlib {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.compression_codecs.crate.needs as needs
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌-◌, ◌≤◌, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use got, joined, no-more, opens, same-drop, take-all
+from Rattle.compression_codecs.crate.proofs.Blocks {𝓁} use blocks-left, bytes-less
 from Rattle.compression_codecs.crate.proofs.Members {𝓁} use next-member
-from Rattle.compression_codecs.crate.proofs.Reading {𝓁} use bytes-after
+from Rattle.compression_codecs.crate.proofs.Reading {𝓁} use eight-each, bytes-after
 from Rattle.compression_codecs.crate.proofs.Snappy {𝓁} use taken-front
 from Rattle.compression_codecs.crate.proofs.Writing {𝓁} use all-joined
 from Rattle.compression_codecs.specs.Gzip use ahead, all_bits, blocks_from, bytes_left, members_from, packed, sum
 from Rattle.compression_codecs.specs.Snappy use Read, on_some
-from Rattle.compression_codecs.specs.Zlib use adler32, adler_update, adler_on, after_blocks, after_start, asks, big, big_in, exactly, good_start, plain_out, plain_step, room, zlib_out
+from Rattle.compression_codecs.specs.Zlib use checked_stream, zlib_step, adler32, adler_update, adler_on, after_blocks, after_start, asks, big, big_in, exactly, good_start, plain_out, plain_step, room, zlib_out
 from Rattle.core.specs.Lemmas.Auto use auto
 from RattleGenerated.Prelude use Some
 from native.Nat use mul-le-mul_right, suc-mul
 from native.Bool use eqb
 from native.List use drop, drop_of_length-le, get_elem?, get_or, length, length-append, take
-from std.Bool use cond, false, true, ◌&&◌
+from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -112,6 +113,28 @@ gzip-decode_within-returns-then-is_empty known =
   let ends : eqb (length rest) 0 ≡ true = sym known.is_empty.ensures.value ∙ known.if-is_empty.is in
   sym (same ∙ step ∙ ap (λ it. cond it (some after) (members_from less limit after rest)) ends)
 
+-- The bit cursor can retain no more whole bytes than the supplied input.
+raw-left : (dictionary input out left rest : List ℕ) (limit : ℕ)
+  → blocks_from (length (all_bits input)) (length dictionary + limit) 0 dictionary (all_bits input) ≡ some (out, left)
+  → rest ≡ bytes_left left → length rest ≤ length input
+raw-left dictionary input out left rest limit got same =
+  let bits = all_bits input in
+  let a = blocks-left (length bits) (length dictionary + limit) 0 dictionary bits (out, left) got in
+  let b = bytes-less left in let c = eight-each input in
+  omega only (a, b, c, ap length same)
+
+pub raw-unpack-returns-then-is_empty-clause-shorter : needs.raw-unpack-returns-then-is_empty-clause-shorter-goal {𝓁}
+raw-unpack-returns-then-is_empty-clause-shorter known it is =
+  let dictionary = known.args.dictionary.now in let out = known.borrow-inflate-2.new in let left = ahead known.borrow-inflate.new in let text = all_bits known.args.input.now in
+  let got : blocks_from (length text) (length dictionary + known.args.limit) 0 dictionary text ≡ some (out, left) = grind auto in
+  raw-left dictionary known.args.input.now out left it.1.now known.args.limit got (grind (auto, is))
+
+pub raw-unpack-returns-clause-shorter : needs.raw-unpack-returns-clause-shorter-goal {𝓁}
+raw-unpack-returns-clause-shorter known it is =
+  let dictionary = known.args.dictionary.now in let out = known.borrow-inflate-2.new in let left = ahead known.borrow-inflate.new in let text = all_bits known.args.input.now in
+  let got : blocks_from (length text) (length dictionary + known.args.limit) 0 dictionary text ≡ some (out, left) = grind auto in
+  raw-left dictionary known.args.input.now out left it.1.now known.args.limit got (grind (auto, is))
+
 pub raw-unpack-returns-in_err-inflate : needs.raw-unpack-returns-in_err-inflate-goal {𝓁}
 unfolding plain_step
 raw-unpack-returns-in_err-inflate known = grind auto
@@ -180,21 +203,69 @@ pub zlib-start-returns : needs.zlib-start-returns-goal {𝓁}
 unfolding after_start
 zlib-start-returns known = grind auto
 
-pub zlib-whole-returns-in_err-dictionary : needs.zlib-whole-returns-in_err-dictionary-goal {𝓁}
-unfolding zlib_out after_blocks
-zlib-whole-returns-in_err-dictionary known = grind auto
+pub zlib-stream-returns-in_err-dictionary : needs.zlib-stream-returns-in_err-dictionary-goal {𝓁}
+unfolding zlib_step
+zlib-stream-returns-in_err-dictionary known = grind auto
+
+pub zlib-stream-returns-in_err-out : needs.zlib-stream-returns-in_err-out-goal {𝓁}
+unfolding zlib_step
+zlib-stream-returns-in_err-out known = grind auto
+
+pub zlib-stream-returns-in_err-sum : needs.zlib-stream-returns-in_err-sum-goal {𝓁}
+unfolding zlib_step
+zlib-stream-returns-in_err-sum known = grind auto
+
+pub zlib-stream-returns : needs.zlib-stream-returns-goal {𝓁}
+unfolding zlib_step
+zlib-stream-returns known = grind auto
+
+-- The existing whole-input specification is a stream plus an empty suffix.
+abbrev end-of : List ℕ × List ℕ → Option (List ℕ)
+end-of it = cond (eqb (length it.1) 0) (some it.0) none
+
+strict-end : (it : List ℕ × List ℕ) → after_blocks it ≡ on_some (checked_stream it) end-of
+unfolding after_blocks
+strict-end it = by (big_in it.1)
+  where
+    by : (sum : Option (ℕ × List ℕ))
+      → on_some sum (λ s. cond (eqb s.0 (adler32 it.0) && eqb (length s.1) 0) (some it.0) none)
+      ≡ on_some (on_some sum (λ s. cond (eqb s.0 (adler32 it.0)) (some (it.0, s.1)) none)) end-of
+    by none = refl
+    by (some s) = check (eqb s.0 (adler32 it.0))
+      where
+        check : (ok : Bool) → cond (ok && eqb (length s.1) 0) (some it.0) none
+          ≡ on_some (cond ok (some (it.0, s.1)) none) end-of
+        check true = refl
+        check false = refl
+
+closed : (dictionary : List ℕ) (limit : ℕ) (text : List ℕ) → zlib_out dictionary limit text ≡ on_some (zlib_step dictionary limit text) end-of
+unfolding zlib_out zlib_step
+closed dictionary limit text = head (after_start dictionary text)
+  where
+    body : (out : Read) → on_some out after_blocks ≡ on_some (on_some out checked_stream) end-of
+    body none = refl
+    body (some it) = strict-end it
+    head : (start : Read) → on_some start (λ it. on_some (plain_step it.0 limit it.1) after_blocks)
+      ≡ on_some (on_some start (λ it. on_some (plain_step it.0 limit it.1) checked_stream)) end-of
+    head none = refl
+    head (some it) = body (plain_step it.0 limit it.1)
 
 pub zlib-whole-returns-in_err-out : needs.zlib-whole-returns-in_err-out-goal {𝓁}
-unfolding zlib_out after_blocks
-zlib-whole-returns-in_err-out known = grind auto
-
-pub zlib-whole-returns-in_err-sum : needs.zlib-whole-returns-in_err-sum-goal {𝓁}
-unfolding zlib_out after_blocks
-zlib-whole-returns-in_err-sum known = grind auto
+zlib-whole-returns-in_err-out known =
+  let step = closed known.args.dictionary.now known.args.limit known.args.input.now in grind (auto, step)
 
 pub zlib-whole-returns : needs.zlib-whole-returns-goal {𝓁}
-unfolding zlib_out after_blocks
-zlib-whole-returns known = grind auto
+zlib-whole-returns known =
+  let step = closed known.args.dictionary.now known.args.limit known.args.input.now in grind (auto, step)
+
+pub zlib-decode_stream_with-stream-requires : needs.zlib-decode_stream_with-stream-requires-goal {𝓁}
+unfolding room
+zlib-decode_stream_with-stream-requires known = grind auto
+
+pub zlib-decode_stream_with-returns-clause-size : needs.zlib-decode_stream_with-returns-clause-size-goal {𝓁}
+unfolding room
+zlib-decode_stream_with-returns-clause-size known it is =
+  let bound = known.stream.ensures.size it is in grind (auto, bound)
 
 -- ---- Blocks without a wrapper
 

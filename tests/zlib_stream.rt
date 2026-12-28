@@ -1,0 +1,67 @@
+use compression::zlib;
+
+fn boundaries() {
+    for level in [0u32, 1, 6, 9] {
+        let first = zlib::encode_at(b"first", level);
+        for cut in 0..first.len() {
+            assert!(zlib::decode_stream(&first[..cut], 5).is_none());
+        }
+        let mut input = first.clone();
+        let second = zlib::encode(b"second");
+        input.extend_from_slice(&second);
+        let (data, tail) = zlib::decode_stream(&input, 5).unwrap();
+        assert_eq!(data, b"first");
+        assert_eq!(tail, second.as_slice());
+        assert_eq!(zlib::decode_stream(tail, 6), Some((b"second".to_vec(), &b""[..])));
+        assert!(zlib::decode_stream(&input, 4).is_none());
+        assert!(zlib::decode_within(&input, 11).is_none());
+        assert!(zlib::decode(&input, 5).is_none());
+        assert!(zlib::decode_with(b"unused", &input, 5).is_none());
+        let (plain, rest) = zlib::decode_stream_with(b"unused", &input, usize::MAX).unwrap();
+        assert_eq!(plain, b"first");
+        assert_eq!(rest, second.as_slice());
+        for at in [0, 1, first.len() - 4, first.len() - 1] {
+            let mut damaged = input.clone();
+            damaged[at] ^= 1;
+            assert!(zlib::decode_stream(&damaged, 5).is_none());
+        }
+        let last = input.len() - 1;
+        input[last] ^= 1;
+        let (plain, rest) = zlib::decode_stream(&input, 5).unwrap();
+        assert_eq!(plain, b"first");
+        assert!(zlib::decode_stream(rest, 6).is_none());
+    }
+    let mut empty = zlib::encode(b"");
+    empty.extend_from_slice(b"index");
+    let (data, tail) = zlib::decode_stream(&empty, 0).unwrap();
+    assert!(data.is_empty());
+    assert_eq!(tail, b"index");
+}
+
+fn dictionary() {
+    // The two histories agree on the last window but have different IDs.
+    let dictionary = b"0123456789".repeat(4000);
+    let mut other = dictionary.clone();
+    other[0] ^= 1;
+    let data = b"4567890123456789".repeat(500);
+    let mut packed = zlib::encode_with(&dictionary, &data, 6);
+    let end = packed.len();
+    packed.extend_from_slice(b"tail");
+    for cut in 0..end {
+        assert!(zlib::decode_stream_with(&dictionary, &packed[..cut], data.len()).is_none());
+    }
+    assert!(zlib::decode_stream(&packed, data.len()).is_none());
+    assert!(zlib::decode_stream_with(&other, &packed, data.len()).is_none());
+    assert!(zlib::decode_stream_with(&dictionary, &packed, data.len() - 1).is_none());
+    let (bytes, rest) = zlib::decode_stream_with(&dictionary, &packed, usize::MAX).unwrap();
+    assert_eq!(bytes, data);
+    assert_eq!(rest, b"tail");
+    packed[2] ^= 1;
+    assert!(zlib::decode_stream_with(&dictionary, &packed, data.len()).is_none());
+}
+
+fn main() {
+    boundaries();
+    dictionary();
+    println!("ok zlib stream boundaries, output budgets, dictionaries and trailers");
+}

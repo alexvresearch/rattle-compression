@@ -1,0 +1,18 @@
+use compression::zlib;
+
+fn main() {
+    let history = b"Oslo,";
+    let mut batches = zlib::encode_with(history, b"Oslo,18\n", 6);
+    batches.extend_from_slice(&zlib::encode(b"Lima,21\n"));
+    let mut rest = batches.as_slice();
+    let mut remaining = 16usize;
+    let mut count = 0usize;
+    while !rest.is_empty() {
+        let (rows, tail) = zlib::decode_stream_with(history, rest, remaining).unwrap();
+        remaining -= rows.len();
+        count += 1;
+        rest = tail;
+    }
+    assert_eq!(count, 2);
+    assert_eq!(remaining, 0);
+}

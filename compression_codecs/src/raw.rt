@@ -14,6 +14,8 @@ ghost { from std.Path use ◌≡◌ };
 pub(crate) fn unpack<'a>(dictionary: &[u8], input: &'a [u8], limit: usize) -> Option<(Vec<u8>, &'a [u8])>
     requires { length dictionary.now + limit ≤ 18446744073709551615 }
     ensures { elim result [ Some it ↦ Some (it.0, it.1.now) | None ↦ None ] ≡ specs.plain_step dictionary.now limit input.now }
+    ensures size { (it : _) → result ≡ Some it → length it.0 ≤ limit }
+    ensures shorter { (it : _) → result ≡ Some it → length it.1.now ≤ length input.now }
 {
     let mut out = dictionary.to_vec();
     let mut bits = Bits::new(input);

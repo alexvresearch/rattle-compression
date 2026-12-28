@@ -199,6 +199,30 @@ fn main() {
     assert_eq!(reader.remaining(), 0);
     let Ok(()) = reader.finish() else {{ panic!(); }};
 """
+    # Compare the returned suffix with Python's unused_data. The first
+    # stream includes a sync flush and requires the preset history.
+    history = b"south,97\nnorth,12\n"
+    writer = zlib.compressobj(level=6, zdict=history)
+    first = (writer.compress(DATA[:50000]) + writer.flush(zlib.Z_SYNC_FLUSH)
+             + writer.compress(DATA[50000:90001]) + writer.flush())
+    fixed = zlib.compressobj(strategy=zlib.Z_FIXED)
+    second = fixed.compress(DATA[90001:]) + fixed.flush()
+    archive = first + second + b"end"
+    reader = zlib.decompressobj(zdict=history)
+    if reader.decompress(archive) != DATA[:90001] or not reader.eof or reader.unused_data != second + b"end":
+        raise ValueError("Wrong zlib dictionary fixture or stream boundary")
+    source += f"""
+    let packed = {list(archive)};
+    let history = {list(history)};
+    assert!(zlib::decode_stream(&packed, original.len()).is_none());
+    assert!(zlib::decode_stream_with(&history, &packed, 90000).is_none());
+    let (first, rest) = zlib::decode_stream_with(&history, &packed, 90001).unwrap();
+    assert_eq!(first.as_slice(), &original[..90001]);
+    assert_eq!(rest, &packed[{len(first)}..]);
+    let (second, rest) = zlib::decode_stream(rest, original.len() - first.len()).unwrap();
+    assert_eq!(second.as_slice(), &original[90001..]);
+    assert_eq!(rest, b"end");
+"""
     first = gzip.compress(DATA[:90001], mtime=123)
     second = gzip.compress(DATA[90001:], mtime=456)
     source += f"""

@@ -1,5 +1,5 @@
 ghost { from native.List use drop, length };
-ghost { from Prim.Native.Nat use ◌≤◌, ◌<◌, ◌^◌ };
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌, ◌<◌, ◌^◌ };
 ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from std.Path use ◌≡◌ };
 
@@ -12,6 +12,7 @@ impl<'a> Cursor<'a> {
     #[inline(always)]
     pub(crate) fn take(&mut self, n: usize) -> Option<&'a [u8]>
         ensures { elim result [ Some it ↦ Some (it.now, self.new.rest.now) | None ↦ None ] ≡ specs.taken n self.old.rest.now }
+        ensures consumed { (it : _) → result ≡ Some it → length self.new.rest.now + n ≡ length self.old.rest.now }
     {
         if n > self.rest.len() { return None; }
         let (data, rest) = self.rest.split_at(n);

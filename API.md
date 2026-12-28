@@ -33,7 +33,27 @@ except where noted below.
   Both return `None` for concatenated frames or any other trailing bytes.
 - `lz4` and `zstd` don't read files that need a dictionary.
 - `zstd` caps explicit window descriptors at 512 MiB. For single-segment frames the window is the content size, bounded by the output limit in the aggregate readers.
-- Only the last 32 KiB of a `zlib` or `raw` dictionary are of use. Reading needs the same one.
+- DEFLATE copies reach the last 32 KiB of a preset dictionary. Supply the whole dictionary to zlib so its Adler-32 identifier can be checked.
+
+## Reading one zlib stream (unreleased on main)
+
+`zlib::decode_stream(input, limit)` and
+`zlib::decode_stream_with(dictionary, input, limit)` return
+`Option<(Vec<u8>, &[u8])>`. The first element holds at most `limit`
+decoded bytes. The second borrows everything after the first stream's
+Adler-32 trailer. A successful read consumes input even for empty output.
+It leaves the suffix unchecked.
+
+The plain call supplies an empty dictionary. The second call uses the
+supplied dictionary only when the header requests it. The dictionary
+does not count against the output budget. The decoder may copy it into
+its work buffer, so choose a trusted dictionary size separately.
+
+A missing or incomplete stream, dictionary ID mismatch, corrupt input
+or exceeded limit returns `None`. Keep the entire stream for a retry.
+These calls need a complete stream in memory. The existing `decode`,
+`decode_within` and `decode_with` still reject any trailing bytes.
+See [two batches sharing an output limit](examples/zlib_stream.rt).
 
 ## GZIP member metadata (unreleased on main)
 
