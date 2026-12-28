@@ -17,6 +17,11 @@ adler_on a b (byte ∷ rest) = adler_on ((a + byte) % 65521) ((b + (a + byte)) %
 abbrev pub adler32 : List ℕ → ℕ
 adler32 bytes = (adler_on 1 0 bytes).1 * 65536 + (adler_on 1 0 bytes).0
 
+abbrev pub adler_update : ℕ → List ℕ → ℕ
+adler_update previous bytes =
+  let sums = adler_on (previous % 65536 % 65521) (previous / 65536 % 65521) bytes in
+  sums.1 * 65536 + sums.0
+
 -- Four bytes, the highest first.
 abbrev pub big : ℕ → List ℕ
 big n = n / 16777216 ∷ n / 65536 % 256 ∷ n / 256 % 256 ∷ n % 256 ∷ []

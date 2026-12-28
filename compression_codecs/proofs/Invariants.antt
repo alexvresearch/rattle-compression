@@ -332,9 +332,9 @@ adler-part = record {
   loop-i-measure = λ now. length now.bytes - now.i;
 }
 
-abbrev pub adler-adler32 : goal.adler-adler32-given {0}
-adler-adler32 = record {
-  loop-rest = λ now. (now.a < 65521) × (now.b < 65521) × (specs.adler_on now.a now.b now.rest.now ≡ specs.adler_on 1 0 now.bytes.now);
+abbrev pub adler-adler32_update : goal.adler-adler32_update-given {0}
+adler-adler32_update = record {
+  loop-rest = λ now. (now.a < 65521) × (now.b < 65521) × (specs.adler_on now.a now.b now.rest.now ≡ specs.adler_on (now.previous % 65536 % 65521) (now.previous / 65536 % 65521) now.bytes.now);
   loop-rest-measure = λ now. length now.rest;
 }
 

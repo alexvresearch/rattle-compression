@@ -46,11 +46,19 @@ missing or incorrect trailer on a flagged frame. The original `encode` and
 
 ## Checksums
 
-| Call | Used by |
-| --- | --- |
-| `crc::crc32(bytes)` | GZIP, Parquet |
-| `crc::crc32c(bytes)` | Framed Snappy |
-| `adler::adler32(bytes)` | zlib |
+| Whole input | Next chunk (unreleased on main) | Start with | Used by |
+| --- | --- | --- | --- |
+| `crc::crc32(bytes)` | `crc::crc32_update(previous, bytes)` | `0` | GZIP, Parquet |
+| `crc::crc32c(bytes)` | `crc::crc32c_update(previous, bytes)` | `0` | Framed Snappy |
+| `adler::adler32(bytes)` | `adler::adler32_update(previous, bytes)` | `1` | zlib |
+
+Pass the previous `u32` result and the next `&[u8]` in order. Each result is
+the checksum of all bytes so far. You can start with a whole-input call
+and continue with updates. An empty chunk leaves a valid checksum unchanged.
+Use CRC values as returned, without flipping bits. Adler-32 reduces each
+16-bit half of a supplied seed modulo 65521, even for an empty chunk.
+
+See [checksums across chunks](examples/checksums.rt).
 
 ## Pages
 

@@ -10,7 +10,7 @@ from Rattle.compression_codecs.crate.proofs.Snappy {𝓁} use taken-front
 from Rattle.compression_codecs.crate.proofs.Writing {𝓁} use all-joined
 from Rattle.compression_codecs.specs.Gzip use ahead, all_bits, blocks_from, bytes_left, members_from, packed, sum
 from Rattle.compression_codecs.specs.Snappy use Read, on_some
-from Rattle.compression_codecs.specs.Zlib use adler32, adler_on, after_blocks, after_start, asks, big, big_in, exactly, good_start, plain_out, plain_step, room, zlib_out
+from Rattle.compression_codecs.specs.Zlib use adler32, adler_update, adler_on, after_blocks, after_start, asks, big, big_in, exactly, good_start, plain_out, plain_step, room, zlib_out
 from Rattle.core.specs.Lemmas.Auto use auto
 from RattleGenerated.Prelude use Some
 from native.Nat use mul-le-mul_right, suc-mul
@@ -69,8 +69,8 @@ adler-part-loop-i-preserved known =
   , carry + (a + x), now
   , (λ j. adler_on (sym next-a j) (sym next-b j) (drop (sym next j) bytes)) ∙ sym (ap (adler_on (a % 65521) (carry % 65521)) (opens bytes i known.element-bytes.is)) ∙ same )
 
-pub adler-adler32-loop-rest-preserved : needs.adler-adler32-loop-rest-preserved-goal {𝓁}
-adler-adler32-loop-rest-preserved known =
+pub adler-adler32_update-loop-rest-preserved : needs.adler-adler32_update-loop-rest-preserved-goal {𝓁}
+adler-adler32_update-loop-rest-preserved known =
   let (_, _, same) = known.loop-rest.invariant in let rest = known.loop-rest.rest.now in let a = known.loop-rest.a in let b = known.loop-rest.b in
   let first = known.split_at-first.result.0.now in let after = known.split_at-first.result.1.now in
   let cut' : first ++ after ≡ rest = (λ i. known.split_at-first.ensures.front i ++ known.split_at-first.ensures.rest i) ∙ take-all rest known.min.result in
@@ -78,12 +78,32 @@ adler-adler32-loop-rest-preserved known =
   ( small.0, small.1
   , (λ i. adler_on (known.part-a.ensures.sums i).0 (known.part-a.ensures.sums i).1 after) ∙ sym (adler-joined a b first after) ∙ ap (adler_on a b) cut' ∙ same )
 
+adler-small : (a b : ℕ) (bytes : List ℕ) → a < 65521 → b < 65521
+  → ((adler_on a b bytes).0 < 65521) × ((adler_on a b bytes).1 < 65521)
+adler-small _ _ [] left right = (left, right)
+adler-small a b (byte ∷ bytes) _ _ = adler-small ((a + byte) % 65521) ((b + (a + byte)) % 65521) bytes omega omega
+
+resume-adler : (previous : ℕ) (bytes prefix : List ℕ) → previous ≡ adler32 prefix
+  → adler_update previous bytes ≡ adler32 (prefix ++ bytes)
+resume-adler previous bytes prefix is =
+  let sums = adler_on 1 0 prefix in
+  let (left, right) = adler-small 1 0 prefix omega omega in
+  let packed : previous ≡ sums.1 * 65536 + sums.0 = is in
+  let a : previous % 65536 % 65521 ≡ sums.0 = omega only (packed, left) in
+  let b : previous / 65536 % 65521 ≡ sums.1 = omega only (packed, left, right) in
+  ap (λ (it : ℕ × ℕ). it.1 * 65536 + it.0) ((λ i. adler_on (a i) (b i) bytes) ∙ sym (adler-joined 1 0 prefix bytes))
+
 pub adler-adler32-returns : needs.adler-adler32-returns-goal {𝓁}
-adler-adler32-returns known =
+adler-adler32-returns known = known.adler32_update.ensures.value.0
+
+pub adler-adler32_update-returns : needs.adler-adler32_update-returns-goal {𝓁}
+adler-adler32_update-returns known =
   let (_, _, same) = known.loop-rest.invariant in
   let ends : known.loop-rest.rest.now ≡ [] = grind auto in
-  let last : (known.loop-rest.a, known.loop-rest.b) ≡ adler_on 1 0 known.args.bytes.now = sym (ap (adler_on known.loop-rest.a known.loop-rest.b) ends) ∙ same in
-  ap (λ (it : ℕ × ℕ). it.1 * 65536 + it.0) last
+  let prev = known.args.previous in
+  let last : (known.loop-rest.a, known.loop-rest.b) ≡ adler_on (prev % 65536 % 65521) (prev / 65536 % 65521) known.args.bytes.now = sym (ap (adler_on known.loop-rest.a known.loop-rest.b) ends) ∙ same in
+  let exact = ap (λ (it : ℕ × ℕ). it.1 * 65536 + it.0) last in
+  (exact, λ prefix is. exact ∙ resume-adler prev known.args.bytes.now prefix is)
 
 pub gzip-decode_within-returns-then-is_empty : needs.gzip-decode_within-returns-then-is_empty-goal {𝓁}
 gzip-decode_within-returns-then-is_empty known =

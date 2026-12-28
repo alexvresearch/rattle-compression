@@ -2,6 +2,10 @@
 
 ## Unreleased on main
 
+- Continue CRC32, CRC32C and Adler-32 across chunks with
+  [three update functions](API.md#checksums). Each call returns the checksum
+  of all bytes seen so far.
+
 - Write each DEFLATE match in one pass using a 64-bit accumulator.
   Skip history positions with fewer than four bytes remaining.
   The [gateway benchmark](benches/workload-emission.md) and 306 additional checks

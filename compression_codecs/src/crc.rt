@@ -3,6 +3,7 @@
 use crate::copies::word;
 use crate::crc_tables::{CASTAGNOLI, GZIP};
 
+ghost { from std.List use ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// Eight bytes at a time, and then one by one.
@@ -34,12 +35,32 @@ fn run(table: &[u32; 2048], first: u32, bytes: &[u8]) -> u32
 pub fn crc32(bytes: &[u8]) -> u32
     ensures { result ≡ specs.crc32 bytes.now }
 {
-    0xffff_ffff - run(&GZIP, 0xffff_ffff, bytes)
+    crc32_update(0, bytes)
 }
 
 /// CRC32C, the checksum of framed Snappy.
 pub fn crc32c(bytes: &[u8]) -> u32
     ensures { result ≡ specs.crc32c bytes.now }
 {
-    0xffff_ffff - run(&CASTAGNOLI, 0xffff_ffff, bytes)
+    crc32c_update(0, bytes)
+}
+
+/// Continue CRC32 from a finished checksum. Start with zero.
+pub fn crc32_update(previous: u32, bytes: &[u8]) -> u32
+    ensures {
+        (result ≡ specs.crc_update 3988292384 previous bytes.now)
+          × ((prefix : _) → specs.ByteList prefix → previous ≡ specs.crc32 prefix → result ≡ specs.crc32 (prefix ++ bytes.now))
+    }
+{
+    0xffff_ffff - run(&GZIP, 0xffff_ffff - previous, bytes)
+}
+
+/// Continue CRC32C from a finished checksum. Start with zero.
+pub fn crc32c_update(previous: u32, bytes: &[u8]) -> u32
+    ensures {
+        (result ≡ specs.crc_update 2197175160 previous bytes.now)
+          × ((prefix : _) → specs.ByteList prefix → previous ≡ specs.crc32c prefix → result ≡ specs.crc32c (prefix ++ bytes.now))
+    }
+{
+    0xffff_ffff - run(&CASTAGNOLI, 0xffff_ffff - previous, bytes)
 }

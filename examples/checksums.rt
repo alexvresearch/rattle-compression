@@ -1,0 +1,17 @@
+use compression::{adler, crc};
+
+fn main() {
+    // Resume a checksum computed before the next bytes arrived.
+    let first = b"123";
+    let mut gzip = crc::crc32(first);
+    let mut snappy = crc::crc32c(first);
+    let mut zlib = adler::adler32(first);
+    for chunk in [b"456", b"789"] {
+        gzip = crc::crc32_update(gzip, chunk);
+        snappy = crc::crc32c_update(snappy, chunk);
+        zlib = adler::adler32_update(zlib, chunk);
+    }
+    assert_eq!(gzip, 0xcbf4_3926);
+    assert_eq!(snappy, 0xe306_9283);
+    assert_eq!(zlib, 0x091e_01de);
+}

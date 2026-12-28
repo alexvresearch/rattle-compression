@@ -2,6 +2,7 @@
 
 ghost { from Prim.Native.Nat use ◌≤◌, ◌<◌ };
 ghost { from native.List use length };
+ghost { from std.List use ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// Few enough bytes that the sums stay below 2³² without a remainder.
@@ -31,9 +32,20 @@ fn part(bytes: &[u8], first: u32, second: u32) -> (u32, u32)
 pub fn adler32(bytes: &[u8]) -> u32
     ensures { result ≡ specs.adler32 bytes.now }
 {
+    adler32_update(1, bytes)
+}
+
+/// Continue Adler-32 from a finished checksum. Start with one.
+/// Each half of the seed is reduced modulo 65521 before adding bytes.
+pub fn adler32_update(previous: u32, bytes: &[u8]) -> u32
+    ensures {
+        (result ≡ specs.adler_update previous bytes.now)
+          × ((prefix : _) → previous ≡ specs.adler32 prefix → result ≡ specs.adler32 (prefix ++ bytes.now))
+    }
+{
     let mut rest = bytes;
-    let mut a = 1;
-    let mut b = 0;
+    let mut a = previous % 65536 % 65521;
+    let mut b = previous / 65536 % 65521;
     while !rest.is_empty() {
         let (first, after) = rest.split_at(rest.len().min(MANY));
         (a, b) = part(first, a, b);

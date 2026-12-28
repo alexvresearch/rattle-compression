@@ -5,7 +5,7 @@ use Rattle.compression_codecs.crate.needs as needs
 from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.compression_codecs.crate.proofs.Huffman {𝓁} use drop-twice
 from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use opens, take-all
-from Rattle.compression_codecs.specs.Gzip use CrcTable, crc_bits, crc_byte, crc_from
+from Rattle.compression_codecs.specs.Gzip use ByteList, CrcTable, crc_update, crc_bits, crc_byte, crc_from
 from Rattle.core.specs.Numbers.Bits use little_endian
 from native.Bits use bit_xor-zero, bit_xor_assoc, bit_xor_cancel_left, bit_xor_comm, bit_xor_step, mul-two-pow-bit_xor, bit_xor-lt-two-pow
 from native.Bool use eqb
@@ -172,8 +172,44 @@ gzip-right = refl
 castagnoli-right : all_right 2197175160 crc_tables-CASTAGNOLI-value 0 ≡ true
 castagnoli-right = refl
 
+-- A finished CRC can be complemented twice without losing a bit.
+bits-small : (poly count n : ℕ) → poly < 2 ^ 32 → n < 2 ^ 32 → crc_bits poly count n < 2 ^ 32
+bits-small _ zero _ _ fits = fits
+bits-small poly (suc count) n small fits = bits-small poly count (turn poly n) small (next (eqb (n % 2) 0))
+  where
+    next : (even : Bool) → cond even (n / 2) (bit_xor (n / 2) poly) < 2 ^ 32
+    next true = omega fits
+    next false = bit_xor-lt-two-pow 32 (n / 2) poly (omega fits) small
+
+crc-small : (poly crc : ℕ) (bytes : List ℕ) → poly < 2 ^ 32 → crc < 2 ^ 32 → ByteList bytes → crc_from poly crc bytes < 2 ^ 32
+crc-small _ _ [] _ fits _ = fits
+crc-small poly crc (byte ∷ rest) small fits valid =
+  let low = bit_xor-lt-two-pow 8 (crc % 256) byte omega (valid 0 byte refl) in
+  let high = bits-small poly 8 (bit_xor (crc % 256) byte) small (omega low) in
+  crc-small poly (crc_byte poly crc byte) rest small
+    (bit_xor-lt-two-pow 32 (crc / 256) (crc_bits poly 8 (bit_xor (crc % 256) byte)) (omega fits) high)
+    (λ i. valid (suc i))
+
+resume-crc : (poly previous : ℕ) (bytes prefix : List ℕ) → poly < 2 ^ 32 → ByteList prefix
+  → previous ≡ 4294967295 - crc_from poly 4294967295 prefix
+  → crc_update poly previous bytes ≡ 4294967295 - crc_from poly 4294967295 (prefix ++ bytes)
+resume-crc poly previous bytes prefix small valid is =
+  let fits = crc-small poly 4294967295 prefix small omega valid in
+  let raw : 4294967295 - previous ≡ crc_from poly 4294967295 prefix = omega only (fits, is) in
+  ap (λ n. 4294967295 - n) (ap (λ n. crc_from poly n bytes) raw ∙ sym (crc-joined poly 4294967295 prefix bytes))
+
 pub crc-crc32-returns : needs.crc-crc32-returns-goal {𝓁}
-crc-crc32-returns known = ap (λ n. 4294967295 - n) (known.run.ensures.value 3988292384 (right-table 3988292384 crc_tables-GZIP-value gzip-right))
+crc-crc32-returns known = known.crc32_update.ensures.value.0
+
+pub crc-crc32_update-returns : needs.crc-crc32_update-returns-goal {𝓁}
+crc-crc32_update-returns known =
+  let exact = ap (λ n. 4294967295 - n) (known.run.ensures.value 3988292384 (right-table 3988292384 crc_tables-GZIP-value gzip-right)) in
+  (exact, λ prefix valid is. exact ∙ resume-crc 3988292384 known.args.previous known.args.bytes.now prefix omega valid is)
 
 pub crc-crc32c-returns : needs.crc-crc32c-returns-goal {𝓁}
-crc-crc32c-returns known = ap (λ n. 4294967295 - n) (known.run.ensures.value 2197175160 (right-table 2197175160 crc_tables-CASTAGNOLI-value castagnoli-right))
+crc-crc32c-returns known = known.crc32c_update.ensures.value.0
+
+pub crc-crc32c_update-returns : needs.crc-crc32c_update-returns-goal {𝓁}
+crc-crc32c_update-returns known =
+  let exact = ap (λ n. 4294967295 - n) (known.run.ensures.value 2197175160 (right-table 2197175160 crc_tables-CASTAGNOLI-value castagnoli-right)) in
+  (exact, λ prefix valid is. exact ∙ resume-crc 2197175160 known.args.previous known.args.bytes.now prefix omega valid is)

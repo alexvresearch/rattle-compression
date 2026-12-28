@@ -121,7 +121,7 @@ def tool_program(data):
 def program(frames):
     # The single-file runner reads its source from a tar stream. Embed the
     # reference bytes so this check also works with a remote Docker daemon.
-    source = r'''use compression::{gzip, lz4, raw, snappy_frames, zlib, zstd};
+    source = r'''use compression::{adler, crc, gzip, lz4, raw, snappy_frames, zlib, zstd};
 use compression::pages::{Decoder, Descriptor, Encoder, Format, Reader};
 use std::io::{self, Write};
 
@@ -132,6 +132,25 @@ fn main() {
     let mut chunk = Vec::new();
     let mut directory = Vec::new();
 '''
+    source += f"""
+    let mut a = 1u32;
+    let mut c = 0u32;
+    let mut s = 0u32;
+    let mut at = 0usize;
+    let mut seed = 19usize;
+    while at < original.len() {{
+        seed = (seed * 109 + 89) % 8192;
+        let end = (at + 1 + seed).min(original.len());
+        let part = &original[at..end];
+        a = adler::adler32_update(a, part);
+        c = crc::crc32_update(c, part);
+        s = crc::crc32c_update(s, part);
+        at = end;
+    }}
+    assert_eq!(a, {zlib.adler32(DATA)}u32);
+    assert_eq!(c, {zlib.crc32(DATA)}u32);
+    assert_eq!(s, {crc32c(DATA)}u32);
+"""
     for name, frame in frames.items():
         suffix = "_frame" if name == "lz4" else ""
         variant = {"gzip": "Gzip", "lz4": "Lz4Frame", "zstd": "Zstd"}[name]

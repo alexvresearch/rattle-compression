@@ -23,6 +23,12 @@ abbrev pub crc_from : (poly crc : ℕ) → List ℕ → ℕ
 crc_from _ crc [] = crc
 crc_from poly crc (byte ∷ rest) = crc_from poly (crc_byte poly crc byte) rest
 
+abbrev pub crc_update : (poly previous : ℕ) → List ℕ → ℕ
+crc_update poly previous bytes = 4294967295 - crc_from poly (4294967295 - previous) bytes
+
+abbrev pub ByteList : List ℕ → Type 0
+ByteList bytes = (i byte : ℕ) → get_elem? bytes i ≡ some byte → byte < 256
+
 abbrev pub crc32 : List ℕ → ℕ
 crc32 bytes = 4294967295 - crc_from 3988292384 4294967295 bytes
 

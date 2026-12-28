@@ -12,11 +12,12 @@ The original tools and their format documents are the reference: zlib, `snappy`,
 | Snappy | Blocks, and frames with checksums | Blocks below 4 GiB |
 | LZ4 | Blocks and frames, levels 1 to 9, checksums | One frame at a time, no dictionaries |
 | Zstandard | Reading and writing, levels 1 to 9, several frames, skippable frames, checksums when reading and optional checksums when writing (unreleased on main) | No dictionaries, windows up to 512 MiB |
-| Checksums | CRC32, CRC32C, Adler-32 | |
+| Checksums | CRC32, CRC32C, Adler-32, with incremental updates (unreleased on main) | |
 | Pages | Every format above except zlib and framed Snappy, under a limit for each page and for all | |
 | Parquet | Version 2 pages, levels, plain INT32 and BYTE_ARRAY | No page headers, no nested columns |
 
-Everything works on whole buffers in memory.
+The codecs still read and write whole buffers in memory. Checksums can
+continue across chunks with one 32-bit value each.
 
 ## Next
 
