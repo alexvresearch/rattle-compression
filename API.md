@@ -56,7 +56,26 @@ Concatenate complete members to store several batches. Each carries its
 own CRC32 and uncompressed length. The existing `decode` and `decode_within`
 readers join their contents and discard the metadata. The existing writers
 still omit both text fields and use timestamp zero.
-See [two named CSV batches](examples/gzip_metadata.rt).
+
+## Reading one GZIP member (unreleased on main)
+
+`gzip::decode_member(input, limit)` returns `Option<(Vec<u8>, &[u8])>`.
+On success you get at most `limit` uncompressed bytes and the borrowed
+input immediately after the first trailer. Each call starts with fresh
+DEFLATE history and checks that member's CRC32 and size. Even an empty
+member consumes input. The suffix can contain another member or unrelated
+bytes. The call leaves it unchecked.
+
+A missing, incomplete, damaged or oversized first member returns `None`.
+Retain the complete input for a retry. There is no partial output or
+separate indication of truncation. The limit covers decoded data only.
+The reader scans and discards optional header fields.
+
+For an archive, keep passing the suffix until it is empty. Subtract each
+batch length from the remaining output budget as in
+[two named CSV batches](examples/gzip_metadata.rt). A later member can fail
+after you have processed earlier batches. Use `decode_within` if you need
+the whole archive checked before using any output.
 
 ## Incremental LZ4 writing (unreleased on main)
 

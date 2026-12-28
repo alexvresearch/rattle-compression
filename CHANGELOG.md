@@ -2,6 +2,7 @@
 
 ## Unreleased on main
 
+- [Read one GZIP member](API.md#reading-one-gzip-member-unreleased-on-main) under an output limit and keep the unread suffix.
 - Write [GZIP members with names, timestamps and comments](API.md#gzip-member-metadata-unreleased-on-main).
   Set a byte limit for the optional text fields. Existing writers retain
   their default header.

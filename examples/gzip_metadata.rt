@@ -8,4 +8,17 @@ fn main() {
     }
     let data = gzip::decode_within(&archive, 1024).unwrap();
     assert_eq!(data, b"north,12\nsouth,97\n".to_vec());
+
+    // Process each batch separately under a shared output budget.
+    let mut rest = archive.as_slice();
+    let mut remaining = 1024usize;
+    let mut count = 0usize;
+    while !rest.is_empty() {
+        let (rows, tail) = gzip::decode_member(rest, remaining).unwrap();
+        assert_eq!(rows, if count == 0 { b"north,12\n".to_vec() } else { b"south,97\n".to_vec() });
+        remaining -= rows.len();
+        rest = tail;
+        count += 1;
+    }
+    assert_eq!(count, 2);
 }

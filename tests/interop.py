@@ -155,6 +155,22 @@ fn main() {
     assert_eq!(c, {zlib.crc32(DATA)}u32);
     assert_eq!(s, {crc32c(DATA)}u32);
 """
+    first = gzip.compress(DATA[:90001], mtime=123)
+    second = gzip.compress(DATA[90001:], mtime=456)
+    source += f"""
+    let mut archive = {list(first + second)};
+    let (one, rest) = gzip::decode_member(&archive, 90001).unwrap();
+    assert_eq!(one.as_slice(), &original[..90001]);
+    assert_eq!(rest, &archive[{len(first)}..]);
+    let (two, tail) = gzip::decode_member(rest, original.len() - one.len()).unwrap();
+    assert_eq!(two.as_slice(), &original[90001..]);
+    assert!(tail.is_empty());
+    assert_eq!(gzip::decode(&archive, original.len()).unwrap(), original);
+    archive[{len(first + second) - 8}] ^= 1;
+    let (_, damaged) = gzip::decode_member(&archive, 90001).unwrap();
+    assert!(gzip::decode_member(damaged, original.len()).is_none());
+    assert!(gzip::decode_within(&archive, original.len()).is_none());
+"""
     # Separate linked blocks, checksums and a metadata record. Split in
     # the middle of a row so swapping frames cannot preserve the output.
     left = subprocess.check_output(["lz4", "-q", "-c", "-B4", "-BD", "-BX"], input=DATA[:90001])

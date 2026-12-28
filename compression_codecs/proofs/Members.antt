@@ -163,3 +163,11 @@ pub gzip-decode_within-loop-cursor-smaller : needs.gzip-decode_within-loop-curso
 gzip-decode_within-loop-cursor-smaller known =
   let after = known.borrow-member-2.new in let rest = known.borrow-member.new.rest.now in
   let less = member-less known.args.limit known.loop-cursor.out known.loop-cursor.cursor.rest.now (after, rest) (grind auto) in omega only less
+
+pub gzip-decode_member-returns-clause-progress : needs.gzip-decode_member-returns-clause-progress-goal {𝓁}
+gzip-decode_member-returns-clause-progress known it is =
+  let rest = known.borrow-member.new.rest.now in let out = known.borrow-member-2.new in
+  let step : member_step known.args.limit [] known.args.input.now ≡ some (out, rest) = grind auto in
+  let less = member-less known.args.limit [] known.args.input.now (out, rest) step in
+  let same : it.1.now ≡ rest = grind only is in
+  omega only (less, ap length same)

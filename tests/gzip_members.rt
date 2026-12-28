@@ -1,0 +1,40 @@
+use compression::gzip;
+
+fn main() {
+    let mut archive = gzip::encode_member(b"one", 6, 9, b"a", b"first", 8).unwrap();
+    let second = gzip::encode(b"two");
+    archive.extend_from_slice(&second);
+    let (first, rest) = gzip::decode_member(&archive, 3).unwrap();
+    assert_eq!(first, b"one".to_vec());
+    assert_eq!(rest, second.as_slice());
+    assert_eq!(gzip::decode_member(rest, 3), Some((b"two".to_vec(), &b""[..])));
+
+    let boundary = archive.len() - second.len();
+    for cut in 0..boundary {
+        assert!(gzip::decode_member(&archive[..cut], 3).is_none());
+    }
+    assert!(gzip::decode_member(&archive, 2).is_none());
+    for cut in boundary..archive.len() {
+        let (_, suffix) = gzip::decode_member(&archive[..cut], 3).unwrap();
+        assert_eq!(suffix, &archive[boundary..cut]);
+        assert!(gzip::decode_member(suffix, 3).is_none());
+    }
+    let len = archive.len();
+    for pos in [boundary, len - 8, len - 4] {
+        let mut damaged = archive.clone();
+        damaged[pos] ^= 1;
+        let (one, suffix) = gzip::decode_member(&damaged, 3).unwrap();
+        assert_eq!(one, b"one".to_vec());
+        assert_eq!(suffix, &damaged[boundary..]);
+        assert!(gzip::decode_member(suffix, 3).is_none());
+        assert!(gzip::decode_within(&damaged, 6).is_none());
+    }
+
+    let mut empty = gzip::encode(b"");
+    empty.extend_from_slice(b"index");
+    let (nothing, tail) = gzip::decode_member(&empty, 0).unwrap();
+    assert!(nothing.is_empty());
+    assert_eq!(tail, &b"index"[..]);
+    assert!(gzip::decode_within(&empty, 0).is_none());
+    println!("ok GZIP boundaries, output limits, truncation and independent trailers");
+}

@@ -7,7 +7,7 @@ use crate::inflate::inflate;
 ghost { from Prim.Native.Nat use ◌≤◌, ◌+◌, ◌<◌ };
 ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from native.List use length };
-ghost { from std.List use List, ◌++◌ };
+ghost { from std.List use List, [], ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// Go past a zero byte.
@@ -65,6 +65,20 @@ fn member(cursor: &mut Cursor<'_>, out: &mut Vec<u8>, limit: usize) -> Option<()
     let from = start.min(out.len());
     if crc32(&out[from..]) != sum || ((out.len() - from) % 0x1_0000_0000) as u32 != size { return None; }
     Some(())
+}
+
+/// Decode only the first complete member, checking its CRC and size.
+/// Return at most `limit` bytes and the untouched suffix after the trailer.
+/// A missing, truncated, invalid or oversized first member gives `None`.
+pub fn decode_member<'a>(input: &'a [u8], limit: usize) -> Option<(Vec<u8>, &'a [u8])>
+    ensures exact { elim result [ Some it ↦ Some (it.0, it.1.now) | None ↦ None ] ≡ specs.member_step limit [] input.now }
+    ensures progress { (it : _) → result ≡ Some it → length it.1.now < length input.now }
+    ensures room { (it : _) → result ≡ Some it → length it.0 ≤ limit }
+{
+    let mut cursor = Cursor { rest: input };
+    let mut out = Vec::new();
+    member(&mut cursor, &mut out, limit)?;
+    Some((out, cursor.rest))
 }
 
 /// The bytes of one GZIP member or more, if there are at most `limit` in all.
