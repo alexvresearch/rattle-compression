@@ -2,11 +2,12 @@ use crate::{word, MAGIC, STORED};
 use crate::checksum::checksum;
 use crate::search::Places;
 
-ghost { from Prim.Native.Nat use ℕ };
-ghost { from RattleGenerated.Prelude use Some };
-ghost { from native.List use length };
-ghost { from std.Bool use Bool, false, true };
-ghost { from std.List use List, [], ◌++◌ };
+ghost { from Prim.Native.Nat use min, ◌+◌, ◌-◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.Bool use eqb, leb };
+ghost { from native.List use length, take };
+ghost { from std.Bool use cond, false, true };
+ghost { from std.List use [], ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// What a length adds beyond the 15 that fit in its token.
@@ -126,10 +127,7 @@ pub fn encode_block_at(input: &[u8], level: u32) -> Vec<u8>
 fn chunk(out: &mut Vec<u8>, block: &[u8], level: u32, max: usize)
     requires size { (1 ≤ length block.now) × (length block.now ≤ max) }
     requires max { max ≤ 4194304 }
-    ensures {
-        (stored : Bool) × (body : List ℕ) × (out.new ≡ out.old ++ specs.chunk_bytes false (stored, body, []))
-          × ((before : List ℕ) → specs.GoodChunk true max before (stored, body, before ++ block.now))
-    }
+    ensures { specs.WrittenBlock max out.old out.new block.now }
 {
     let packed = encode_block_at(block, level);
     if packed.len() < block.len() {
@@ -187,4 +185,71 @@ pub fn encode_frame_at(input: &[u8], level: u32) -> Vec<u8>
 {
     // Larger blocks let copies reach further back.
     if input.len() <= 65536 { frame(input, level, 0x40, 65536) } else { frame(input, level, 0x70, 4_194_304) }
+}
+
+/// Incremental LZ4 frame with independent blocks. The caller owns the
+/// output buffer and drains it in order. The limit includes bytes already there.
+#[derive(Drop)]
+pub struct FrameWriter {
+    limit: usize,
+    finished: bool,
+}
+
+impl FrameWriter {
+    /// Append the seven-byte header, or change nothing if it does not fit.
+    pub fn new(out: &mut Vec<u8>, limit: usize) -> Option<Self>
+        ensures {
+            elim result [
+                Some it ↦ (length out.old + 7 ≤ limit) × (it.limit ≡ limit) × (it.finished ≡ false)
+                  × (out.new ≡ out.old ++ specs.stream_header)
+              | None ↦ (limit < length out.old + 7) × (out.new ≡ out.old)
+            ]
+        }
+    {
+        if limit.saturating_sub(out.len()) < 7 { return None; }
+        // FLG 0x60, BD 0x40 and their XXH32 descriptor check byte.
+        out.extend_from_slice(&[4, 34, 77, 24, 96, 64, 130]);
+        Some(Self { limit, finished: false })
+    }
+
+    /// Return the number of input bytes consumed, or None after finish.
+    /// With nonempty input, Some(0) means drain the buffer and retry.
+    pub fn write(&self, input: &[u8], out: &mut Vec<u8>) -> Option<usize>
+        ensures progress {
+            result ≡ cond self.now.finished None
+              (Some (min (min (length input.now) 65536) (self.now.limit - length out.old - 4)))
+        }
+        ensures output {
+            elim result [
+                None ↦ out.new ≡ out.old
+              | Some n ↦ cond (eqb n 0) (out.new ≡ out.old)
+                  ((length out.new ≤ self.now.limit) × specs.WrittenBlock 65536 out.old out.new (take n input.now))
+            ]
+        }
+    {
+        if self.finished { return None; }
+        let room = self.limit.saturating_sub(out.len()).saturating_sub(4);
+        let size = input.len().min(65536).min(room);
+        if size == 0 { return Some(0); }
+        let (part, _) = input.split_at(size);
+        chunk(out, part, 1, 65536);
+        Some(size)
+    }
+
+    /// Append the end mark once. False means drain and retry.
+    pub fn finish(&mut self, out: &mut Vec<u8>) -> bool
+        ensures limit { self.new.limit ≡ self.old.limit }
+        ensures closed { self.new.finished ≡ result }
+        ensures exact {
+            cond self.old.finished ((result ≡ true) × (out.new ≡ out.old))
+              ((result ≡ leb (length out.old + 4) self.old.limit)
+                × (out.new ≡ cond result (out.old ++ specs.stream_end) out.old))
+        }
+    {
+        if self.finished { return true; }
+        if self.limit.saturating_sub(out.len()) < 4 { return false; }
+        out.extend_from_slice(&[0, 0, 0, 0]);
+        self.finished = true;
+        true
+    }
 }

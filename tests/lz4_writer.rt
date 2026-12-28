@@ -1,0 +1,77 @@
+use compression::lz4::{FrameWriter, decode_frame, decode_frame_within, decode_frames_within};
+
+fn write_frame(data: &[u8], limit: usize) -> Vec<u8> {
+    let mut buffer = Vec::new();
+    let mut writer = FrameWriter::new(&mut buffer, limit).unwrap();
+    let mut frame = Vec::new();
+    let mut at = 0usize;
+    while at < data.len() {
+        let old = buffer.clone();
+        let count = writer.write(&data[at..], &mut buffer).unwrap();
+        assert_eq!(count, (data.len() - at).min(65536).min((limit - old.len()).saturating_sub(4)));
+        assert_eq!(&buffer[..old.len()], &old[..]);
+        assert!(buffer.len() <= limit);
+        if count == 0 {
+            assert_eq!(buffer, old);
+            assert!(!buffer.is_empty());
+            frame.extend_from_slice(&buffer);
+            buffer.truncate(0);
+        } else {
+            assert!(buffer.len() > old.len() + 4);
+            assert!(buffer.len() <= old.len() + count + 4);
+            at += count;
+        }
+    }
+    let old = buffer.clone();
+    if !writer.finish(&mut buffer) {
+        assert_eq!(buffer, old);
+        frame.extend_from_slice(&buffer);
+        buffer.truncate(0);
+        assert!(writer.finish(&mut buffer));
+    }
+    assert!(buffer.len() <= limit);
+    let done = buffer.clone();
+    assert!(writer.finish(&mut buffer));
+    assert_eq!(writer.write(b"bad", &mut buffer), None);
+    assert_eq!(writer.write(b"", &mut buffer), None);
+    assert_eq!(buffer, done);
+    frame.extend_from_slice(&buffer);
+    assert_eq!(decode_frame(&frame, data.len()), Some(data.to_vec()));
+    assert_eq!(decode_frame_within(&frame, data.len()), Some(data.to_vec()));
+    frame
+}
+
+fn main() {
+    let mut out = Vec::new();
+    assert!(FrameWriter::new(&mut out, 6).is_none());
+    assert!(out.is_empty());
+    out.push(42);
+    assert!(FrameWriter::new(&mut out, 7).is_none());
+    assert_eq!(out, vec![42]);
+    let mut writer = FrameWriter::new(&mut out, 12).unwrap();
+    assert_eq!(out, vec![42, 4, 34, 77, 24, 96, 64, 130]);
+    assert_eq!(writer.write(b"", &mut out), Some(0));
+    assert_eq!(writer.write(b"x", &mut out), Some(0));
+    assert!(writer.finish(&mut out));
+    assert_eq!(out, vec![42, 4, 34, 77, 24, 96, 64, 130, 0, 0, 0, 0]);
+
+    let empty = write_frame(b"", 7);
+    let mut both = write_frame(b"north", 7);
+    both.extend_from_slice(&empty);
+    both.extend_from_slice(&write_frame(b"south", 11));
+    assert_eq!(decode_frames_within(&both, 10), Some(b"northsouth".to_vec()));
+
+    let mut noise = Vec::new();
+    let mut state = 7u32;
+    for _ in 0..131073 {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        noise.push((state / 16777216) as u8);
+    }
+    for n in [1usize, 65535, 65536, 65537, 131073] {
+        let stored = write_frame(&noise[..n], 65547);
+        assert_eq!(stored[10], 128);
+        let compressed = write_frame(&vec![7; n], usize::MAX);
+        if n > 1 { assert!(compressed.len() < n); }
+    }
+    println!("ok LZ4 writer limits, drain, retry, end mark and round trips");
+}

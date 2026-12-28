@@ -1,0 +1,29 @@
+use compression::lz4::{decode_frame_within, FrameWriter};
+
+fn main() {
+    // Collect the output here so the example can check it. In an I/O loop,
+    // send each buffer to the destination before reusing it.
+    let mut sink = Vec::new();
+    let mut buffer = Vec::new();
+    let mut writer = FrameWriter::new(&mut buffer, 4096).unwrap();
+    for batch in [b"north,12\n".repeat(2000), b"south,97\n".repeat(3000)] {
+        let mut at = 0usize;
+        while at < batch.len() {
+            let n = writer.write(&batch[at..], &mut buffer).unwrap();
+            if n == 0 {
+                sink.extend_from_slice(&buffer);
+                buffer.truncate(0);
+            }
+            at += n;
+        }
+    }
+    if !writer.finish(&mut buffer) {
+        sink.extend_from_slice(&buffer);
+        buffer.truncate(0);
+        assert!(writer.finish(&mut buffer));
+    }
+    sink.extend_from_slice(&buffer);
+    let rows = decode_frame_within(&sink, 45000).unwrap();
+    assert_eq!(rows.len(), 45000);
+    println!("{} bytes in a {}-byte frame", rows.len(), sink.len());
+}

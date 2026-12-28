@@ -4,11 +4,11 @@ mod Frames {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Numbers.Bits use little_endian
-from Rattle.compression_lz4.crate.needs use decode-chunk-returns-clause-more-goal, decode-frame-loop-src-preserved-goal, decode-header-returns-clause-read-goal, encode-chunk-returns-goal, encode-frame-loop-pos-preserved-goal, encode-frame-returns-clause-format-goal
+from Rattle.compression_lz4.crate.needs use encode-impl-FrameWriter-new-returns-goal, decode-chunk-returns-clause-more-goal, decode-frame-loop-src-preserved-goal, decode-header-returns-clause-read-goal, encode-chunk-returns-goal, encode-frame-loop-pos-preserved-goal, encode-frame-returns-clause-format-goal
 from Rattle.compression_lz4.crate.proofs.Blocks {𝓁} use cut, joined, long-drop, no-more, opens, take-all, take-on
 from Rattle.compression_lz4.crate.proofs.Reading {𝓁} use copied-long
 from Rattle.compression_lz4.crate.proofs.Steps {𝓁} use chunk-step
-from Rattle.compression_lz4.specs use chunk_in, Chunk, EndsWell, GoodChunk, GoodChunks, IsBlock, IsFlags, Piece, Reaches, after_piece, chunk_bytes, chunks_bytes, copied, descriptor, end_of, frame_end, header_bytes, last_copy, max_of, on, length_bytes, literal_bytes, pieces_bytes, replayed, xxh32
+from Rattle.compression_lz4.specs use stream_header, xxh_byte, xxh_finish, chunk_in, Chunk, EndsWell, GoodChunk, GoodChunks, IsBlock, IsFlags, Piece, Reaches, after_piece, chunk_bytes, chunks_bytes, copied, descriptor, end_of, frame_end, header_bytes, last_copy, max_of, on, length_bytes, literal_bytes, pieces_bytes, replayed, xxh32
 from RattleGenerated.Prelude use Some, ⊤
 from native.Bool use eqb
 from native.List use drop, get_elem?, get_or, length, length-append, take
@@ -125,15 +125,15 @@ decode-chunk-returns-clause-more known _ =
       , (inr (omega (tag-is, tag-some)), omega (long, known.if-size-max.is), omega (high, limit), subst (λ n. IsBlock n before body after) history-is block) )
   ]
 
-chunks-more : (summed : Bool) (chunks : List Chunk) (chunk : Chunk) → chunks_bytes summed (chunks ++ [ chunk ]) ≡ chunks_bytes summed chunks ++ chunk_bytes summed chunk
+pub chunks-more : (summed : Bool) (chunks : List Chunk) (chunk : Chunk) → chunks_bytes summed (chunks ++ [ chunk ]) ≡ chunks_bytes summed chunks ++ chunk_bytes summed chunk
 chunks-more summed [] chunk = no-more (chunk_bytes summed chunk)
 chunks-more summed (first ∷ rest) chunk = ap (λ it. chunk_bytes summed first ++ it) (chunks-more summed rest chunk) ∙ sym (joined (chunk_bytes summed first) (chunks_bytes summed rest) (chunk_bytes summed chunk))
 
-end-more : (before : List ℕ) (chunks : List Chunk) (chunk : Chunk) → end_of before (chunks ++ [ chunk ]) ≡ chunk.2
+pub end-more : (before : List ℕ) (chunks : List Chunk) (chunk : Chunk) → end_of before (chunks ++ [ chunk ]) ≡ chunk.2
 end-more _ [] _ = refl
 end-more _ (first ∷ rest) chunk = end-more first.2 rest chunk
 
-good-more : (independent : Bool) (max : ℕ) (before : List ℕ) (chunks : List Chunk) (chunk : Chunk) → GoodChunks independent max before chunks → GoodChunk independent max (end_of before chunks) chunk → GoodChunks independent max before (chunks ++ [ chunk ])
+pub good-more : (independent : Bool) (max : ℕ) (before : List ℕ) (chunks : List Chunk) (chunk : Chunk) → GoodChunks independent max before chunks → GoodChunk independent max (end_of before chunks) chunk → GoodChunks independent max before (chunks ++ [ chunk ])
 good-more _ _ _ [] _ _ good = (good, tt)
 good-more independent max _ (first ∷ rest) chunk (one, more) good = (one, good-more independent max first.2 rest chunk more good)
 
@@ -233,14 +233,20 @@ encode-chunk-returns known =
       let second : known.args.out.new ≡ way.borrow-extend_from_slice.new ++ packed = grind (auto, way.extend_from_slice-then-len-len.ensures.value, way.deref.ensures.value) in
       ( false, packed
       , second ∙ ap (λ it. it ++ packed) first ∙ joined known.args.out.old way.to_le_bytes.result packed ∙ (λ i. known.args.out.old ++ (sym tag i ++ sym (no-more packed) i))
-      , (λ before. (inr (some-bytes packed block known.encode_block_at-packed.ensures.format), omega (shorter, most), (let it = length-append before block in omega (it, most)), block-after before packed block known.encode_block_at-packed.ensures.format)) )
+      , (λ before. (inr (some-bytes packed block known.encode_block_at-packed.ensures.format), omega (shorter, most), (let it = length-append before block in omega (it, most)), block-after before packed block known.encode_block_at-packed.ensures.format))
+      , omega shorter
+      , ap length second ∙ length-append way.borrow-extend_from_slice.new packed ∙ ap (λ n. n + length packed)
+          (ap length first ∙ length-append known.args.out.old way.to_le_bytes.result ∙ ap (λ it. length known.args.out.old + length it) (sym tag)) )
   | inr way ↦
       let tag : little_endian 4 (length block + 2147483648) ≡ way.to_le_bytes-else-len-len.result = sym (way.to_le_bytes-else-len-len.ensures.value ∙ ap (λ n. little_endian 4 (n + 2147483648)) way.len-else-len-len.ensures.value) in
       let first : way.borrow-extend_from_slice-else-len-len.new ≡ known.args.out.old ++ way.to_le_bytes-else-len-len.result = grind (auto, way.extend_from_slice-else-len-len.ensures.value) in
       let second : known.args.out.new ≡ way.borrow-extend_from_slice-else-len-len.new ++ block = grind (auto, way.extend_from_slice-else-len-len-2.ensures.value) in
       ( true, block
       , second ∙ ap (λ it. it ++ block) first ∙ joined known.args.out.old way.to_le_bytes-else-len-len.result block ∙ (λ i. known.args.out.old ++ (sym tag i ++ sym (no-more block) i))
-      , (λ before. (inl refl, most, (let it = length-append before block in omega (it, most)), refl)) )
+      , (λ before. (inl refl, most, (let it = length-append before block in omega (it, most)), refl))
+      , omega
+      , ap length second ∙ length-append way.borrow-extend_from_slice-else-len-len.new block ∙ ap (λ n. n + length block)
+          (ap length first ∙ length-append known.args.out.old way.to_le_bytes-else-len-len.result ∙ ap (λ it. length known.args.out.old + length it) (sym tag)) )
   ]
 
 pub encode-frame-loop-pos-preserved : encode-frame-loop-pos-preserved-goal {𝓁}
@@ -253,7 +259,7 @@ encode-frame-loop-pos-preserved known =
   let header = header_bytes 108 known.args.code (length input) in
   let step : known.min.result ≤ length input - pos = grind only (known.min.ensures.value, known.len-3.ensures.value) in
   let slice : block ≡ take (end - pos) (drop pos input) = grind (auto, known.index.ensures.value, cut input pos end (omega (known.end.is))) in
-  let (stored, body, added, good-one) = known.chunk.ensures.value in
+  let (stored, body, added, good-one, _, _) = known.chunk.ensures.value in
   let chunk : Chunk = (stored, body, take pos input ++ block) in
   let next : take pos input ++ block ≡ take end input = ap (λ it. take pos input ++ it) slice ∙ take-on input pos (end - pos) ∙ ap (λ n. take n input) (let it : pos + (end - pos) ≡ end = omega (known.end.is) in it) in
   ( omega (known.end.is, step, inside)
@@ -283,3 +289,13 @@ encode-frame-returns-clause-format known =
   , second ∙ (λ i. first i ++ last i) ∙ joined known.loop-pos.out zeros sum ∙ ap (λ it. it ++ (zeros ++ sum)) out-is ∙ joined header (chunks_bytes false chunks) (zeros ++ sum)
   , good
   , sym (read ∙ take-past input known.loop-pos.pos done) )
+
+-- The header is constant because no size or external dictionary is present.
+pub encode-impl-FrameWriter-new-returns : encode-impl-FrameWriter-new-returns-goal {𝓁}
+unfolding xxh_byte xxh_finish
+encode-impl-FrameWriter-new-returns known =
+  let bytes = 4 ∷ (34 ∷ (77 ∷ (24 ∷ (96 ∷ (64 ∷ (130 ∷ [])))))) in
+  let header : bytes ≡ stream_header = refl in
+  let appended : known.args.out.new ≡ known.args.out.old ++ bytes = grind auto in
+  ( omega (known.len.ensures.value, known.saturating_sub.ensures.value, known.if-saturating_sub-lt7.is)
+  , refl, refl, appended ∙ ap (λ it. known.args.out.old ++ it) header )

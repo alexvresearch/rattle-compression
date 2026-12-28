@@ -367,3 +367,23 @@ frames_after (suc steps) limit found out (x ∷ xs) = on_some (member_in limit f
 
 abbrev pub frames_within : ℕ → List ℕ → Option (List ℕ)
 frames_within limit text = frames_after (length text) limit false [] text
+
+-- The streaming writer uses independent 64 KiB blocks with no declared
+-- content size. Only the descriptor has a checksum.
+abbrev pub stream_header : List ℕ
+stream_header = header_bytes 96 64 0
+
+abbrev pub stream_end : List ℕ
+stream_end = frame_end 96 []
+
+abbrev pub WrittenBlock : (max : ℕ) → (old new block : List ℕ) → Type 0
+WrittenBlock max old new block =
+  (stored : Bool) × (body : List ℕ) × (new ≡ old ++ chunk_bytes false (stored, body, []))
+  × ((before : List ℕ) → GoodChunk true max before (stored, body, before ++ block))
+  × (length body ≤ length block) × (length new ≡ length old + 4 + length body)
+
+-- The logical stream includes bytes which a caller has already drained.
+abbrev pub OpenStream : (stream content : List ℕ) → Type 0
+OpenStream stream content = (chunks : List Chunk)
+  × (stream ≡ stream_header ++ chunks_bytes false chunks)
+  × GoodChunks true 65536 [] chunks × (end_of [] chunks ≡ content)

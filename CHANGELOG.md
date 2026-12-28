@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- Write [LZ4 frames incrementally](API.md#incremental-lz4-writing-unreleased-on-main)
+  with independent blocks and a reusable output buffer.
+
 - Read [LZ4 frame sequences](API.md#lz4-frame-sequences-unreleased-on-main)
   under a combined decoded byte limit. The existing single-frame readers
   continue to reject trailing bytes.

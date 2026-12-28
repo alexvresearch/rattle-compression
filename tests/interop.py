@@ -218,6 +218,22 @@ fn main() {
     }
     let Ok(()) = reader.finish() else { panic!(); };
     assert_eq!(reader.remaining(), 0);
+    let mut frames = Vec::new();
+    for data in [&original[..90001], &original[..0], &original[90001..]] {
+        let mut buffer = Vec::new();
+        let mut writer = lz4::FrameWriter::new(&mut buffer, 4096).unwrap();
+        let mut at = 0usize;
+        while at < data.len() {
+            let used = writer.write(&data[at..], &mut buffer).unwrap();
+            at += used;
+            frames.extend_from_slice(&buffer);
+            buffer.truncate(0);
+        }
+        assert!(writer.finish(&mut buffer));
+        frames.extend_from_slice(&buffer);
+    }
+    sink.write_all(&(frames.len() as u32).to_le_bytes()).unwrap();
+    sink.write_all(&frames).unwrap();
     let framed = snappy_frames::encode(&original);
     sink.write_all(&(framed.len() as u32).to_le_bytes()).unwrap();
     sink.write_all(&framed).unwrap();
@@ -265,6 +281,11 @@ def main():
         if decoded != DATA:
             raise ValueError(f"{name} changed the original bytes")
         print(f"ok {name} in both directions, {len(DATA)} bytes")
+    size, = struct.unpack("<I", result[:4])
+    sequence, result = result[4:4 + size], result[4 + size:]
+    if len(sequence) != size or subprocess.check_output(["lz4", "-q", "-d", "-c"], input=sequence) != DATA:
+        raise ValueError("Incremental LZ4 changed the original bytes")
+    print("ok incremental LZ4 with an empty middle frame, read by the lz4 tool")
     size, = struct.unpack("<I", result[:4])
     framed, result = result[4:4 + size], result[4 + size:]
     if snappy_frames(framed) != DATA:

@@ -35,6 +35,31 @@ and can't fail, except as noted for Snappy.
 - `zstd` refuses files with a window above 512 MiB.
 - Only the last 32 KiB of a `zlib` or `raw` dictionary are of use. Reading needs the same one.
 
+## Incremental LZ4 writing (unreleased on main)
+
+`lz4::FrameWriter::new(&mut out, limit)` starts one frame with a seven-byte
+header. The limit caps the length of the caller's output vector, including
+any bytes already there. If the header won't fit, the call returns `None`
+and leaves the vector unchanged. Use at least 7 bytes for an empty buffer.
+
+- `writer.write(input, &mut out)` returns `Some(n)`. Advance by `n` input
+  bytes. For a nonempty input, `Some(0)` means send the buffered output,
+  clear it and retry with the same input. Empty input changes nothing.
+- To flush, send the contents of `out` in order and clear it. Each write
+  emits a complete block and the writer retains no pending input.
+- `writer.finish(&mut out)` appends a four-byte end mark. If it returns
+  `false`, drain and retry. After success it returns `true` without appending
+  again, and further writes return `None`. Send any remaining buffered bytes.
+
+Each write reserves four bytes for a block length and consumes at most
+65,536 bytes, limited by the free space left. Level-one compression uses
+independent blocks and stores the original bytes when compression would
+not save space. The header has a descriptor checksum. Unlike `encode_frame`,
+this writer omits the content size and content checksum. The buffer limit
+does not cover temporary compression storage.
+
+See [two batches through a reusable 4 KiB buffer](examples/lz4_writer.rt).
+
 ## LZ4 frame sequences (unreleased on main)
 
 `lz4::decode_frames_within(input, limit)` returns `Some(bytes)` for one or
