@@ -1,6 +1,8 @@
 # Benchmarks
 
-[Latest comparison · Checking the last usable four-byte DEFLATE key](workload-cutoff.md)
+[Latest comparison · Keeping the DEFLATE token loop separate](workload-tokens.md)
+
+[Previous comparison · Checking the last usable four-byte DEFLATE key](workload-cutoff.md)
 
 [Previous comparison · Finding the first different byte in a DEFLATE match](workload-prefix.md)
 

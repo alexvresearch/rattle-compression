@@ -366,6 +366,7 @@ fn look(input: &[u8], places: &mut Places, pos: usize, tries: usize, previous: u
 }
 
 /// Tokens for the input from a place on, and the place where they end.
+#[inline(never)]
 fn tokens(input: &[u8], from: usize, places: &mut Places, effort: &Effort) -> (Vec<Token>, usize)
     requires { from ≤ length input.now }
     ensures inside { (from ≤ result.1) × (result.1 ≤ length input.now) }

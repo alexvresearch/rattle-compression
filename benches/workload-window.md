@@ -1,6 +1,6 @@
 # A smaller DEFLATE predecessor table
 
-[Latest comparison · Checking the last usable four-byte DEFLATE key](workload-cutoff.md)
+[Latest comparison · Keeping the DEFLATE token loop separate](workload-tokens.md)
 
 The [DEFLATE match finder](../compression_codecs/src/matches.rt) now keeps
 one 16-bit link per byte of the 32,768-byte history. This cuts the table

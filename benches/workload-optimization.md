@@ -1,6 +1,6 @@
 # Archiving gateway logs
 
-[Latest comparison · Checking the last usable four-byte DEFLATE key](workload-cutoff.md)
+[Latest comparison · Keeping the DEFLATE token loop separate](workload-tokens.md)
 
 [Previous comparison · Following DEFLATE matches across the 32 KiB window](workload-links.md)
 

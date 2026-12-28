@@ -1,6 +1,6 @@
 # Reusing the DEFLATE search key
 
-[Latest comparison · Checking the last usable four-byte DEFLATE key](workload-cutoff.md)
+[Latest comparison · Keeping the DEFLATE token loop separate](workload-tokens.md)
 
 The [encoder](../compression_codecs/src/matches.rt) used to read the
 same four bytes for every candidate in a chain. A longer match must

@@ -2,6 +2,10 @@
 
 ## Unreleased on main
 
+- Keep DEFLATE tokenization in a separate function when compiling the encoder.
+  The [gateway benchmark](benches/workload-tokens.md) and 306 additional checks
+  produced identical archives before and after the change.
+
 - Use the last possible four-byte key to bound DEFLATE history updates.
   The [gateway benchmark](benches/workload-cutoff.md) and 306 additional checks
   produced identical archives before and after the change.
