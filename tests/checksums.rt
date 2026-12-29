@@ -10,6 +10,15 @@ fn serial(bytes: &[u8]) -> u32 {
     b * 65536 + a
 }
 
+fn by_bits(poly: u32, previous: u32, bytes: &[u8]) -> u32 {
+    let mut crc = !previous;
+    for byte in bytes {
+        crc ^= *byte as u32;
+        for _ in 0..8 { crc = if crc % 2 == 1 { crc / 2 ^ poly } else { crc / 2 }; }
+    }
+    !crc
+}
+
 fn split(bytes: &[u8], at: usize) {
     let (before, after) = bytes.split_at(at);
     assert_eq!(crc32_update(crc32(before), after), crc32(bytes));
@@ -37,16 +46,21 @@ fn main() {
             if at <= len { split(&data, at); }
         }
     }
-    // Every length around the blocks of eight, against one bit at a time.
+    // Every length and offset around the blocks of sixteen, against one bit
+    // at a time, from sums that are and aren't the start.
+    let data: Vec<u8> = (0..120u32).map(|i| (i * i * 29 + i * 5 + 200) as u8).collect();
+    for start in 0..17usize { for end in start..data.len() + 1 {
+        let part = &data[start..end];
+        for first in [0u32, u32::MAX, 0x1234_5678] {
+            assert_eq!(crc32_update(first, part), by_bits(0xedb8_8320, first, part));
+            assert_eq!(crc32c_update(first, part), by_bits(0x82f6_3b78, first, part));
+        }
+    } }
+    // Every length around those blocks, and every place to stop.
     let mut bytes = Vec::new();
     for len in 0..100u32 {
         for (poly, got) in [(0xedb8_8320u32, crc32(&bytes)), (0x82f6_3b78, crc32c(&bytes))] {
-            let mut crc = u32::MAX;
-            for byte in &bytes {
-                crc ^= *byte as u32;
-                for _ in 0..8 { crc = if crc % 2 == 1 { crc / 2 ^ poly } else { crc / 2 }; }
-            }
-            assert_eq!(got, !crc);
+            assert_eq!(got, by_bits(poly, 0, &bytes));
         }
         for at in 0..bytes.len() + 1 { split(&bytes, at); }
         bytes.push((len * 73 + 11) as u8);

@@ -91,10 +91,12 @@ huffman-quick = record {
 
 abbrev pub crc-run : goal.crc-run-given {0}
 crc-run = record {
-  loop-bytes = λ now. (now.i ≤ length now.bytes.now) × ((poly : ℕ) → specs.CrcTable poly now.table.now → specs.crc_from poly now.crc (drop now.i now.bytes.now) ≡ specs.crc_from poly now.first now.bytes.now);
-  loop-i = λ now. (now.i ≤ length now.bytes.now) × ((poly : ℕ) → specs.CrcTable poly now.table.now → specs.crc_from poly now.crc (drop now.i now.bytes.now) ≡ specs.crc_from poly now.first now.bytes.now);
-  loop-bytes-measure = λ now. length now.bytes - now.i;
-  loop-i-measure = λ now. length now.bytes - now.i;
+  loop-rest = λ now. (poly : ℕ) → specs.CrcTable poly now.table.now → specs.crc_from poly now.crc now.rest.now ≡ specs.crc_from poly now.first now.bytes.now;
+  loop-rest-2 = λ now. (poly : ℕ) → specs.CrcTable poly now.table.now → specs.crc_from poly now.crc now.rest.now ≡ specs.crc_from poly now.first now.bytes.now;
+  loop-rest-3 = λ now. (poly : ℕ) → specs.CrcTable poly now.table.now → specs.crc_from poly now.crc now.rest.now ≡ specs.crc_from poly now.first now.bytes.now;
+  loop-rest-measure = λ now. length now.rest;
+  loop-rest-2-measure = λ now. length now.rest;
+  loop-rest-3-measure = λ now. length now.rest;
 }
 
 abbrev pub huffman-row : goal.huffman-row-given {0}

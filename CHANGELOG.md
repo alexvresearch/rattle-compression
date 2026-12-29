@@ -8,6 +8,8 @@
   reading the whole frame, and proved to give the same.
 - [Read LZ4 frames in pieces](API.md#lz4-in-pieces), with linked blocks and content checksums. It is as
   fast as reading the whole frame, and proved to give the same.
+- CRC32 and CRC32C take [about 40% less time, and half with `-O3`](benches/workload-crc.md). GZIP and framed Snappy
+  read faster for it.
 - Read [Parquet columns inside lists](docs/parquet.md#columns-inside-lists) of any depth, with
   rows, nulls and lists checked, and [check the numbers of a page header](docs/parquet.md#check-a-page-header).
 - Accept compressed Parquet V2 pages that leave out the empty frame when there are no values.

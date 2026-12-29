@@ -1,6 +1,8 @@
 # Benchmarks
 
-[Latest comparison · Level-six DEFLATE encoding](workload-emission.md)
+[Latest comparison · Sixteen bytes at a time in CRC32](workload-crc.md)
+
+[Previous comparison · Level-six DEFLATE encoding](workload-emission.md)
 
 [Previous comparison · Allocating the DEFLATE token buffer](workload-token-buffer.md)
 
@@ -36,34 +38,34 @@ Four million bytes of lines like `17,Oslo,804`, on one core. Lower is better.
 
 | Format | Size | Write | Read |
 | --- | ---: | ---: | ---: |
-| GZIP 1 | 1,358,876 | 54 ms | 14 ms |
-| GZIP 6 | 1,145,390 | 177 ms | 12 ms |
-| GZIP 9 | 1,146,465 | 446 ms | 12 ms |
-| zlib 6 | 1,145,378 | 175 ms | 11 ms |
-| Plain DEFLATE 6 | 1,145,372 | 175 ms | 9.8 ms |
-| Zstandard 1 | 1,231,335 | 78 ms | 22 ms |
-| Zstandard 3 | 1,146,807 | 105 ms | 20 ms |
-| Zstandard 6 | 1,131,455 | 222 ms | 20 ms |
-| Zstandard 9 | 1,120,708 | 1,158 ms | 19 ms |
+| GZIP 1 | 1,358,876 | 37 ms | 13 ms |
+| GZIP 6 | 1,145,390 | 90 ms | 11 ms |
+| GZIP 9 | 1,146,465 | 175 ms | 11 ms |
+| zlib 6 | 1,145,378 | 91 ms | 11 ms |
+| Plain DEFLATE 6 | 1,145,372 | 90 ms | 9.8 ms |
+| Zstandard 1 | 1,231,335 | 83 ms | 22 ms |
+| Zstandard 3 | 1,146,807 | 108 ms | 20 ms |
+| Zstandard 6 | 1,131,455 | 225 ms | 20 ms |
+| Zstandard 9 | 1,120,708 | 1,145 ms | 19 ms |
 | LZ4 1 | 1,999,520 | 16 ms | 7.9 ms |
-| LZ4 3 | 1,571,685 | 57 ms | 6.4 ms |
-| LZ4 9 | 1,529,030 | 619 ms | 6.2 ms |
-| Snappy | 2,004,495 | 14 ms | 7.2 ms |
-| Framed Snappy | 1,995,119 | 17 ms | 9.4 ms |
+| LZ4 3 | 1,571,685 | 57 ms | 6.3 ms |
+| LZ4 9 | 1,529,030 | 613 ms | 6.1 ms |
+| Snappy | 2,004,495 | 14 ms | 6.7 ms |
+| Framed Snappy | 1,995,119 | 16 ms | 8.2 ms |
 
 | Checksum | Rattle | zlib 1.3.1 |
 | --- | ---: | ---: |
-| CRC32 | 1.7 ms | 0.58 ms |
-| CRC32C | 1.8 ms | |
-| Adler-32 | 1.1 ms | 1.1 ms |
+| CRC32 | 1.1 ms | 0.56 ms |
+| CRC32C | 1.1 ms | |
+| Adler-32 | 1.2 ms | 0.99 ms |
 
 ## Against the original tools
 
 | zlib level | Rattle | Write | Read | zlib 1.3.1 | Write | Read |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 1,358,876 | 54 ms | 14 ms | 1,389,552 | 26 ms | 8.5 ms |
-| 6 | 1,145,378 | 175 ms | 11 ms | 1,144,902 | 95 ms | 8.5 ms |
-| 9 | 1,146,465 | 446 ms | 12 ms | 1,146,762 | 242 ms | 8.5 ms |
+| 1 | 1,358,876 | 37 ms | 13 ms | 1,389,552 | 23 ms | 8.2 ms |
+| 6 | 1,145,378 | 91 ms | 11 ms | 1,144,902 | 87 ms | 7.7 ms |
+| 9 | 1,146,465 | 175 ms | 11 ms | 1,146,762 | 224 ms | 8.0 ms |
 
 Levels 1 and 9 of Rattle are from GZIP, which is 12 bytes longer.
 

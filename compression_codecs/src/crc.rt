@@ -1,32 +1,46 @@
 //! Checksums that read the bytes as one long number and divide it.
 
-use crate::copies::word;
 use crate::crc_tables::{CASTAGNOLI, GZIP};
 
 ghost { from std.List use ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
-/// Eight bytes at a time, and then one by one.
-fn run(table: &[u32; 2048], first: u32, bytes: &[u8]) -> u32
+/// What the zero bits after the four bytes of a number make of it. Table `k`
+/// is the one for the last byte.
+#[inline(always)]
+fn four(table: &[u32; 4096], k: usize, a: u32) -> u32
+    requires { k ≤ 12 }
+    ensures { (poly : _) → specs.CrcTable poly table.now → result ≡ specs.crc_bits poly (32 + 8 * k) a }
+{
+    table[256 * (k + 3) + (a % 256) as usize]
+        ^ (table[256 * (k + 2) + (a / 256 % 256) as usize]
+            ^ (table[256 * (k + 1) + (a / 256 / 256 % 256) as usize] ^ table[256 * k + (a / 256 / 256 / 256) as usize]))
+}
+
+/// Sixteen bytes at a time, then eight, and then one by one. Only the first
+/// four of the sixteen bytes wait for the checksum of those before.
+fn run(table: &[u32; 4096], first: u32, bytes: &[u8]) -> u32
     ensures { (poly : _) → specs.CrcTable poly table.now → result ≡ specs.crc_from poly first bytes.now }
 {
     let mut crc = first;
-    let mut i = 0;
-    while bytes.len() - i >= 8 {
-        let a = crc ^ word(bytes, i);
-        let b = word(bytes, i + 4);
-        crc = table[1792 + (a % 256) as usize]
-            ^ (table[1536 + (a / 256 % 256) as usize]
-                ^ (table[1280 + (a / 256 / 256 % 256) as usize]
-                    ^ (table[1024 + (a / 256 / 256 / 256) as usize]
-                        ^ (table[768 + (b % 256) as usize]
-                            ^ (table[512 + (b / 256 % 256) as usize]
-                                ^ (table[256 + (b / 256 / 256 % 256) as usize] ^ table[(b / 256 / 256 / 256) as usize]))))));
-        i += 8;
+    let mut rest = bytes;
+    while let Some((chunk, more)) = rest.split_first_chunk::<8>() {
+        let Some((next, last)) = more.split_first_chunk::<8>() else { break; };
+        let a = u64::from_le_bytes(*chunk);
+        let b = u64::from_le_bytes(*next);
+        let late = four(table, 8, (a / 0x1_0000_0000) as u32)
+            ^ (four(table, 4, (b % 0x1_0000_0000) as u32) ^ four(table, 0, (b / 0x1_0000_0000) as u32));
+        crc = four(table, 12, crc ^ (a % 0x1_0000_0000) as u32) ^ late;
+        rest = last;
     }
-    while i < bytes.len() {
-        crc = (crc / 256) ^ table[((crc % 256) as u8 ^ bytes[i]) as usize];
-        i += 1;
+    while let Some((chunk, more)) = rest.split_first_chunk::<8>() {
+        let a = u64::from_le_bytes(*chunk);
+        crc = four(table, 4, crc ^ (a % 0x1_0000_0000) as u32) ^ four(table, 0, (a / 0x1_0000_0000) as u32);
+        rest = more;
+    }
+    while let Some((byte, more)) = rest.split_first() {
+        crc = (crc / 256) ^ table[((crc % 256) as u8 ^ *byte) as usize];
+        rest = more;
     }
     crc
 }

@@ -27,6 +27,6 @@ Checksums can continue across chunks with one 32-bit value each.
 1. Brotli, in both directions.
 2. Dictionaries for writing LZ4, for writing Zstandard in pieces, and making one from samples.
 3. Content checksums from the incremental LZ4 writer.
-4. Faster writing at the high levels, and faster CRC32.
+4. Faster writing at the high levels.
 5. Zstandard levels above 9.
 6. Read GZIP metadata under a separate header budget.
