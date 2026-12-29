@@ -1,0 +1,72 @@
+//! Blocks with a header before and a checksum behind them, written in pieces,
+//! for zlib and GZIP.
+
+use crate::pour::Pour;
+use crate::sealed::add;
+use crate::zlib::put;
+
+ghost { from Prim.Native.Nat use ◌%◌, ◌<◌, ◌^◌ };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from native.List use length };
+ghost { from std.List use List, [], ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+#[derive(Drop)]
+pub(crate) struct Wrap {
+    pour: Pour,
+    /// Whether the trailer is that of GZIP.
+    zipped: bool,
+    /// The checksum and the size of the input so far.
+    sum: u32,
+    size: u32,
+    /// The header, until the first output takes it.
+    head: Vec<u8>,
+    ghost whole: { specs.sum_next zipped sum [] ≡ sum },
+}
+
+impl Wrap {
+    pub(crate) fn new(pour: Pour, zipped: bool, head: Vec<u8>) -> Wrap
+        ensures { (dictionary : List _) → specs.Carries dictionary [] [] pour → specs.Opens zipped dictionary head → specs.Wraps zipped dictionary [] [] result }
+    {
+        Wrap { pour, zipped, sum: if zipped { 0 } else { 1 }, size: 0, head }
+    }
+
+    /// Give out the header.
+    fn start(&mut self, output: &mut Vec<u8>)
+        ensures { specs.Takes self.old self.new [] output.old output.new }
+        ensures none { self.new.head ≡ [] }
+    {
+        output.extend_from_slice(&self.head);
+        self.head = Vec::new();
+    }
+
+    pub(crate) fn write(&mut self, input: &[u8], output: &mut Vec<u8>)
+        ensures { specs.Takes self.old self.new input.now output.old output.new }
+    {
+        self.start(output);
+        self.sum = add(self.zipped, self.sum, input);
+        self.size = ((self.size as u64 + input.len() as u64 % 0x1_0000_0000) % 0x1_0000_0000) as u32;
+        self.pour.write(input, output);
+    }
+
+    pub(crate) fn flush(&mut self, output: &mut Vec<u8>)
+        ensures on { specs.Takes self.old self.new [] output.old output.new }
+        ensures all { (zipped : _) (dictionary out text : List _) → specs.Wraps zipped dictionary out text self.new → specs.Shows zipped dictionary out text }
+    {
+        self.start(output);
+        self.pour.flush(output);
+    }
+
+    pub(crate) fn finish(&mut self, output: &mut Vec<u8>)
+        ensures { specs.Closes self.old output.old output.new }
+    {
+        self.start(output);
+        self.pour.finish(output);
+        if self.zipped {
+            output.extend_from_slice(&self.sum.to_le_bytes());
+            output.extend_from_slice(&self.size.to_le_bytes());
+        } else {
+            put(output, self.sum);
+        }
+    }
+}

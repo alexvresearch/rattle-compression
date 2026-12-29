@@ -1,0 +1,255 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Pouring {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_codecs.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.compression_codecs.crate.proofs.Huffman {𝓁} use take-before, take-whole
+from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use joined, no-more, take-all
+from Rattle.compression_codecs.crate.proofs.Reading {𝓁} use drop-front, eight-each, many-bits
+from Rattle.compression_codecs.crate.proofs.Telling {𝓁} use are-all, are-both, are-joined, says-none, says-on
+from Rattle.compression_codecs.crate.proofs.Running {𝓁} use both-true
+from Rattle.compression_codecs.crate.proofs.Writing {𝓁} use all-joined, filled
+from Rattle.compression_codecs.specs.Deflate use Says, are_bits
+from Rattle.compression_codecs.specs.Gzip use all_bits, bits_in, blocks_from
+from Rattle.compression_codecs.specs.Pour use Carries, Ends_on, Flushed, Goes_on, Poured, Whole, written
+from Rattle.compression_codecs.types use deflate-Writer, pour-Pour
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from native.Bool use eqb
+from native.List use drop, length, length-append, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+same-more : (before a b : List ℕ) → before ++ a ≡ before ++ b → a ≡ b
+same-more before a b is = sym (drop-front before a (length before) refl) ∙ ap (drop (length before)) is ∙ drop-front before b (length before) refl
+
+abbrev start : deflate-Writer
+start = written [] 0 0
+
+long-both : (a b c : List ℕ) → length b ≤ length c → length (a ++ b) ≤ length (a ++ c)
+long-both a b c less = (let one = length-append a b in let two = length-append a c in omega (one, two, less))
+
+short-take : (n : ℕ) (list : List ℕ) → length (take n list) ≤ length list
+short-take n list = (let one = ap length (take-all list n) in let two = length-append (take n list) (drop n list) in omega (one, two))
+
+-- What the blocks say about the window, they say about the whole.
+pub poured : (last : Bool) (old new : pour-Pour) (before after : List ℕ)
+  → ((gone : List ℕ) → Says last (gone ++ take old.from old.window) (gone ++ old.window) (written before old.word old.used) (written after new.word new.used))
+  → Poured last old new before after
+unfolding Carries Poured Says
+poured last old new before after says =
+  let (_, (more, is, _), _) = says [] in
+  ( more, is
+  , λ dictionary out text (gone, whole, carried).
+      let (bits, (own, own-is, same), reads) = says gone in
+      let eq : own ≡ more = same-more before own more (sym own-is ∙ is) in
+      let on : Says last (gone ++ take old.from old.window) (gone ++ old.window) (written out old.word old.used) (written (out ++ more) new.word new.used) =
+            (bits, (own, ap (λ it. out ++ it) (sym eq), same), reads) in
+      subst (λ it. Says last dictionary it start (written (out ++ more) new.word new.used)) (sym whole)
+        (says-on last dictionary (gone ++ take old.from old.window) (gone ++ old.window) start (written out old.word old.used) (written (out ++ more) new.word new.used)
+          (long-both gone (take old.from old.window) old.window (short-take old.from old.window)) carried on) )
+
+-- After blocks that aren't the last, nothing waits.
+now-waits-none : (old new : pour-Pour) (before after : List ℕ) → Poured false old new before after → new.window ≡ old.window → new.from ≡ length old.window → Goes_on old new [] before after
+unfolding Carries Goes_on Poured
+now-waits-none old new before after (added, is, wrote) window from =
+  ( added, is
+  , λ dictionary out text carried.
+      let said = wrote dictionary out text carried in let (gone, whole, _) = carried in
+      let all : take new.from new.window ≡ old.window = (λ i. take (from i) (window i)) ∙ take-whole old.window (length old.window) omega in
+      ( gone, ap (λ it. dictionary ++ it) (no-more text) ∙ whole ∙ ap (λ it. gone ++ it) (sym window)
+      , subst (λ it. Says false dictionary it start (written (out ++ added) new.word new.used)) (whole ∙ ap (λ it. gone ++ it) (sym all)) said ) )
+
+pub goes-then : (a b c : pour-Pour) (x y first second third : List ℕ) → Goes_on a b x first second → Goes_on b c y second third → Goes_on a c (x ++ y) first third
+unfolding Goes_on
+goes-then a b c x y first second third (m, one, on) (n, two, next) =
+  ( m ++ n, two ∙ ap (λ it. it ++ n) one ∙ joined first m n
+  , λ dictionary out text carried.
+      subst (λ (it : List ℕ × List ℕ). Carries dictionary it.0 it.1 c) (λ i. (joined out m n i, joined text x y i)) (next dictionary (out ++ m) (text ++ x) (on dictionary out text carried)) )
+
+goes-same : (a b : pour-Pour) (first : List ℕ) → ((dictionary out text : List ℕ) → Carries dictionary out text a → Carries dictionary out text b) → Goes_on a b [] first first
+unfolding Goes_on
+goes-same a b first same =
+  ([], sym (no-more first), λ dictionary out text carried. subst (λ (it : List ℕ × List ℕ). Carries dictionary it.0 it.1 b) (λ i. (sym (no-more out) i, sym (no-more text) i)) (same dictionary out text carried))
+
+-- Input that only waits.
+waits-more : (old new : pour-Pour) (input before : List ℕ) → old.from ≤ length old.window → new ≡ record old { window = old.window ++ input; } → Goes_on old new input before before
+unfolding Carries Goes_on
+waits-more old new input before inside is =
+  ( [], sym (no-more before)
+  , λ dictionary out text (gone, whole, carried).
+      subst (λ (it : List ℕ × pour-Pour). Carries dictionary it.0 (text ++ input) it.1) (λ i. (sym (no-more out) i, sym is i))
+        ( gone, sym (joined dictionary text input) ∙ ap (λ it. it ++ input) whole ∙ joined gone old.window input
+        , subst (λ it. Says false dictionary (gone ++ it) start (written out old.word old.used)) (sym (take-before old.window input old.from inside)) carried ) )
+
+-- The start of the window goes.
+slid : (old new : pour-Pour) (cut : ℕ) → old.from ≡ length old.window → new.window ≡ drop cut old.window → new.from ≡ length new.window → new.word ≡ old.word → new.used ≡ old.used
+  → (dictionary out text : List ℕ) → Carries dictionary out text old → Carries dictionary out text new
+unfolding Carries
+slid old new cut from window from-new word used dictionary out text (gone, whole, carried) =
+  let both : gone ++ old.window ≡ (gone ++ take cut old.window) ++ new.window = ap (λ it. gone ++ it) (sym (take-all old.window cut)) ∙ sym (joined gone (take cut old.window) (drop cut old.window)) ∙ ap (λ it. (gone ++ take cut old.window) ++ it) (sym window) in
+  let before : take old.from old.window ≡ old.window = take-whole old.window old.from (omega from) in
+  let after : take new.from new.window ≡ new.window = take-whole new.window new.from (omega from-new) in
+  ( gone ++ take cut old.window, whole ∙ both
+  , subst (λ (it : List ℕ × ℕ × ℕ). Says false dictionary it.0 start (written out it.1 it.2))
+      (λ i. ((ap (λ it. gone ++ it) before ∙ both ∙ ap (λ it. (gone ++ take cut old.window) ++ it) (sym after)) i, sym word i, sym used i)) carried )
+
+flushed : (it : pour-Pour) → it.from ≡ length it.window → it.used ≡ 0 → (dictionary out text : List ℕ) → Carries dictionary out text it → Flushed dictionary out text
+unfolding Carries Flushed Says
+flushed it from used dictionary out text (gone, whole, (bits, (more, out-is, same), reads)) limit rest room =
+  let done : gone ++ take it.from it.window ≡ dictionary ++ text = ap (λ it. gone ++ it) (take-whole it.window it.from (omega from)) ∙ sym whole in
+  let all : all_bits out ≡ bits = ap all_bits out-is ∙ sym (no-more (all_bits more)) ∙ ap (λ n. all_bits more ++ bits_in n it.word) (sym used) ∙ same in
+  let next = all_bits rest in
+  let eighths : (it.used + length next) % 8 ≡ 0 = (let eight = eight-each rest in omega (eight, used)) in
+  ap (λ it. blocks_from (length it) limit 0 dictionary it) (all-joined out rest ∙ ap (λ it. it ++ next) all)
+    ∙ reads limit next (let long = ap length done in omega (long, room)) (are-all rest) eighths
+    ∙ ap (λ it. blocks_from (length next) limit 0 it next) done
+
+pad-bits : (whole a pad : List ℕ) → are_bits whole ≡ true → whole ≡ a ++ pad → are_bits pad ≡ true
+pad-bits whole a pad good split = (both-true (are_bits a) (are_bits pad) (sym (are-joined a pad) ∙ ap are_bits (sym split) ∙ good)).1
+
+ended : (dictionary out text : List ℕ) (word used : ℕ) → used < 8 → word < 2 ^ used → Says true dictionary (dictionary ++ text) start (written out word used)
+  → Whole dictionary (out ++ cond (eqb used 0) [] (word ∷ [])) text
+unfolding Says Whole
+ended dictionary out text word used partial small (x, (m, data-is, same), reads) =
+  let (pad, short, fill) = filled used word partial small in let end = cond (eqb used 0) [] (word ∷ []) in
+  let all : all_bits (out ++ end) ≡ x ++ pad = all-joined out end ∙ (λ i. all_bits (data-is i) ++ fill i) ∙ sym (joined (all_bits m) (bits_in used word) pad) ∙ ap (λ it. it ++ pad) same in
+  ( pad, short
+  , (λ after.
+      let rest = pad ++ all_bits after in let done = dictionary ++ text in
+      let whole : (used + length rest) % 8 ≡ 0 =
+            (let one = ap length fill in let two = length-append (bits_in used word) pad in let three = many-bits used word in let four = eight-each end in let five = eight-each after in let six = length-append pad (all_bits after) in omega (one, two, three, four, five, six)) in
+      let bits : are_bits rest ≡ true = are-both pad (all_bits after) (pad-bits (all_bits end) (bits_in used word) pad (are-all end) fill) (are-all after) in
+      ap (λ it. blocks_from (length it) (length done) 0 dictionary it) (ap (λ it. it ++ all_bits after) all ∙ joined x pad (all_bits after)) ∙ reads (length done) rest omega bits whole) )
+
+-- ---- The writer
+
+-- The marker of a flush.
+marked : (old new : pour-Pour) (before after : List ℕ) → old.from ≡ length old.window
+  → ((out : List ℕ) → Says false out (out ++ []) (written before old.word old.used) (written after new.word new.used)) → new.window ≡ old.window → new.from ≡ old.from → Goes_on old new [] before after
+marked old new before after from says window from-new =
+  now-waits-none old new before after
+    (poured false old new before after (λ gone. subst (λ (it : List ℕ × List ℕ). Says false it.0 it.1 (written before old.word old.used) (written after new.word new.used))
+      (λ i. (ap (λ it. gone ++ it) (sym (take-whole old.window old.from (omega from))) i, no-more (gone ++ old.window) i)) (says (gone ++ old.window))))
+    window (from-new ∙ from)
+
+pub pour-impl-Pour-new-returns : needs.pour-impl-Pour-new-returns-goal {𝓁}
+unfolding Carries
+pour-impl-Pour-new-returns known =
+  let dictionary = known.args.dictionary.now in let made = known.to_vec-window.result in let cut = known.saturating_sub.result in
+  let part : made ≡ drop cut dictionary = grind (auto, with_exact_clones) in
+  let split : dictionary ≡ take cut dictionary ++ made = sym (take-all dictionary cut) ∙ ap (λ it. take cut dictionary ++ it) (sym part) in
+  ( take cut dictionary, no-more dictionary ∙ split
+  , subst (λ it. Says false dictionary it (written [] 0 0) (written [] 0 0))
+      (no-more dictionary ∙ split ∙ ap (λ it. take cut dictionary ++ it) (sym (take-whole made known.len-from.result (omega known.len-from.ensures.value)))) (says-none dictionary (written [] 0 0)) )
+
+pub pour-impl-Pour-blocks-returns-clause-wrote : needs.pour-impl-Pour-blocks-returns-clause-wrote-goal {𝓁}
+pour-impl-Pour-blocks-returns-clause-wrote known =
+  poured known.args.last known.args.self.old known.args.self.new known.args.output.old known.args.output.new
+    (λ gone. let input = known.args.self.old.window in let from = known.args.self.old.from in let new = known.args.self.new in
+      let there : known.deref.result.now ≡ input = grind auto in
+      let word : known.borrow-deflate.new.word ≡ new.word = grind auto in let used : known.borrow-deflate.new.used ≡ new.used = grind auto in
+      let bytes : known.borrow-deflate.new.«data» ≡ known.args.output.new = grind auto in let begun : known.take.result ≡ known.args.output.old = known.take.ensures.taken in
+      subst (λ (it : List ℕ × deflate-Writer × deflate-Writer). Says known.args.last (gone ++ take from it.0) (gone ++ it.0) it.1 it.2)
+        (λ i. (there i, written (begun i) known.args.self.old.word known.args.self.old.used, written (bytes i) (word i) (used i))) (known.deflate.ensures.value gone))
+
+pub pour-impl-Pour-slide-returns-clause-same : needs.pour-impl-Pour-slide-returns-clause-same-goal {𝓁}
+pour-impl-Pour-slide-returns-clause-same known =
+  slid known.args.self.old known.args.self.new (length known.args.self.old.window - 32768) known.requires (grind (auto, with_exact_clones)) (grind auto) (grind auto) (grind auto)
+
+pub pour-impl-Pour-write-returns : needs.pour-impl-Pour-write-returns-goal {𝓁}
+pour-impl-Pour-write-returns known =
+  let old = known.args.self.old in let input = known.args.input.now in let before = known.args.output.old in
+  let grown : known.borrow-extend_from_slice.new ≡ old.window ++ input = grind (auto, with_exact_clones) in
+  let inside : old.from ≤ length old.window = grind auto in
+  let mid : pour-Pour = record old { window = known.borrow-extend_from_slice.new; } in
+  let one : Goes_on old mid input before before = waits-more old mid input before inside (ap (λ it. record old { window = it; }) grown) in
+  elim known.if-len-ge131072.branch [
+    inl way ↦
+      let after = way.borrow-blocks-then-len-ge131072.new in
+      let two = now-waits-none mid after before known.args.output.new (let it : Poured false mid after before known.args.output.new = way.blocks.ensures.wrote in it) (way.blocks.ensures.same.0) (way.blocks.ensures.same.1) in
+      let three = goes-same after known.args.self.new known.args.output.new way.slide.ensures.same in
+      subst (λ it. Goes_on old known.args.self.new it before known.args.output.new) (no-more input)
+        (goes-then old after known.args.self.new input [] before known.args.output.new known.args.output.new
+          (subst (λ it. Goes_on old after it before known.args.output.new) (no-more input) (goes-then old mid after input [] before before known.args.output.new one two)) three)
+  | inr way ↦ subst (λ (it : pour-Pour × List ℕ). Goes_on old it.0 input before it.1) (λ i. (sym way.end-self i, sym way.end-output i)) one
+  ]
+
+-- What a flush does first.
+abbrev First : (old : pour-Pour) → (before : List ℕ) → pour-Pour × List ℕ → Type 0
+First old before it = Goes_on old it.0 [] before it.1 × (it.0.from ≡ length it.0.window)
+
+first-flush : (old mid : pour-Pour) (before after : List ℕ) → Poured false old mid before after → mid.window ≡ old.window → mid.from ≡ length old.window
+  → (new : pour-Pour) → ((dictionary out text : List ℕ) → Carries dictionary out text mid → Carries dictionary out text new) → new.from ≡ length new.window → First old before (new, after)
+first-flush old mid before after wrote window from new keeps whole =
+  (goes-then old mid new [] [] before after after (now-waits-none old mid before after wrote window from) (goes-same mid new after keeps), whole)
+
+nothing-first : (old : pour-Pour) (before : List ℕ) → old.from ≡ length old.window → First old before (old, before)
+nothing-first old before from = (goes-same old old before (λ _ _ _ it. it), from)
+
+pub pour-impl-Pour-flush-returns-then-used-eq0-clause-on : needs.pour-impl-Pour-flush-returns-then-used-eq0-clause-on-goal {𝓁}
+pour-impl-Pour-flush-returns-then-used-eq0-clause-on known =
+  let old = known.args.self.old in let before = known.args.output.old in let step = known.if-from-len in
+  let inside : old.from ≤ length old.window = grind auto in
+  let first : First old before (step.self, step.output) = elim step.branch [
+      inl way ↦ subst (First old before) (λ i. (sym way.self-is i, sym way.output-is i))
+        (first-flush old way.borrow-blocks-then-from-len.new before way.borrow-blocks.new way.blocks.ensures.wrote way.blocks.ensures.same.0 way.blocks.ensures.same.1 way.borrow-slide.new way.slide.ensures.same way.slide.ensures.whole)
+    | inr way ↦ subst (First old before) (λ i. (sym way.self-is i, sym way.output-is i)) (nothing-first old before (omega (inside, way.if-from-len.is, known.len.ensures.value)))
+    ] in
+  subst (λ (it : pour-Pour × List ℕ). Goes_on old it.0 [] before it.1) (λ i. (sym known.end-self i, sym known.end-output i)) first.0
+
+pub pour-impl-Pour-flush-returns-then-used-eq0-clause-all : needs.pour-impl-Pour-flush-returns-then-used-eq0-clause-all-goal {𝓁}
+pour-impl-Pour-flush-returns-then-used-eq0-clause-all known =
+  let old = known.args.self.old in let before = known.args.output.old in let step = known.if-from-len in
+  let inside : old.from ≤ length old.window = grind auto in
+  let first : First old before (step.self, step.output) = elim step.branch [
+      inl way ↦ subst (First old before) (λ i. (sym way.self-is i, sym way.output-is i))
+        (first-flush old way.borrow-blocks-then-from-len.new before way.borrow-blocks.new way.blocks.ensures.wrote way.blocks.ensures.same.0 way.blocks.ensures.same.1 way.borrow-slide.new way.slide.ensures.same way.slide.ensures.whole)
+    | inr way ↦ subst (First old before) (λ i. (sym way.self-is i, sym way.output-is i)) (nothing-first old before (omega (inside, way.if-from-len.is, known.len.ensures.value)))
+    ] in
+  flushed known.args.self.new (subst (λ (it : pour-Pour). it.from ≡ length it.window) (sym known.end-self) first.1) (grind auto)
+
+pub pour-impl-Pour-flush-returns-clause-on : needs.pour-impl-Pour-flush-returns-clause-on-goal {𝓁}
+pour-impl-Pour-flush-returns-clause-on known =
+  let old = known.args.self.old in let before = known.args.output.old in let step = known.if-from-len in
+  let inside : old.from ≤ length old.window = grind auto in
+  let first : First old before (step.self, step.output) = elim step.branch [
+      inl way ↦ subst (First old before) (λ i. (sym way.self-is i, sym way.output-is i))
+        (first-flush old way.borrow-blocks-then-from-len.new before way.borrow-blocks.new way.blocks.ensures.wrote way.blocks.ensures.same.0 way.blocks.ensures.same.1 way.borrow-slide.new way.slide.ensures.same way.slide.ensures.whole)
+    | inr way ↦ subst (First old before) (λ i. (sym way.self-is i, sym way.output-is i)) (nothing-first old before (omega (inside, way.if-from-len.is, known.len.ensures.value)))
+    ] in
+  let new = known.args.self.new in let begun : known.take.result ≡ step.output = known.take.ensures.taken in
+  let word : known.borrow-stored.new.word ≡ new.word = grind auto in let used : known.borrow-stored.new.used ≡ new.used = grind auto in
+  let bytes : known.borrow-stored.new.«data» ≡ known.args.output.new = grind auto in
+  goes-then old step.self new [] [] before step.output known.args.output.new first.0
+    (marked step.self new step.output known.args.output.new first.1
+      (λ out. subst (λ (it : deflate-Writer × deflate-Writer). Says false out (out ++ []) it.0 it.1)
+        (λ i. (written (begun i) step.self.word step.self.used, written (bytes i) (word i) (used i))) (known.stored.ensures.value out))
+      (grind auto) (grind auto))
+
+pub pour-impl-Pour-flush-returns-clause-all : needs.pour-impl-Pour-flush-returns-clause-all-goal {𝓁}
+pour-impl-Pour-flush-returns-clause-all known =
+  let old = known.args.self.old in let before = known.args.output.old in let step = known.if-from-len in
+  let inside : old.from ≤ length old.window = grind auto in
+  let first : First old before (step.self, step.output) = elim step.branch [
+      inl way ↦ subst (First old before) (λ i. (sym way.self-is i, sym way.output-is i))
+        (first-flush old way.borrow-blocks-then-from-len.new before way.borrow-blocks.new way.blocks.ensures.wrote way.blocks.ensures.same.0 way.blocks.ensures.same.1 way.borrow-slide.new way.slide.ensures.same way.slide.ensures.whole)
+    | inr way ↦ subst (First old before) (λ i. (sym way.self-is i, sym way.output-is i)) (nothing-first old before (omega (inside, way.if-from-len.is, known.len.ensures.value)))
+    ] in
+  let window : known.args.self.new.window ≡ step.self.window = grind auto in let from : known.args.self.new.from ≡ step.self.from = grind auto in
+  let none : known.borrow-stored.new.used ≡ 0 = known.stored.ensures.aligned in
+  flushed known.args.self.new (from ∙ first.1 ∙ ap length (sym window)) (grind (auto, none))
+
+pub pour-impl-Pour-finish-returns : needs.pour-impl-Pour-finish-returns-goal {𝓁}
+unfolding Ends_on Poured
+pour-impl-Pour-finish-returns known =
+  let old = known.args.self.old in let mid = known.borrow-blocks-2.new in let (added, is, wrote) = known.blocks.ensures.wrote in
+  let end = cond (eqb mid.used 0) [] (mid.word ∷ []) in
+  let more : known.args.output.new ≡ known.borrow-blocks.new ++ end = elim known.if-used-gt0.branch [
+      inl way ↦ way.push.ensures.value ∙ ap (λ it. known.borrow-blocks.new ++ cond it [] (mid.word ∷ [])) (let it : false ≡ eqb mid.used 0 = grind only way.if-used-gt0.is in it)
+    | inr way ↦ way.end-output ∙ sym (no-more known.borrow-blocks.new) ∙ ap (λ it. known.borrow-blocks.new ++ cond it [] (mid.word ∷ [])) (let it : true ≡ eqb mid.used 0 = (let zero : mid.used ≡ 0 = omega way.if-used-gt0.is in grind only zero) in it)
+    ] in
+  ( added ++ end, more ∙ ap (λ it. it ++ end) is ∙ joined known.args.output.old added end
+  , λ dictionary out text carried. subst (λ it. Whole dictionary it text) (joined out added end)
+      (ended dictionary (out ++ added) text mid.word mid.used (grind auto) (grind auto) (wrote dictionary out text carried)) )

@@ -31,7 +31,7 @@ pub(crate) struct Sealed {
     ghost whole: { specs.sum_next zipped sum [] ≡ sum },
 }
 
-fn add(zipped: bool, sum: u32, bytes: &[u8]) -> u32
+pub(crate) fn add(zipped: bool, sum: u32, bytes: &[u8]) -> u32
     ensures value { result ≡ specs.sum_next zipped sum bytes.now }
     ensures whole { specs.sum_next zipped result [] ≡ result }
 {

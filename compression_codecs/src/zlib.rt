@@ -4,8 +4,10 @@ use crate::adler::adler32;
 use crate::cursor::Cursor;
 use crate::deflate::packed;
 use crate::flow::{Flow, Progress};
+use crate::pour::Pour;
 use crate::raw::{joined, room, unpack};
 use crate::sealed::Sealed;
+use crate::wrap::Wrap;
 
 ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌, ◌-◌, ◌%◌, ◌/◌ };
 ghost { from RattleGenerated.Prelude use None, Some };
@@ -109,7 +111,7 @@ fn mark(level: u32, asks: bool) -> u8
     } else if level < 2 { 0x01 } else if level < 6 { 0x5e } else if level == 6 { 0x9c } else { 0xda }
 }
 
-fn put(out: &mut Vec<u8>, n: u32)
+pub(crate) fn put(out: &mut Vec<u8>, n: u32)
     ensures { out.new ≡ out.old ++ specs.big n }
 {
     out.extend_from_slice(&[(n / 0x100_0000) as u8, (n / 0x1_0000 % 256) as u8, (n / 0x100 % 256) as u8, (n % 256) as u8]);
@@ -223,4 +225,45 @@ impl Reader {
     {
         self.sealed.rest()
     }
+}
+
+/// Writes one zlib stream in pieces. Each call adds to the output what can be
+/// given out already.
+#[derive(Drop)]
+pub struct Writer { wrap: Wrap }
+
+impl Writer {
+    /// The level goes from 0, which only stores, to 9, which is the slowest
+    /// and the smallest.
+    pub fn new(level: u32) -> Writer
+        ensures { specs.Wraps false [] [] [] result.wrap }
+    { Writer { wrap: Wrap::new(Pour::new(&[], level), false, vec![0x78, mark(level, false)]) } }
+
+    /// Copies can reach into the dictionary, which the reader has to have too.
+    pub fn with(dictionary: &[u8], level: u32) -> Writer
+        ensures { specs.Wraps false dictionary.now [] [] result.wrap }
+    {
+        let mut head = vec![0x78, mark(level, true)];
+        put(&mut head, adler32(dictionary));
+        Writer { wrap: Wrap::new(Pour::new(dictionary, level), false, head) }
+    }
+
+    /// Take more input.
+    pub fn write(&mut self, input: &[u8], output: &mut Vec<u8>)
+        ensures { specs.Takes self.old.wrap self.new.wrap input.now output.old output.new }
+    { self.wrap.write(input, output); }
+
+    /// Give out so much that a reader can get all input so far.
+    pub fn flush(&mut self, output: &mut Vec<u8>)
+        ensures on { specs.Takes self.old.wrap self.new.wrap [] output.old output.new }
+        ensures all { (dictionary out text : List ℕ) → specs.Wraps false dictionary out text self.new.wrap → specs.Shows false dictionary out text }
+    { self.wrap.flush(output); }
+
+    /// Write what is left and the checksum.
+    pub fn finish(mut self, output: &mut Vec<u8>)
+        ensures {
+            (added : List ℕ) × (output.new ≡ output.old ++ added)
+              × ((dictionary out text : List ℕ) → specs.Wraps false dictionary out text self.wrap → specs.zlib_out dictionary (length text) (out ++ added) ≡ Some text)
+        }
+    { self.wrap.finish(output); }
 }

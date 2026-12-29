@@ -69,6 +69,29 @@ another reader with it.
 
 [A small buffer](examples/raw_reader.rt) · [A file with two GZIP members](examples/gzip_pieces.rt)
 
+## Writing in pieces (unreleased on main)
+
+`raw::Writer`, `zlib::Writer` and `gzip::Writer` take the input in pieces and add
+what is ready to your output. You can clear the output between calls. A writer
+keeps at most about 650 KiB of input and the last piece.
+
+| Call | What it does |
+| --- | --- |
+| `Writer::new(level)` | A writer for one stream or member |
+| `Writer::with(dictionary, level)` | The same with a dictionary, for `raw` and `zlib` |
+| `Writer::named(level, mtime, name, comment, budget)` | A GZIP member with the header of `encode_member`, or `None` |
+| `write(input, output)` | Take more input. Blocks come out as they fill |
+| `flush(output)` | Give out so much that a reader gets all input so far |
+| `finish(output)` | Write the rest and the checksum. This uses up the writer |
+
+It is proved that the output of all calls together reads back as the input of all
+calls, and that a reader that has everything up to a flush has all input up to
+it. The blocks are about as small as those for the whole at once. Each flush can
+take up to five more bytes, and small blocks shrink less, so don't flush after
+every line without a reason.
+
+[A log that a reader follows](examples/log_writer.rt)
+
 ## Reading one zlib stream (unreleased on main)
 
 `zlib::decode_stream(input, limit)` and

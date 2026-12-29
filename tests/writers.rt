@@ -1,0 +1,108 @@
+//! Streams written in pieces have to read back, and a flush has to show all
+//! input so far.
+
+use compression::{Progress, gzip, raw, zlib};
+
+#[derive(Drop)]
+struct Dice { seed: u64 }
+
+impl Dice {
+    fn next(&mut self, below: usize) -> usize {
+        self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((self.seed >> 33) as usize) % below
+    }
+}
+
+/// Text with runs, noise and far repeats.
+fn text(dice: &mut Dice, size: usize) -> Vec<u8> {
+    let mut output = Vec::with_capacity(size);
+    while output.len() < size {
+        match dice.next(4) {
+            0 => { let byte = dice.next(256) as u8; for _ in 0..dice.next(300) { output.push(byte); } }
+            1 => { for _ in 0..dice.next(200) { output.push(dice.next(256) as u8); } }
+            2 => { for _ in 0..dice.next(200) { output.push(b'a' + dice.next(5) as u8); } }
+            _ => {
+                if output.len() > 0 {
+                    let far = 1 + dice.next(output.len().min(40000));
+                    for _ in 0..dice.next(400) { let byte = output[output.len() - far]; output.push(byte); }
+                }
+            }
+        }
+    }
+    output.truncate(size);
+    output
+}
+
+fn cut(dice: &mut Dice, left: usize, most: usize) -> usize {
+    let size = dice.next(most + 1);
+    size.min(left)
+}
+
+/// Write plain DEFLATE, with a flush now and then that a reader checks.
+fn plain(dice: &mut Dice, dictionary: &[u8], input: &[u8], level: u32, most: usize, flushes: usize) -> Vec<u8> {
+    let mut writer = if dictionary.is_empty() { raw::Writer::new(level) } else { raw::Writer::with(dictionary, level) };
+    let mut reader = raw::Reader::with(dictionary, input.len());
+    let mut output = Vec::new();
+    let mut seen = Vec::new();
+    let mut given = 0;
+    let mut at = 0;
+    while at < input.len() {
+        let size = cut(dice, input.len() - at, most);
+        writer.write(&input[at..at + size], &mut output);
+        at += size;
+        if flushes > 0 && dice.next(flushes) == 0 {
+            writer.flush(&mut output);
+            let progress = reader.read(&output[given..], &mut seen, input.len() + 1);
+            given = output.len();
+            assert!(progress == Progress::Input);
+            assert!(seen == input[..at].to_vec());
+            writer.flush(&mut output);
+            assert!(output.len() == given);
+        }
+    }
+    writer.finish(&mut output);
+    output
+}
+
+fn main() {
+    let mut dice = Dice { seed: 5 };
+    let mut round = 0;
+    while round < 60 {
+        let size = dice.next([3, 400, 70000, 400000][round % 4]);
+        let input = text(&mut dice, size);
+        let long = if round % 3 == 0 { 0 } else { dice.next(50000) };
+        let dictionary = text(&mut dice, long);
+        let level = [0, 1, 6, 6, 9][round % 5];
+        let most = [1 + size / 40, 1000, 200000][round % 3] + 1;
+        let made = plain(&mut dice, &dictionary, &input, level, most, [0, 5, 40][round / 2 % 3]);
+        assert!(raw::decode_with(&dictionary, &made, input.len()) == Some(input.clone()));
+
+        let mut writer = if dictionary.is_empty() { zlib::Writer::new(level) } else { zlib::Writer::with(&dictionary, level) };
+        let mut zipper = gzip::Writer::named(level, 77, b"a name", b"", 100).unwrap();
+        let (mut one, mut two) = (Vec::new(), Vec::new());
+        let mut at = 0;
+        while at < input.len() {
+            let size = cut(&mut dice, input.len() - at, most);
+            writer.write(&input[at..at + size], &mut one);
+            zipper.write(&input[at..at + size], &mut two);
+            at += size;
+            if dice.next(20) == 0 { writer.flush(&mut one); zipper.flush(&mut two); }
+        }
+        writer.finish(&mut one);
+        zipper.finish(&mut two);
+        assert!(zlib::decode_with(&dictionary, &one, input.len()) == Some(input.clone()));
+        assert!(gzip::decode(&two, input.len()) == Some(input));
+        round += 1;
+    }
+    println!("all streams read back");
+
+    // The size of one big stream next to the whole at once.
+    let input = text(&mut dice, 3000000);
+    let mut writer = raw::Writer::new(6);
+    let mut output = Vec::new();
+    for piece in input.chunks(10000) { writer.write(piece, &mut output); }
+    writer.finish(&mut output);
+    println!("{} bytes in pieces, {} at once", output.len(), raw::encode(&input).len());
+    assert!(raw::decode(&output, input.len()) == Some(input));
+    assert!(gzip::Writer::named(6, 0, b"no\0", b"", 100).is_none());
+}

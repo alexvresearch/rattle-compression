@@ -1,0 +1,27 @@
+use compression::gzip::{Reader, Writer};
+use compression::Progress;
+
+fn main() {
+    let mut writer = Writer::new(6);
+    let mut reader = Reader::new(1_000_000);
+    let mut sent = Vec::new();
+    let mut seen = Vec::new();
+    let mut total = 0;
+
+    for hour in 0..24 {
+        for minute in 0..60 {
+            writer.write(format!("{:02}:{:02} all is well\n", hour, minute).as_bytes(), &mut sent);
+        }
+        // Everything so far has to reach the reader now.
+        writer.flush(&mut sent);
+        assert!(reader.read(&sent, &mut seen, 1_000_000) == Progress::Input);
+        assert!(seen.len() == (hour + 1) * 60 * 18);
+        total += sent.len();
+        sent.clear();
+    }
+
+    writer.finish(&mut sent);
+    total += sent.len();
+    assert!(reader.read(&sent, &mut seen, 1_000_000) == Progress::Done);
+    println!("{} bytes of log in {}", seen.len(), total);
+}

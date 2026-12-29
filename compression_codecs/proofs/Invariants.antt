@@ -268,7 +268,7 @@ deflate-tally = record {
 
 abbrev pub deflate-deflate : goal.deflate-deflate-given {0}
 deflate-deflate = record {
-  loop-ends = λ now. (now.from ≤ now.pos) × (now.pos ≤ length now.input.now) × specs.Says false (take now.from now.input.now) (take now.pos now.input.now) now.args.writer.old now.writer.old;
+  loop-ends = λ now. (now.from ≤ now.pos) × (now.pos ≤ length now.input.now) × ((gone : List ℕ) → specs.Says false (gone ++ take now.from now.input.now) (gone ++ take now.pos now.input.now) now.args.writer.old now.writer.old);
   loop-ends-measure = λ now. length now.input - now.pos;
 }
 
@@ -352,8 +352,8 @@ snappy_frames-encode = record {
   loop-rest-measure = λ now. length now.rest;
 }
 
-abbrev pub deflate-packed : goal.deflate-packed-given {0}
-deflate-packed = record {
+abbrev pub deflate-remembered : goal.deflate-remembered-given {0}
+deflate-remembered = record {
   loop-i = λ now. ⊤;
   loop-i-measure = λ now. now.from - now.i;
 }

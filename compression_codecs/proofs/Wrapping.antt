@@ -1,0 +1,183 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Wrapping {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_codecs.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Some
+from Rattle.compression_codecs.crate.proofs.Finding {𝓁} use member-out
+from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use joined, no-more
+from Rattle.compression_codecs.crate.proofs.Sealing {𝓁} use sum-more
+from Rattle.compression_codecs.crate.proofs.Zlib {𝓁} use asked-start, big-bytes, end-back, front, no-bytes, plain-back, plain-start
+from Rattle.compression_codecs.specs.Gzip use ByteList, after_header, all_bits, blocks_from, crc32, gzip_out
+from Rattle.compression_codecs.specs.Pour use Carries, Ends_on, Flushed, Goes_on, Whole
+from Rattle.compression_codecs.specs.Sealed use sum_next
+from Rattle.compression_codecs.specs.Snappy use Read, on_some
+from Rattle.compression_codecs.specs.Wrap use Closes, Opens, Shows, Takes, Wraps, sum_of, unwrapped
+from Rattle.compression_codecs.specs.Zlib use adler32, after_blocks, after_start, big, plain_out, plain_step, zlib_out
+from Rattle.compression_codecs.types use pour-Pour, wrap-Wrap
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from Rattle.core.specs.Numbers.Bits use little_endian
+from native.Bool use eqb
+from native.List use get_elem?, length, length-append, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+bytes-both : (a b : List ℕ) → ByteList a → ByteList b → ByteList (a ++ b)
+bytes-both [] b _ two i byte is = two i byte is
+bytes-both (it ∷ a) b one _ zero byte is = one zero byte is
+bytes-both (it ∷ a) b one two (suc i) byte is = bytes-both a b (λ i byte is. one (suc i) byte is) two i byte is
+
+-- ---- The wrapper
+
+pub wrap-impl-Wrap-new-returns : needs.wrap-impl-Wrap-new-returns-goal {𝓁}
+unfolding Wraps
+wrap-impl-Wrap-new-returns known dictionary carries begins =
+  ( known.args.head, [], sym (no-more known.args.head), begins, carries, refl
+  , elim known.if-zipped.branch [ inl way ↦ way.value-is ∙ ap (λ it. sum_of it []) (sym way.if-zipped.is) | inr way ↦ way.value-is ∙ ap (λ it. sum_of it []) (sym way.if-zipped.is) ]
+  , refl, λ i byte is. absurd (grind only is) )
+
+started : (old new : wrap-Wrap) (before : List ℕ) → new ≡ record old { head = []; } → Takes old new [] before (before ++ old.head)
+unfolding Takes Wraps
+started old new before is =
+  ( old.head, refl
+  , λ zipped dictionary out text (head, body, split, begins, carried, zip, sum, size, valid).
+      subst (λ (it : List ℕ × wrap-Wrap). Wraps zipped dictionary (out ++ old.head) it.0 it.1) (λ i. (sym (no-more text) i, sym is i))
+        (head, body, no-more (out ++ old.head) ∙ split, begins, carried, zip, sum, size, valid) )
+
+pub wrap-impl-Wrap-start-returns : needs.wrap-impl-Wrap-start-returns-goal {𝓁}
+wrap-impl-Wrap-start-returns known =
+  let old = known.args.self.old in let before = known.args.output.old in
+  subst (λ it. Takes old known.args.self.new [] before it) (let it : before ++ old.head ≡ known.args.output.new = grind (auto, with_exact_clones) in it) (started old known.args.self.new before (grind auto))
+
+takes-then : (a b c : wrap-Wrap) (x y first second third : List ℕ) → Takes a b x first second → Takes b c y second third → Takes a c (x ++ y) first third
+unfolding Takes
+takes-then a b c x y first second third (m, one, on) (n, two, next) =
+  ( m ++ n, two ∙ ap (λ it. it ++ n) one ∙ joined first m n
+  , λ zipped dictionary out text wraps.
+      subst (λ (it : List ℕ × List ℕ). Wraps zipped dictionary it.0 it.1 c) (λ i. (joined out m n i, joined text x y i)) (next zipped dictionary (out ++ m) (text ++ x) (on zipped dictionary out text wraps)) )
+
+-- After the header, the blocks and the sums go on.
+takes-on : (old new : wrap-Wrap) (input before after : List ℕ) → old.head ≡ [] → new.head ≡ [] → Goes_on old.pour new.pour input before after → new.zipped ≡ old.zipped
+  → new.sum ≡ sum_next old.zipped old.sum input → new.size ≡ (old.size + length input) % 2 ^ 32 → ByteList input → Takes old new input before after
+unfolding Goes_on Takes Wraps
+takes-on old new input before after empty empty' (added, grown, on) zip-on sum-on size-on valid =
+  ( added, grown
+  , λ zipped dictionary out text (head, body, split, begins, carried, zip, sum, size, bytes).
+      ( head, body ++ added
+      , ap (λ it. (out ++ added) ++ it) empty' ∙ no-more (out ++ added) ∙ ap (λ it. it ++ added) (sym (no-more out) ∙ ap (λ it. out ++ it) (sym empty) ∙ split) ∙ joined head body added
+      , begins, on dictionary body text carried, zip-on ∙ zip
+      , sum-on ∙ (λ i. sum_next (zip i) (sum i) input) ∙ sum-more zipped (cond zipped 0 1) text input bytes
+      , (let long = length-append text input in omega (size-on, size, long)), bytes-both text input bytes valid ) )
+
+pub wrap-impl-Wrap-write-returns : needs.wrap-impl-Wrap-write-returns-goal {𝓁}
+wrap-impl-Wrap-write-returns known =
+  let mid = known.borrow-start-2.new in let out = known.borrow-start.new in let new = known.args.self.new in let input = known.args.input.now in
+  takes-then known.args.self.old mid new [] input known.args.output.old out known.args.output.new known.start.ensures.value
+    (takes-on mid new input out known.args.output.new known.start.ensures.none (grind (auto, known.start.ensures.none)) (let it : Goes_on mid.pour new.pour input out known.args.output.new = subst (λ it. Goes_on mid.pour it input out known.args.output.new) (let it : known.borrow-write-2.new ≡ new.pour = grind auto in it) known.write.ensures.value in it) (grind auto)
+      (let it : new.sum ≡ known.add-sum.result = grind auto in it ∙ known.add-sum.ensures.value)
+      (let it : new.size ≡ (mid.size + length input % 4294967296) % 4294967296 = grind auto in omega it) known.ranges.input-items)
+
+pub wrap-impl-Wrap-flush-returns-clause-on : needs.wrap-impl-Wrap-flush-returns-clause-on-goal {𝓁}
+wrap-impl-Wrap-flush-returns-clause-on known =
+  let mid = known.borrow-start-2.new in let out = known.borrow-start.new in let new = known.args.self.new in
+  takes-then known.args.self.old mid new [] [] known.args.output.old out known.args.output.new known.start.ensures.value
+    (takes-on mid new [] out known.args.output.new known.start.ensures.none (grind (auto, known.start.ensures.none)) (let it : Goes_on mid.pour new.pour [] out known.args.output.new = subst (λ it. Goes_on mid.pour it [] out known.args.output.new) (let it : known.borrow-flush-2.new ≡ new.pour = grind auto in it) known.flush.ensures.on in it) (grind auto)
+      (let it : new.sum ≡ mid.sum = grind auto in it ∙ (let it : mid.sum ≡ sum_next mid.zipped mid.sum [] = grind auto in it)) (let it : new.size ≡ mid.size = grind auto in let small : mid.size < 2 ^ 32 = grind auto in omega (it, small)) (λ i byte is. absurd (grind only is)))
+
+-- What a flush shows.
+shown : (new : wrap-Wrap) → new.head ≡ [] → ((dictionary out text : List ℕ) → Carries dictionary out text new.pour → Flushed dictionary out text)
+  → (zipped : Bool) (dictionary out text : List ℕ) → Wraps zipped dictionary out text new → Shows zipped dictionary out text
+unfolding Shows Wraps
+shown new empty all zipped dictionary out text (head, body, split, begins, carried, _, _, _, _) =
+  (head, body, sym (no-more out) ∙ ap (λ it. out ++ it) (sym empty) ∙ split, begins, all dictionary body text carried)
+
+pub wrap-impl-Wrap-flush-returns-clause-all : needs.wrap-impl-Wrap-flush-returns-clause-all-goal {𝓁}
+wrap-impl-Wrap-flush-returns-clause-all known = shown known.args.self.new (grind (auto, known.start.ensures.none))
+  (subst (λ it. (dictionary out text : List ℕ) → Carries dictionary out text it → Flushed dictionary out text) (let it : known.borrow-flush-2.new ≡ known.args.self.new.pour = grind auto in it) known.flush.ensures.all)
+
+abbrev Trailer : (zipped : Bool) → (sum size : ℕ) → List ℕ
+Trailer true sum size = little_endian 4 sum ++ little_endian 4 size
+Trailer false sum size = big sum
+
+closes : (old : wrap-Wrap) (before mid after : List ℕ) → old.head ≡ [] → old.sum < 2 ^ 32 → Ends_on old.pour before mid → after ≡ mid ++ Trailer old.zipped old.sum old.size → Closes old before after
+unfolding Closes Ends_on Whole Wraps zlib_out
+closes old before mid after empty small (added, grown, ends) is =
+  let end = Trailer old.zipped old.sum old.size in
+  ( added ++ end, is ∙ ap (λ it. it ++ end) grown ∙ joined before added end
+  , λ zipped dictionary out text (head, body, split, begins, carried, zip, sum, size, _).
+      let (pad, short, reads) = ends dictionary body text carried in
+      let start : out ≡ head ++ body = sym (no-more out) ∙ ap (λ it. out ++ it) (sym empty) ∙ split in
+      let less : sum_of zipped text < 2 ^ 32 = subst (λ n. n < 2 ^ 32) sum small in
+      let all : out ++ (added ++ end) ≡ head ++ ((body ++ added) ++ Trailer zipped (sum_of zipped text) (length text % 2 ^ 32)) =
+            (λ i. start i ++ (added ++ Trailer (zip i) (sum i) (size i))) ∙ joined head body (added ++ last zipped text) ∙ ap (λ it. head ++ it) (sym (joined body added (last zipped text))) in
+      ap (unwrapped zipped dictionary (length text)) all ∙ reading zipped dictionary head (body ++ added) text pad begins less short reads )
+  where
+    last : Bool → List ℕ → List ℕ
+    last zipped text = Trailer zipped (sum_of zipped text) (length text % 2 ^ 32)
+    reading : (zipped : Bool) (dictionary head more text pad : List ℕ) → Opens zipped dictionary head → sum_of zipped text < 2 ^ 32 → length pad < 8
+      → ((after : List ℕ) → blocks_from (length (all_bits more ++ all_bits after)) (length (dictionary ++ text)) 0 dictionary (all_bits more ++ all_bits after) ≡ some (dictionary ++ text, pad ++ all_bits after))
+      → unwrapped zipped dictionary (length text) (head ++ (more ++ Trailer zipped (sum_of zipped text) (length text % 2 ^ 32))) ≡ some text
+    reading true dictionary head more text pad (nothing, begins) less short reads =
+      member-out head text more pad begins short less (subst (λ dictionary. (after : List ℕ) → blocks_from (length (all_bits more ++ all_bits after)) (length (dictionary ++ text)) 0 dictionary (all_bits more ++ all_bits after) ≡ some (dictionary ++ text, pad ++ all_bits after)) nothing reads)
+    reading false dictionary head more text pad begins less short reads =
+      let end = big (adler32 text) in
+      ap (λ it. on_some it (λ it. on_some (plain_step it.0 (length text) it.1) after_blocks)) (begins (more ++ end))
+        ∙ ap (λ it. on_some it after_blocks) (plain-back dictionary text more pad end short (big-bytes (adler32 text) less)
+            (ap (λ it. blocks_from (length (all_bits more ++ all_bits end)) (length (dictionary ++ text)) 0 it (all_bits more ++ all_bits end)) (front dictionary text) ∙ reads end))
+        ∙ end-back text less
+
+closed-after : (a b : wrap-Wrap) (first second third : List ℕ) → Takes a b [] first second → Closes b second third → Closes a first third
+unfolding Takes Closes
+closed-after a b first second third (m, one, on) (n, two, reads) =
+  ( m ++ n, two ∙ ap (λ it. it ++ n) one ∙ joined first m n
+  , λ zipped dictionary out text wraps.
+      subst (λ (it : List ℕ × List ℕ). unwrapped zipped dictionary (length it.1) it.0 ≡ some it.1) (λ i. (joined out m n i, no-more text i)) (reads zipped dictionary (out ++ m) (text ++ []) (on zipped dictionary out text wraps)) )
+
+pub wrap-impl-Wrap-finish-returns : needs.wrap-impl-Wrap-finish-returns-goal {𝓁}
+wrap-impl-Wrap-finish-returns known =
+  let mid = known.borrow-start-2.new in let out = known.borrow-start.new in let after = known.args.output.new in let old = known.args.self.old in
+  closed-after old mid known.args.output.old out after known.start.ensures.value
+    (closes mid out known.borrow-finish.new after known.start.ensures.none (grind auto) known.finish.ensures.value (elim known.if-zipped.branch [
+        inl way ↦ (let one : way.borrow-extend_from_slice.new ≡ known.borrow-finish.new ++ way.to_le_bytes.result = grind (auto, with_exact_clones) in let two : after ≡ way.borrow-extend_from_slice.new ++ way.to_le_bytes-then-zipped.result = grind (auto, with_exact_clones) in
+          two ∙ (λ i. (one ∙ ap (λ it. known.borrow-finish.new ++ it) way.to_le_bytes.ensures.value) i ++ way.to_le_bytes-then-zipped.ensures.value i) ∙ joined known.borrow-finish.new (little_endian 4 mid.sum) (little_endian 4 mid.size)
+            ∙ ap (λ it. known.borrow-finish.new ++ Trailer it mid.sum mid.size) (sym way.if-zipped.is))
+      | inr way ↦ way.put.ensures.value ∙ ap (λ it. known.borrow-finish.new ++ Trailer it mid.sum mid.size) (sym way.if-zipped.is)
+      ]))
+
+-- ---- The public writers
+
+pub zlib-impl-Writer-new-returns : needs.zlib-impl-Writer-new-returns-goal {𝓁}
+zlib-impl-Writer-new-returns known =
+  let mark = known.vec!mark.result in let (good, plain) = known.vec!mark.ensures.value in
+  let head : known.vec!from_array.result ≡ 120 ∷ (mark ∷ []) = known.vec!from_array.ensures.value in
+  known.new-2.ensures.value [] known.new.ensures.value (λ rest. ap (λ it. after_start [] (it ++ rest)) head ∙ plain-start [] rest mark good plain)
+
+pub zlib-impl-Writer-with-returns : needs.zlib-impl-Writer-with-returns-goal {𝓁}
+zlib-impl-Writer-with-returns known =
+  let dictionary = known.args.dictionary.now in let own = adler32 dictionary in
+  let mark = known.vec!mark.result in let (good, asks-it) = known.vec!mark.ensures.value in
+  let small : own < 2 ^ 32 = subst (λ n. n < 2 ^ 32) known.adler32.ensures.value known.adler32.range in
+  let head : known.borrow-put.new ≡ 120 ∷ (mark ∷ big own) = known.put.ensures.value ∙ (λ i. known.vec!from_array-head.ensures.value i ++ big (known.adler32.ensures.value i)) in
+  known.new-2.ensures.value dictionary known.new.ensures.value (λ rest. ap (λ it. after_start dictionary (it ++ rest)) head ∙ asked-start dictionary rest mark good asks-it small)
+
+pub zlib-impl-Writer-finish-returns : needs.zlib-impl-Writer-finish-returns-goal {𝓁}
+unfolding Closes
+zlib-impl-Writer-finish-returns known = (let (added, is, reads) = known.finish.ensures.value in (added, is, λ dictionary out text wraps. reads false dictionary out text wraps))
+
+pub gzip-impl-Writer-finish-returns : needs.gzip-impl-Writer-finish-returns-goal {𝓁}
+unfolding Closes
+gzip-impl-Writer-finish-returns known = (let (added, is, reads) = known.finish.ensures.value in (added, is, λ out text wraps. reads true [] out text wraps))
+
+pub raw-impl-Writer-finish-returns : needs.raw-impl-Writer-finish-returns-goal {𝓁}
+unfolding Ends_on Whole plain_out
+raw-impl-Writer-finish-returns known =
+  let (added, is, ends) = known.finish.ensures.value in
+  ( added, is
+  , λ dictionary out text carried.
+      let (pad, short, reads) = ends dictionary out text carried in let more = out ++ added in
+      ap (λ it. on_some it (λ it. cond (eqb (length it.1) 0) (some it.0) none))
+        (ap (plain_step dictionary (length text)) (sym (no-more more))
+          ∙ plain-back dictionary text more pad [] short no-bytes (ap (λ it. blocks_from (length (all_bits more ++ all_bits [])) (length (dictionary ++ text)) 0 it (all_bits more ++ all_bits [])) (front dictionary text) ∙ reads [])) )

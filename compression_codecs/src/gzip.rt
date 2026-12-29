@@ -5,7 +5,9 @@ use crate::deflate::packed;
 use crate::flow::{Flow, Progress};
 use crate::heading::{Header, Next};
 use crate::inflate::inflate;
+use crate::pour::Pour;
 use crate::sealed::Sealed;
+use crate::wrap::Wrap;
 
 ghost { from Prim.Native.Nat use ◌≤◌, ◌+◌, ◌-◌, ◌<◌ };
 ghost { from RattleGenerated.Prelude use None, Some };
@@ -234,4 +236,50 @@ impl Reader {
     {
         self.sealed.rest()
     }
+}
+
+/// Writes one GZIP member in pieces. Each call adds to the output what can be
+/// given out already.
+#[derive(Drop)]
+pub struct Writer { wrap: Wrap }
+
+impl Writer {
+    /// The level goes from 0, which only stores, to 9, which is the slowest
+    /// and the smallest.
+    pub fn new(level: u32) -> Writer
+        ensures { specs.Wraps true [] [] [] result.wrap }
+    { Writer { wrap: Wrap::new(Pour::new(&[], level), true, make_header(0, b"", b"")) } }
+
+    /// The same with a header like that of `encode_member`.
+    pub fn named(level: u32, mtime: u32, name: &[u8], comment: &[u8], budget: usize) -> Option<Writer>
+        ensures {
+            elim result [
+                Some it ↦ specs.FitsHeader name.now comment.now budget × specs.Wraps true [] [] [] it.wrap
+              | None ↦ ¬ (specs.FitsHeader name.now comment.now budget)
+            ]
+        }
+    {
+        let left = charge(name, budget)?;
+        charge(comment, left)?;
+        Some(Writer { wrap: Wrap::new(Pour::new(&[], level), true, make_header(mtime, name, comment)) })
+    }
+
+    /// Take more input.
+    pub fn write(&mut self, input: &[u8], output: &mut Vec<u8>)
+        ensures { specs.Takes self.old.wrap self.new.wrap input.now output.old output.new }
+    { self.wrap.write(input, output); }
+
+    /// Give out so much that a reader can get all input so far.
+    pub fn flush(&mut self, output: &mut Vec<u8>)
+        ensures on { specs.Takes self.old.wrap self.new.wrap [] output.old output.new }
+        ensures all { (out text : List ℕ) → specs.Wraps true [] out text self.new.wrap → specs.Shows true [] out text }
+    { self.wrap.flush(output); }
+
+    /// Write what is left, the checksum and the size.
+    pub fn finish(mut self, output: &mut Vec<u8>)
+        ensures {
+            (added : List ℕ) × (output.new ≡ output.old ++ added)
+              × ((out text : List ℕ) → specs.Wraps true [] out text self.wrap → specs.gzip_out (length text) (out ++ added) ≡ Some text)
+        }
+    { self.wrap.finish(output); }
 }

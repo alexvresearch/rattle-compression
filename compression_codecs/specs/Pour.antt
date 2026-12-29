@@ -1,0 +1,42 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.compression_codecs.specs.Deflate use Says
+from Rattle.compression_codecs.specs.Gzip use all_bits, blocks_from
+from Rattle.compression_codecs.types use deflate-Writer, pour-Pour
+from native.List use length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The bytes that were written, and the bits after them.
+abbrev pub written : List ℕ → (word used : ℕ) → deflate-Writer
+written out word used = record { «data» = out; word = word; used = used; }
+
+-- After the dictionary, `out` and what waits in the writer are DEFLATE for `text`.
+-- The writer has only the end of both, as nothing can reach before `gone`.
+unfoldable pub Carries : (dictionary out text : List ℕ) → pour-Pour → Type 0
+Carries dictionary out text it = (gone : List ℕ) × (dictionary ++ text ≡ gone ++ it.window) × Says false dictionary (gone ++ take it.from it.window) (written [] 0 0) (written out it.word it.used)
+
+-- What waited is in blocks now.
+unfoldable pub Poured : (last : Bool) → (old new : pour-Pour) → (before after : List ℕ) → Type 0
+Poured last old new before after = (added : List ℕ) × (after ≡ before ++ added)
+  × ((dictionary out text : List ℕ) → Carries dictionary out text old → Says last dictionary (dictionary ++ text) (written [] 0 0) (written (out ++ added) new.word new.used))
+
+-- The writer took this input, and the output got more.
+unfoldable pub Goes_on : (old new : pour-Pour) → (input before after : List ℕ) → Type 0
+Goes_on old new input before after = (added : List ℕ) × (after ≡ before ++ added)
+  × ((dictionary out text : List ℕ) → Carries dictionary out text old → Carries dictionary (out ++ added) (text ++ input) new)
+
+-- A reader that has `out` has all of the text, whatever comes next.
+unfoldable pub Flushed : (dictionary out text : List ℕ) → Type 0
+Flushed dictionary out text = (limit : ℕ) (rest : List ℕ) → length (dictionary ++ text) ≤ limit
+  → blocks_from (length (all_bits (out ++ rest))) limit 0 dictionary (all_bits (out ++ rest)) ≡ blocks_from (length (all_bits rest)) limit 0 (dictionary ++ text) (all_bits rest)
+
+-- `out` is all of the blocks for the text. At most seven bits are left before the next byte.
+unfoldable pub Whole : (dictionary out text : List ℕ) → Type 0
+Whole dictionary out text = (pad : List ℕ) × (length pad < 8) × ((after : List ℕ)
+  → blocks_from (length (all_bits out ++ all_bits after)) (length (dictionary ++ text)) 0 dictionary (all_bits out ++ all_bits after) ≡ some (dictionary ++ text, pad ++ all_bits after))
+
+unfoldable pub Ends_on : (old : pour-Pour) → (before after : List ℕ) → Type 0
+Ends_on old before after = (added : List ℕ) × (after ≡ before ++ added)
+  × ((dictionary out text : List ℕ) → Carries dictionary out text old → Whole dictionary (out ++ added) text)

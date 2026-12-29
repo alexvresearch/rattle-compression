@@ -4,6 +4,7 @@ use crate::bits::Bits;
 use crate::deflate::packed;
 use crate::flow::{Flow, Progress};
 use crate::inflate::inflate;
+use crate::pour::Pour;
 
 ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use None, Some };
@@ -123,4 +124,42 @@ impl Reader {
     pub fn rest(&self) -> &[u8]
         ensures { result.now ≡ specs.rest_of self.now.flow }
     { self.flow.rest() }
+}
+
+/// Writes DEFLATE in pieces. Each call adds to the output what can be given out
+/// already.
+#[derive(Drop)]
+pub struct Writer { pour: Pour }
+
+impl Writer {
+    /// The level goes from 0, which only stores, to 9, which is the slowest
+    /// and the smallest.
+    pub fn new(level: u32) -> Writer
+        ensures { specs.Carries [] [] [] result.pour }
+    { Writer { pour: Pour::new(&[], level) } }
+
+    /// Copies can reach into the dictionary, which the reader has to have too.
+    /// Only its last 32 KiB are of use.
+    pub fn with(dictionary: &[u8], level: u32) -> Writer
+        ensures { specs.Carries dictionary.now [] [] result.pour }
+    { Writer { pour: Pour::new(dictionary, level) } }
+
+    /// Take more input.
+    pub fn write(&mut self, input: &[u8], output: &mut Vec<u8>)
+        ensures { specs.Goes_on self.old.pour self.new.pour input.now output.old output.new }
+    { self.pour.write(input, output); }
+
+    /// Give out so much that a reader can get all input so far.
+    pub fn flush(&mut self, output: &mut Vec<u8>)
+        ensures on { specs.Goes_on self.old.pour self.new.pour [] output.old output.new }
+        ensures all { (dictionary out text : List ℕ) → specs.Carries dictionary out text self.new.pour → specs.Flushed dictionary out text }
+    { self.pour.flush(output); }
+
+    /// Write what is left and end the stream.
+    pub fn finish(mut self, output: &mut Vec<u8>)
+        ensures {
+            (added : List ℕ) × (output.new ≡ output.old ++ added)
+              × ((dictionary out text : List ℕ) → specs.Carries dictionary out text self.pour → specs.plain_out dictionary (length text) (out ++ added) ≡ Some text)
+        }
+    { self.pour.finish(output); }
 }

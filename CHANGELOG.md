@@ -4,6 +4,8 @@
 
 - [Read DEFLATE, zlib and GZIP in pieces](API.md#reading-in-pieces-unreleased-on-main) of any size,
   with the output in pieces too. The result is proved to be the same as for the whole.
+- [Write DEFLATE, zlib and GZIP in pieces](API.md#writing-in-pieces-unreleased-on-main), with a flush that
+  shows a reader all input so far.
 
 - [Read raw LZ4 blocks with external history](API.md#raw-lz4-blocks-with-history-unreleased-on-main)
   and a separate limit on newly decoded bytes.

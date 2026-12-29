@@ -1,0 +1,103 @@
+//! Writing DEFLATE in pieces.
+
+use crate::deflate::{deflate, remembered, Writer};
+use crate::matches::{Places, REACH};
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌, ◌<◌, ◌^◌ };
+ghost { from native.List use length };
+ghost { from std.List use List, [], ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// So much input has to wait before it becomes blocks. Its codes pay off then.
+const WAIT: usize = 131072;
+
+/// So much input stays at most, apart from what waits.
+const MOST: usize = 524288;
+
+#[derive(Drop)]
+pub(crate) struct Pour {
+    /// The last input, or some of the dictionary. Up to `from` it is written.
+    window: Vec<u8>,
+    from: usize,
+    /// The bits that don't fill a byte yet.
+    word: u32,
+    used: u32,
+    level: u32,
+    places: Places,
+    ghost inside: { from ≤ length window },
+    ghost partial: { used < 8 },
+    ghost small: { word < 2 ^ used },
+}
+
+impl Pour {
+    pub(crate) fn new(dictionary: &[u8], level: u32) -> Pour
+        ensures { specs.Carries dictionary.now [] [] result }
+    {
+        let window = dictionary[dictionary.len().saturating_sub(REACH)..].to_vec();
+        let from = window.len();
+        let places = remembered(&window, from);
+        Pour { window, from, word: 0, used: 0, level, places }
+    }
+
+    /// Write everything that waits.
+    fn blocks(&mut self, output: &mut Vec<u8>, last: bool)
+        ensures same { (self.new.window ≡ self.old.window) × (self.new.from ≡ length self.old.window) }
+        ensures wrote { specs.Poured last self.old self.new output.old output.new }
+    {
+        let mut writer = Writer { data: core::mem::take(output), word: self.word, used: self.used };
+        deflate(&mut writer, &self.window, self.from, &mut self.places, self.level, last);
+        *output = writer.data;
+        self.word = writer.word;
+        self.used = writer.used;
+        self.from = self.window.len();
+    }
+
+    /// Forget what no copy can reach, once there is much of it.
+    fn slide(&mut self)
+        requires { self.old.from ≡ length self.old.window }
+        ensures same { (dictionary out text : List _) → specs.Carries dictionary out text self.old → specs.Carries dictionary out text self.new }
+        ensures whole { self.new.from ≡ length self.new.window }
+    {
+        if self.window.len() < MOST { return; }
+        let window = self.window[self.window.len() - REACH..].to_vec();
+        self.from = window.len();
+        self.places = remembered(&window, window.len());
+        self.window = window;
+    }
+
+    /// Take more input. The output gets what is ready.
+    pub(crate) fn write(&mut self, input: &[u8], output: &mut Vec<u8>)
+        ensures { specs.Goes_on self.old self.new input.now output.old output.new }
+    {
+        self.window.extend_from_slice(input);
+        if self.window.len() - self.from >= WAIT {
+            self.blocks(output, false);
+            self.slide();
+        }
+    }
+
+    /// Give out so much that a reader can get all input so far.
+    pub(crate) fn flush(&mut self, output: &mut Vec<u8>)
+        ensures on { specs.Goes_on self.old self.new [] output.old output.new }
+        ensures all { (dictionary out text : List _) → specs.Carries dictionary out text self.new → specs.Flushed dictionary out text }
+    {
+        if self.from < self.window.len() {
+            self.blocks(output, false);
+            self.slide();
+        }
+        if self.used == 0 { return; }
+        let mut writer = Writer { data: core::mem::take(output), word: self.word, used: self.used };
+        writer.stored(&[], false);
+        *output = writer.data;
+        self.word = writer.word;
+        self.used = writer.used;
+    }
+
+    /// Write what is left and end the stream.
+    pub(crate) fn finish(&mut self, output: &mut Vec<u8>)
+        ensures { specs.Ends_on self.old output.old output.new }
+    {
+        self.blocks(output, true);
+        if self.used > 0 { output.push(self.word as u8); }
+    }
+}

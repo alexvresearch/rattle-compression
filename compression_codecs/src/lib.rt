@@ -21,11 +21,13 @@ mod huffman;
 pub mod hybrid;
 mod inflate;
 mod matches;
+mod pour;
 pub mod raw;
 mod sealed;
 pub mod snappy;
 pub mod snappy_frames;
 mod widths;
+mod wrap;
 pub mod zlib;
 
 pub use flow::Progress;

@@ -282,6 +282,7 @@ impl Writer {
     /// The bytes as they are, in blocks of at most 65,535.
     pub(crate) fn stored(&mut self, bytes: &[u8], last: bool)
         ensures { (out : _) → specs.Says last out (out ++ bytes.now) self.old self.new }
+        ensures aligned { self.new.used ≡ 0 }
     {
         let mut pos = 0;
         loop {
@@ -520,10 +521,11 @@ fn coded(writer: &mut Writer, tokens: &[Token], size: usize, last: bool, fixed: 
     }
 }
 
-/// All blocks for the input from a place on.
+/// All blocks for the input from a place on. The reader can have more before
+/// the input.
 pub(crate) fn deflate(writer: &mut Writer, input: &[u8], from: usize, places: &mut Places, level: u32, last: bool)
     requires { from ≤ length input.now }
-    ensures { specs.Says last (take from input.now) input.now writer.old writer.new }
+    ensures { (gone : List _) → specs.Says last (gone ++ take from input.now) (gone ++ input.now) writer.old writer.new }
 {
     let Some(fixed) = fixed() else { return writer.stored(&input[from..], last); };
     if level == 0 { return writer.stored(&input[from..], last); }
@@ -538,6 +540,18 @@ pub(crate) fn deflate(writer: &mut Writer, input: &[u8], from: usize, places: &m
     }
 }
 
+/// The places before `from` that a copy can reach.
+pub(crate) fn remembered(input: &[u8], from: usize) -> Places
+{
+    let mut places = Places::new();
+    let mut i = from.saturating_sub(REACH);
+    while i < from {
+        places.add(input, i);
+        i += 1;
+    }
+    places
+}
+
 /// One stream of blocks for the input from a place on, after `out`. Copies can
 /// reach into what is before that place.
 pub(crate) fn packed(input: &[u8], from: usize, out: Vec<u8>, level: u32) -> Vec<u8>
@@ -548,12 +562,7 @@ pub(crate) fn packed(input: &[u8], from: usize, out: Vec<u8>, level: u32) -> Vec
               ≡ Some (input.now, pad ++ specs.all_bits after))
     }
 {
-    let mut places = Places::new();
-    let mut i = from.saturating_sub(REACH);
-    while i < from {
-        places.add(input, i);
-        i += 1;
-    }
+    let mut places = remembered(input, from);
     let mut writer = Writer::new(out);
     deflate(&mut writer, input, from, &mut places, level, true);
     writer.fill();

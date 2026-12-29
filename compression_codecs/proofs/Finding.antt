@@ -272,75 +272,110 @@ deflate-coded-new-2-requires known =
 -- ---- All blocks
 
 pub deflate-deflate-returns-else-fixed : needs.deflate-deflate-returns-else-fixed-goal {𝓁}
-deflate-deflate-returns-else-fixed known =
+deflate-deflate-returns-else-fixed known gone =
   let input = known.args.input.now in let from = known.args.from in let part : known.index.result.now ≡ drop from input = grind auto in
-  subst (λ it. Says known.args.last (take from input) it known.args.writer.old known.args.writer.new) (ap (λ it. take from input ++ it) part ∙ take-all input from) (known.stored.ensures.value (take from input))
+  subst (λ it. Says known.args.last (gone ++ take from input) it known.args.writer.old known.args.writer.new) (ap (λ it. (gone ++ take from input) ++ it) part ∙ joined gone (take from input) (drop from input) ∙ ap (λ it. gone ++ it) (take-all input from)) (known.stored.ensures.value (gone ++ take from input))
 
 pub deflate-deflate-returns-then-level-eq0 : needs.deflate-deflate-returns-then-level-eq0-goal {𝓁}
-deflate-deflate-returns-then-level-eq0 known =
+deflate-deflate-returns-then-level-eq0 known gone =
   let input = known.args.input.now in let from = known.args.from in let part : known.index-then-level-eq0.result.now ≡ drop from input = grind auto in
-  subst (λ it. Says known.args.last (take from input) it known.args.writer.old known.args.writer.new) (ap (λ it. take from input ++ it) part ∙ take-all input from) (known.stored-then-level-eq0.ensures.value (take from input))
+  subst (λ it. Says known.args.last (gone ++ take from input) it known.args.writer.old known.args.writer.new) (ap (λ it. (gone ++ take from input) ++ it) part ∙ joined gone (take from input) (drop from input) ∙ ap (λ it. gone ++ it) (take-all input from)) (known.stored-then-level-eq0.ensures.value (gone ++ take from input))
 
 pub deflate-deflate-loop-ends-init : needs.deflate-deflate-loop-ends-init-goal {𝓁}
 deflate-deflate-loop-ends-init known =
   let start = take known.args.from known.args.input.now in
-  (omega, known.requires, subst (λ it. Says false start it known.args.writer.old known.args.writer.old) (no-more start) (says-none start known.args.writer.old))
+  (omega, known.requires, λ gone. subst (λ it. Says false (gone ++ start) it known.args.writer.old known.args.writer.old) (no-more (gone ++ start)) (says-none (gone ++ start) known.args.writer.old))
 
-longer-take : (input : List ℕ) (a b : ℕ) → a ≤ b → b ≤ length input → length (take a input) ≤ length (take b input)
-longer-take input a b less inside = let one = long-take input a (omega (less, inside)) in let two = long-take input b inside in omega (one, two, less)
+longer-take : (gone input : List ℕ) (a b : ℕ) → a ≤ b → b ≤ length input → length (gone ++ take a input) ≤ length (gone ++ take b input)
+longer-take gone input a b less inside = let one = long-take input a (omega (less, inside)) in let two = long-take input b inside in
+  let three = length-append gone (take a input) in let four = length-append gone (take b input) in omega (one, two, three, four, less)
+
+-- Tokens do the same with more before them.
+copied-behind : (offset count : ℕ) (gone out : List ℕ) → offset ≤ length out → copied offset count (gone ++ out) ≡ gone ++ copied offset count out
+copied-behind _ zero _ _ _ = refl
+copied-behind offset (suc count) gone out near =
+  let last = get_or out (length out - offset) 0 in let long = length-append gone out in let longer = length-append out [ last ] in
+  ap (λ n. copied offset count ((gone ++ out) ++ [ n ])) (ap (λ n. get_or (gone ++ out) n 0) (let it : length (gone ++ out) - offset ≡ length gone + (length out - offset) = omega (long, near) in it) ∙ got-behind gone out (length out - offset))
+    ∙ ap (copied offset count) (joined gone out [ last ]) ∙ copied-behind offset count gone (out ++ [ last ]) (omega (longer, near))
+  where
+    got-behind : (gone out : List ℕ) (i : ℕ) → get_or (gone ++ out) (length gone + i) 0 ≡ get_or out i 0
+    got-behind [] out i = ap (λ n. get_or out n 0) (let it : 0 + i ≡ i = omega in it)
+    got-behind (it ∷ gone) out i = ap (λ n. get_or (it ∷ (gone ++ out)) n 0) (let it : suc (length gone) + i ≡ suc (length gone + i) = omega in it) ∙ got-behind gone out i
+
+play-behind : (token : deflate-Token) (gone out done : List ℕ) → play token out ≡ some done → play token (gone ++ out) ≡ some (gone ++ done)
+unfolding play
+play-behind token gone out done is = by (eqb token.back 0) (leb token.back (length out)) refl is
+  where
+    far : leb token.back (length out) ≡ true → leb token.back (length (gone ++ out)) ≡ true
+    far less = (let long = length-append gone out in let it : token.back ≤ length out = grind only less in let more : token.back ≤ length (gone ++ out) = omega (it, long) in grind only more)
+    by : (one near : Bool) → leb token.back (length out) ≡ near → cond one (some (out ++ (token.size ∷ []))) (cond near (some (copied token.back token.size out)) none) ≡ some done
+      → cond one (some ((gone ++ out) ++ (token.size ∷ []))) (cond (leb token.back (length (gone ++ out))) (some (copied token.back token.size (gone ++ out))) none) ≡ some (gone ++ done)
+    by true _ _ is = ap some (joined gone out (token.size ∷ []) ∙ ap (λ it. gone ++ it) (let it : out ++ (token.size ∷ []) ≡ done = grind only is in it))
+    by false true near is = ap (λ it. cond it (some (copied token.back token.size (gone ++ out))) none) (far near)
+      ∙ ap some (copied-behind token.back token.size gone out (grind only near) ∙ ap (λ it. gone ++ it) (let it : copied token.back token.size out ≡ done = grind only is in it))
+    by false false _ is = absurd (never is)
+
+played-behind : (tokens : List deflate-Token) (gone out done : List ℕ) → played tokens out ≡ some done → played tokens (gone ++ out) ≡ some (gone ++ done)
+unfolding played
+played-behind [] gone out done is = ap some (ap (λ it. gone ++ it) (let it : out ≡ done = grind only is in it))
+played-behind (token ∷ tokens) gone out done is = by (play token out) (played-behind tokens gone) refl is
+  where
+    by : (it : Option (List ℕ)) → ((out done : List ℕ) → played tokens out ≡ some done → played tokens (gone ++ out) ≡ some (gone ++ done)) → play token out ≡ it → on_some it (played tokens) ≡ some done → on_some (play token (gone ++ out)) (played tokens) ≡ some (gone ++ done)
+    by none _ _ is = absurd (never is)
+    by (some mid) later one is = ap (λ it. on_some it (played tokens)) (play-behind token gone out mid one) ∙ later mid done is
 
 pub deflate-deflate-returns-then-ends : needs.deflate-deflate-returns-then-ends-goal {𝓁}
-deflate-deflate-returns-then-ends known =
+deflate-deflate-returns-then-ends known gone =
   let input = known.args.input.now in let from = known.args.from in let pos = known.loop-ends.pos in let last = known.args.last in let a = known.loop-ends.writer in let d = known.if-not-coded.writer in
   let end = known.tokens-tokens.result.1 in let (less, inside) = known.tokens-tokens.ensures.inside in let (_, _, before) = known.loop-ends.invariant in
   let bit : known.after-if-last.value ≡ last = elim known.after-if-last.branch [
       inl way ↦ way.value-is ∙ sym way.if-last.is
     | inr way ↦ elim way.not-then-last.branch [ inl other ↦ way.value-is ∙ sym other.if-last.is | inr other ↦ absurd (grind only (other.if-ends.is, known.if-ends-2.is)) ]
     ] in
-  let next : Says last (take pos input) (take end input) a d = elim known.if-not-coded.branch [
+  let next : Says last (gone ++ take pos input) (gone ++ take end input) a d = elim known.if-not-coded.branch [
       inl way ↦
         let bit' : way.after-if-last-then-not-coded.value ≡ last = elim way.after-if-last-then-not-coded.branch [
             inl two ↦ two.value-is ∙ sym two.if-last-then-not-coded.is
           | inr two ↦ elim two.not-then-last-then-not-coded.branch [ inl other ↦ two.value-is ∙ sym other.if-last-then-not-coded.is | inr other ↦ absurd (grind only (other.if-ends-then-last.is, known.if-ends-2.is)) ]
           ] in
         let part : way.index-then-not-coded.result.now ≡ take (end - pos) (drop pos input) = (let it : way.index-then-not-coded.result.now ≡ drop pos (take end input) = grind auto in it) ∙ cut input pos end less in
-        subst (λ (it : Bool × List ℕ × deflate-Writer × deflate-Writer). Says it.0 (take pos input) it.1 it.2 it.3)
-          (λ i. ( bit' i, (ap (λ it. take pos input ++ it) part ∙ take-on input pos (end - pos) ∙ ap (λ n. take n input) (let it : pos + (end - pos) ≡ end = omega less in it)) i, known.coded.ensures.bad way.if-not-coded.is i, sym way.writer-is i))
-          (way.stored-then-not-coded.ensures.value (take pos input))
+        subst (λ (it : Bool × List ℕ × deflate-Writer × deflate-Writer). Says it.0 (gone ++ take pos input) it.1 it.2 it.3)
+          (λ i. ( bit' i, (ap (λ it. (gone ++ take pos input) ++ it) part ∙ joined gone (take pos input) (take (end - pos) (drop pos input)) ∙ ap (λ it. gone ++ it) (take-on input pos (end - pos) ∙ ap (λ n. take n input) (let it : pos + (end - pos) ≡ end = omega less in it))) i, known.coded.ensures.bad way.if-not-coded.is i, sym way.writer-is i))
+          (way.stored-then-not-coded.ensures.value (gone ++ take pos input))
     | inr way ↦
         let same : known.deref.result.now ≡ known.tokens-tokens.result.0 = grind auto in
-        subst (λ (it : Bool × deflate-Writer). Says it.0 (take pos input) (take end input) a it.1) (λ i. (bit i, sym way.writer-is i))
-          (known.coded.ensures.good way.if-not-coded.is (take pos input) (take end input) (ap (λ it. played it (take pos input)) same ∙ known.tokens-tokens.ensures.same))
+        subst (λ (it : Bool × deflate-Writer). Says it.0 (gone ++ take pos input) (gone ++ take end input) a it.1) (λ i. (bit i, sym way.writer-is i))
+          (known.coded.ensures.good way.if-not-coded.is (gone ++ take pos input) (gone ++ take end input) (played-behind known.deref.result.now gone (take pos input) (take end input) (ap (λ it. played it (take pos input)) same ∙ known.tokens-tokens.ensures.same)))
     ] in
   let at-end : end ≡ length input = grind only (known.ends.is, known.if-ends-2.is, known.len.ensures.value) in
-  subst (λ (it : List ℕ × deflate-Writer). Says last (take from input) it.0 known.args.writer.old it.1) (λ i. (take-whole input end (omega at-end) i, sym known.end-writer i))
-    (says-on last (take from input) (take pos input) (take end input) known.args.writer.old a d (longer-take input pos end less inside) before next)
+  subst (λ (it : List ℕ × deflate-Writer). Says last (gone ++ take from input) it.0 known.args.writer.old it.1) (λ i. (ap (λ it. gone ++ it) (take-whole input end (omega at-end)) i, sym known.end-writer i))
+    (says-on last (gone ++ take from input) (gone ++ take pos input) (gone ++ take end input) known.args.writer.old a d (longer-take gone input pos end less inside) (before gone) next)
 
 pub deflate-deflate-loop-ends-preserved : needs.deflate-deflate-loop-ends-preserved-goal {𝓁}
 deflate-deflate-loop-ends-preserved known =
   let input = known.args.input.now in let from = known.args.from in let pos = known.loop-ends.pos in let a = known.loop-ends.writer in let d = known.if-not-coded.writer in
   let end = known.tokens-tokens.result.1 in let (less, inside) = known.tokens-tokens.ensures.inside in let (begun, _, before) = known.loop-ends.invariant in
   let bit : known.after-if-last.value ≡ false = elim known.after-if-last.branch [ inl way ↦ absurd (grind only (way.if-ends.is, known.if-ends-2.is)) | inr way ↦ way.value-is ] in
-  let next : Says false (take pos input) (take end input) a d = elim known.if-not-coded.branch [
+  let next : (gone : List ℕ) → Says false (gone ++ take pos input) (gone ++ take end input) a d = λ gone. elim known.if-not-coded.branch [
       inl way ↦
         let bit' : way.after-if-last-then-not-coded.value ≡ false = elim way.after-if-last-then-not-coded.branch [ inl two ↦ absurd (grind only (two.if-ends-then-last.is, known.if-ends-2.is)) | inr two ↦ two.value-is ] in
         let part : way.index-then-not-coded.result.now ≡ take (end - pos) (drop pos input) = (let it : way.index-then-not-coded.result.now ≡ drop pos (take end input) = grind auto in it) ∙ cut input pos end less in
-        subst (λ (it : Bool × List ℕ × deflate-Writer × deflate-Writer). Says it.0 (take pos input) it.1 it.2 it.3)
-          (λ i. ( bit' i, (ap (λ it. take pos input ++ it) part ∙ take-on input pos (end - pos) ∙ ap (λ n. take n input) (let it : pos + (end - pos) ≡ end = omega less in it)) i, known.coded.ensures.bad way.if-not-coded.is i, sym way.writer-is i))
-          (way.stored-then-not-coded.ensures.value (take pos input))
+        subst (λ (it : Bool × List ℕ × deflate-Writer × deflate-Writer). Says it.0 (gone ++ take pos input) it.1 it.2 it.3)
+          (λ i. ( bit' i, (ap (λ it. (gone ++ take pos input) ++ it) part ∙ joined gone (take pos input) (take (end - pos) (drop pos input)) ∙ ap (λ it. gone ++ it) (take-on input pos (end - pos) ∙ ap (λ n. take n input) (let it : pos + (end - pos) ≡ end = omega less in it))) i, known.coded.ensures.bad way.if-not-coded.is i, sym way.writer-is i))
+          (way.stored-then-not-coded.ensures.value (gone ++ take pos input))
     | inr way ↦
         let same : known.deref.result.now ≡ known.tokens-tokens.result.0 = grind auto in
-        subst (λ (it : Bool × deflate-Writer). Says it.0 (take pos input) (take end input) a it.1) (λ i. (bit i, sym way.writer-is i))
-          (known.coded.ensures.good way.if-not-coded.is (take pos input) (take end input) (ap (λ it. played it (take pos input)) same ∙ known.tokens-tokens.ensures.same))
+        subst (λ (it : Bool × deflate-Writer). Says it.0 (gone ++ take pos input) (gone ++ take end input) a it.1) (λ i. (bit i, sym way.writer-is i))
+          (known.coded.ensures.good way.if-not-coded.is (gone ++ take pos input) (gone ++ take end input) (played-behind known.deref.result.now gone (take pos input) (take end input) (ap (λ it. played it (take pos input)) same ∙ known.tokens-tokens.ensures.same)))
     ] in
   ( omega (begun, less), inside
-  , says-on false (take from input) (take pos input) (take end input) known.args.writer.old a d (longer-take input pos end less inside) before next )
+  , λ gone. says-on false (gone ++ take from input) (gone ++ take pos input) (gone ++ take end input) known.args.writer.old a d (longer-take gone input pos end less inside) (before gone) (next gone) )
 
 pub deflate-packed-returns : needs.deflate-packed-returns-goal {𝓁}
 unfolding Says
 deflate-packed-returns known =
   let input = known.args.input.now in let before = take known.args.from input in let a = known.new-writer.result in let b = known.borrow-deflate.new in
-  let (start, _, empty) = known.new-writer.ensures.value in let (x, (m, data-is, same), reads) = known.deflate.ensures.value in
+  let (start, _, empty) = known.new-writer.ensures.value in let (x, (m, data-is, same), reads) = known.deflate.ensures.value [] in
   let (pad, short, fill) = filled b.used b.word known.ranges-returned-writer.writer-invariant.partial known.ranges-returned-writer.writer-invariant.small in
   let end = cond (eqb b.used 0) [] (b.word ∷ []) in
   let all : all_bits (m ++ end) ≡ x ++ pad = all-joined m end ∙ ap (λ it. all_bits m ++ it) fill ∙ sym (joined (all_bits m) (bits_in b.used b.word) pad) ∙ ap (λ it. it ++ pad) (same ∙ ap (λ n. bits_in n a.word ++ x) empty) in
@@ -397,6 +432,14 @@ member-back header input more pad opens-header short small reads =
     bytes (suc (suc (suc zero))) byte is = four-bytes (crc32 input) 3 byte is
     bytes (suc (suc (suc (suc i)))) byte is = four-bytes size i byte is
 
+pub member-out : (header input more pad : List ℕ) → ((rest : List ℕ) → after_header (header ++ rest) ≡ some rest) → length pad < 8 → crc32 input < 2 ^ 32
+  → ((after : List ℕ) → blocks_from (length (all_bits more ++ all_bits after)) (length input) 0 [] (all_bits more ++ all_bits after) ≡ some (input, pad ++ all_bits after))
+  → gzip_out (length input) (header ++ (more ++ (little_endian 4 (crc32 input) ++ little_endian 4 (length input % 2 ^ 32)))) ≡ some input
+member-out header input more pad opens short small reads =
+  let limit = length input in let text = header ++ (more ++ (little_endian 4 (crc32 input) ++ little_endian 4 (limit % 2 ^ 32))) in
+  let (less, _, step) = next-member (length text) limit [] text input [] omega (member-back header input more pad opens short small reads) in
+  ap (λ it. on_some it (Finished limit)) step ∙ ap (λ it. cond it (some input) none) (let it : eqb limit limit ≡ true = grind in it)
+
 pub gzip-build-returns : needs.gzip-build-returns-goal {𝓁}
 gzip-build-returns known =
   let header = known.args.start in
@@ -411,8 +454,7 @@ gzip-build-returns known =
   let made : known.packed-out.result ≡ header ++ more = out-is in
   let all : known.borrow-extend_from_slice-2.new ≡ text =
         second ∙ (λ i. first i ++ two i) ∙ (λ i. (made i ++ one i) ++ size) ∙ joined (header ++ more) sum size ∙ joined header more (sum ++ size) in
-  let (less, _, step) = next-member (length text) limit [] text input [] omega (member-back header input more pad known.requires short small reads) in
-  (more, all, ap (gzip_out limit) all ∙ ap (λ it. on_some it (Finished limit)) step ∙ ap (λ it. cond it (some input) none) (let it : eqb limit limit ≡ true = grind in it) )
+  (more, all, ap (gzip_out limit) all ∙ member-out header input more pad known.requires short small reads)
 
 -- A validated field has no zero before the terminator we append.
 terminated : (field rest : List ℕ) → after_zero field ≡ none

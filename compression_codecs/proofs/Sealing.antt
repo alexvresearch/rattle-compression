@@ -29,7 +29,7 @@ from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-sum-more : (zipped : Bool) (sum : ℕ) (x y : List ℕ) → ByteList x → sum_next zipped (sum_next zipped sum x) y ≡ sum_next zipped sum (x ++ y)
+pub sum-more : (zipped : Bool) (sum : ℕ) (x y : List ℕ) → ByteList x → sum_next zipped (sum_next zipped sum x) y ≡ sum_next zipped sum (x ++ y)
 sum-more true sum x y valid = crc-more sum x y valid
 sum-more false sum x y _ = adler-more sum x y
 

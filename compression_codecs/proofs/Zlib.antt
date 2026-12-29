@@ -291,11 +291,11 @@ behind : (x y : List ℕ) → drop (length x) (x ++ y) ≡ y
 behind [] _ = refl
 behind (_ ∷ x) y = behind x y
 
-front : (x y : List ℕ) → take (length x) (x ++ y) ≡ x
+pub front : (x y : List ℕ) → take (length x) (x ++ y) ≡ x
 front [] _ = refl
 front (it ∷ x) y = ap (λ rest. it ∷ rest) (front x y)
 
-plain-back : (dictionary input more pad after : List ℕ) → length pad < 8 → ((i byte : ℕ) → get_elem? after i ≡ Some byte → byte < 256)
+pub plain-back : (dictionary input more pad after : List ℕ) → length pad < 8 → ((i byte : ℕ) → get_elem? after i ≡ Some byte → byte < 256)
   → blocks_from (length (all_bits more ++ all_bits after)) (length (dictionary ++ input)) 0 (take (length dictionary) (dictionary ++ input)) (all_bits more ++ all_bits after) ≡ some (dictionary ++ input, pad ++ all_bits after)
   → plain_step dictionary (length input) (more ++ after) ≡ some (input, after)
 unfolding plain_step
@@ -306,7 +306,7 @@ plain-back dictionary input more pad after short bytes reads =
     Rest : List ℕ × List ℕ → Read
     Rest it = some (drop (length dictionary) it.0, bytes_left it.1)
 
-no-bytes : (i byte : ℕ) → get_elem? [] i ≡ Some byte → byte < 256
+pub no-bytes : (i byte : ℕ) → get_elem? [] i ≡ Some byte → byte < 256
 no-bytes _ _ is = absurd (grind only is)
 
 pub raw-encode_at-returns : needs.raw-encode_at-returns-goal {𝓁}
@@ -334,14 +334,14 @@ big-back n rest small = ap (λ it. on_some it Number) (taken-front (big n) rest)
     Number : List ℕ × List ℕ → Option (ℕ × List ℕ)
     Number it = some (get_or it.0 0 0 * 16777216 + get_or it.0 1 0 * 65536 + get_or it.0 2 0 * 256 + get_or it.0 3 0, it.1)
 
-big-bytes : (n : ℕ) → n < 2 ^ 32 → (i byte : ℕ) → get_elem? (big n) i ≡ Some byte → byte < 256
+pub big-bytes : (n : ℕ) → n < 2 ^ 32 → (i byte : ℕ) → get_elem? (big n) i ≡ Some byte → byte < 256
 big-bytes n small zero byte is = (let same : n / 16777216 ≡ byte = grind only is in omega (same, small))
 big-bytes n _ (suc zero) byte is = (let same : n / 65536 % 256 ≡ byte = grind only is in omega same)
 big-bytes n _ (suc (suc zero)) byte is = (let same : n / 256 % 256 ≡ byte = grind only is in omega same)
 big-bytes n _ (suc (suc (suc zero))) byte is = (let same : n % 256 ≡ byte = grind only is in omega same)
 big-bytes n _ (suc (suc (suc (suc _)))) byte is = absurd (grind only is)
 
-end-back : (input : List ℕ) → adler32 input < 2 ^ 32 → after_blocks (input, big (adler32 input)) ≡ some input
+pub end-back : (input : List ℕ) → adler32 input < 2 ^ 32 → after_blocks (input, big (adler32 input)) ≡ some input
 unfolding after_blocks
 end-back input small = ap (λ it. on_some it Fine) (ap big_in (sym (no-more (big (adler32 input)))) ∙ big-back (adler32 input) [] small)
     ∙ ap (λ it. cond it (some input) none) (let it : (eqb (adler32 input) (adler32 input) && true) ≡ true = grind in it)
@@ -358,13 +358,13 @@ Start dictionary it = cond (good_start (get_or it.0 0 0) (get_or it.0 1 0)) (con
 good-mark : (mark : ℕ) → (30720 + mark) % 31 ≡ 0 → good_start 120 mark ≡ true
 good-mark mark is = grind only is
 
-plain-start : (dictionary rest : List ℕ) (mark : ℕ) → (30720 + mark) % 31 ≡ 0 → mark / 32 % 2 ≡ 0 → after_start dictionary (120 ∷ (mark ∷ rest)) ≡ some ([], rest)
+pub plain-start : (dictionary rest : List ℕ) (mark : ℕ) → (30720 + mark) % 31 ≡ 0 → mark / 32 % 2 ≡ 0 → after_start dictionary (120 ∷ (mark ∷ rest)) ≡ some ([], rest)
 unfolding after_start
 plain-start dictionary rest mark good plain =
   ap (λ it. on_some it (Start dictionary)) (taken-front (120 ∷ (mark ∷ [])) rest)
     ∙ (λ i. cond (good-mark mark good i) (cond ((let it : asks mark ≡ false = grind only plain in it) i) (Sum dictionary rest) (some ([], rest))) none)
 
-asked-start : (dictionary rest : List ℕ) (mark : ℕ) → (30720 + mark) % 31 ≡ 0 → mark / 32 % 2 ≡ 1 → adler32 dictionary < 2 ^ 32
+pub asked-start : (dictionary rest : List ℕ) (mark : ℕ) → (30720 + mark) % 31 ≡ 0 → mark / 32 % 2 ≡ 1 → adler32 dictionary < 2 ^ 32
   → after_start dictionary (120 ∷ (mark ∷ (big (adler32 dictionary) ++ rest))) ≡ some (dictionary, rest)
 unfolding after_start
 asked-start dictionary rest mark good yes-it small =
