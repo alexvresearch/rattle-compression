@@ -2,6 +2,7 @@
 
 use crate::bits::{power, Bits};
 use crate::decode::Cursor;
+use crate::encode::Given;
 use crate::fse::Fse;
 use crate::huffman::{literals, Huffman};
 
@@ -25,6 +26,19 @@ pub(crate) const ML: [u16; 53] = [
     2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
     2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0,
 ];
+
+/// The table that comes next.
+fn next_table(source: &mut Cursor<'_>, highest: usize, most: usize) -> Option<Fse>
+    requires few { length source.old.rest.now ≤ 131072 }
+    ensures shorter { length source.new.rest.now ≤ length source.old.rest.now }
+    ensures exact {
+        specs.next_table source.old.rest.now highest most ≡ elim result [ Some it ↦ Some ((it.log, it.states), source.new.rest.now) | None ↦ None ]
+    }
+{
+    let (table, n) = Fse::parse(source.rest, highest, most)?;
+    source.take(n)?;
+    Some(table)
+}
 
 /// The table by mode: the predefined one, one symbol, one in the input, or
 /// the last one again.
@@ -50,12 +64,16 @@ fn table(
         return Some(());
     }
     if mode == 2 {
-        let (table, n) = Fse::parse(source.rest, highest as usize, log + 3)?;
-        source.take(n)?;
-        *slot = Some(table);
+        *slot = Some(next_table(source, highest as usize, log + 3)?);
         return Some(());
     }
     if mode == 3 && slot.is_some() { Some(()) } else { None }
+}
+
+fn copied(table: &Option<Fse>) -> Option<Fse>
+    ensures { specs.table_now result ≡ specs.table_now table.now }
+{
+    match table { Some(it) => Some(it.copy()), None => None }
 }
 
 fn literal_length(code: usize, bits: &mut Bits<'_>) -> Option<usize>
@@ -254,7 +272,7 @@ pub(crate) struct History {
     ll: Option<Fse>,
     of: Option<Fse>,
     ml: Option<Fse>,
-    recent: Recent,
+    pub(crate) recent: Recent,
 }
 
 impl History {
@@ -262,6 +280,35 @@ impl History {
         ensures { specs.past_now result ≡ specs.fresh }
     {
         Self { tree: None, ll: None, of: None, ml: None, recent: (1, 4, 8) }
+    }
+
+    /// What a dictionary has before its content, RFC 8878 section 5.
+    pub(crate) fn given(source: &mut Cursor<'_>) -> Option<Self>
+        requires few { length source.old.rest.now ≤ 131072 }
+        ensures shorter { length source.new.rest.now ≤ length source.old.rest.now }
+        ensures exact { specs.given_in source.old.rest.now ≡ elim result [ Some it ↦ Some (specs.past_now it, source.new.rest.now) | None ↦ None ] }
+    {
+        let (tree, used) = Huffman::parse(source.rest)?;
+        source.take(used)?;
+        let of = next_table(source, 31, 8)?;
+        let ml = next_table(source, 52, 9)?;
+        let ll = next_table(source, 35, 9)?;
+        let recent = (source.number(4)?, source.number(4)?, source.number(4)?);
+        Some(Self { tree: Some(tree), ll: Some(ll), of: Some(of), ml: Some(ml), recent })
+    }
+
+    /// The same tables for a writer.
+    pub(crate) fn to_give(&self) -> Option<Given>
+        ensures { (it : _) (table : _) → result ≡ Some it → self.now.ll ≡ Some table → it.ll.log ≡ table.log }
+    { Given::new(self.tree.as_ref()?, self.ll.as_ref()?, self.of.as_ref()?, self.ml.as_ref()?) }
+
+    pub(crate) fn copy(&self) -> Self
+        ensures { specs.past_now result ≡ specs.past_now self.now }
+    {
+        Self {
+            tree: match &self.tree { Some(it) => Some(it.copy()), None => None },
+            ll: copied(&self.ll), of: copied(&self.of), ml: copied(&self.ml), recent: self.recent,
+        }
     }
 
     fn tables(&mut self, source: &mut Cursor<'_>) -> Option<()>

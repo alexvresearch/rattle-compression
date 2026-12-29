@@ -242,4 +242,3 @@ checksum-checksum-returns known =
       ] in it) in
   ap (λ n. n % 2 ^ 32) (known.avalanche-sum.ensures.value ∙ ap avalanche (known.tail.ensures.value
     ∙ (λ i. tail (length (rest-is i)) ((known.wrapping_add.ensures.value ∙ (λ j. plus_64 (sum-is j) (known.len-2.ensures.value j))) i) (rest-is i))))
-

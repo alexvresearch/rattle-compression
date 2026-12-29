@@ -3,13 +3,14 @@
 
 use crate::bits::{log2, power};
 use crate::fse::Fse;
+use crate::huffman::Huffman;
 use crate::out::Bits;
 
 ghost { from Prim.Native.Nat use ℕ, min, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌^◌ };
 ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from native.Bool use eqb, ltb };
 ghost { from native.List use get_elem?, get_or, length, replicate, set };
-ghost { from std.Bool use cond, ◌||◌ };
+ghost { from std.Bool use cond, true, ◌||◌ };
 ghost { from std.List use [], ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
@@ -221,6 +222,35 @@ impl Codes {
         Some(Codes { header: describe(&weights)?, codes, lengths })
     }
 
+    /// The codes of a table that the reader has already.
+    pub(crate) fn of(tree: &Huffman) -> Codes
+        ensures { (length result.codes ≡ 256) × (length result.lengths ≡ 256) }
+    {
+        let mut codes = vec![0u32; 256];
+        let mut lengths = vec![0u32; 256];
+        let mut place = 0usize;
+        while let Some((symbol, width, code)) = tree.code(place) {
+            if at(&lengths, symbol as usize) == 0 {
+                put(&mut codes, symbol as usize, small(code));
+                put(&mut lengths, symbol as usize, width as u32);
+            }
+            place += 1;
+        }
+        Codes { header: Vec::new(), codes, lengths }
+    }
+
+    /// Whether all symbols that occur have a code.
+    pub(crate) fn has(&self, counts: &[u32]) -> bool
+        ensures { result ≡ true → (i : ℕ) → i < length counts.now → get_or self.now.lengths i 0 ≡ 0 → get_or counts.now i 0 ≡ 0 }
+    {
+        let mut i = 0usize;
+        while i < counts.len() {
+            if at(counts, i) != 0 && at(&self.lengths, i) == 0 { return false; }
+            i += 1;
+        }
+        true
+    }
+
     #[inline(always)]
     pub(crate) fn length(&self, byte: usize) -> usize
         ensures { result ≡ get_or self.now.lengths byte 0 }
@@ -415,6 +445,20 @@ impl Coder {
             symbol += 1;
         }
         Some(Coder { log: small(log), firsts, counts, states })
+    }
+
+    pub(crate) fn copy(&self) -> Coder
+        ensures { (result.log ≡ self.now.log) × (result.firsts ≡ self.now.firsts) × (result.counts ≡ self.now.counts) × (result.states ≡ self.now.states) }
+    { Coder { log: self.log, firsts: self.firsts.to_vec(), counts: self.counts.to_vec(), states: self.states.to_vec() } }
+
+    /// One more than each symbol's number of states.
+    pub(crate) fn codes(&self) -> Vec<u16>
+        ensures { (length result ≡ length self.now.counts) × ((i : ℕ) → i < length result → get_or result i 0 ≡ min (get_or self.now.counts i 0) 512 + 1) }
+    {
+        let mut codes = Vec::new();
+        let mut i = 0usize;
+        while i < self.counts.len() { codes.push((at(&self.counts, i).min(512) + 1) as u16); i += 1; }
+        codes
     }
 
     /// A state with this symbol.

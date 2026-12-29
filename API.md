@@ -31,7 +31,8 @@ except where noted below.
 - Readers of `gzip` and `zstd` accept several members or frames in a row and join them.
 - `lz4::decode_frame` and `lz4::decode_frame_within` read exactly one frame.
   Both return `None` for concatenated frames or any other trailing bytes.
-- The Zstandard reader and the plain LZ4 frame readers don't accept frames that declare a dictionary. Use [`lz4::decode_frame_with`](#lz4-frames-with-a-dictionary-unreleased-on-main) for those LZ4 frames.
+- The plain Zstandard and LZ4 frame readers don't accept frames that name a dictionary. Use a
+  [`zstd::Dictionary`](#zstandard-dictionaries-unreleased-on-main) or [`lz4::decode_frame_with`](#lz4-frames-with-a-dictionary-unreleased-on-main).
 - `zstd` caps explicit window descriptors at 512 MiB. For single-segment frames the window is the content size, bounded by the output limit in the aggregate readers.
 - DEFLATE copies reach the last 32 KiB of a preset dictionary. Supply the whole dictionary to zlib so its Adler-32 identifier can be checked.
 
@@ -238,6 +239,42 @@ declares a larger size is refused before any block is read.
 
 The call holds a copy of the used dictionary bytes together with the
 output, so its working memory is up to 65,535 bytes more than the limit.
+
+## Zstandard dictionaries (unreleased on main)
+
+A `zstd::Dictionary` holds content that a writer and a reader both have before a
+frame. Small records with much in common get far smaller with one.
+
+| Call | Result |
+| --- | --- |
+| `Dictionary::new(bytes)` | A dictionary from `zstd --train`. Bytes without its magic number are content alone. `None` if the tables or offsets in it are wrong |
+| `Dictionary::raw(content)` | Any bytes as content alone |
+| `id()`, `content()` | The number that frames name it by, zero for none, and its content |
+| `encode_at(input, level)` | One frame, which names the dictionary if it has a number |
+| `encode_at_with_checksum(input, level)` | The same with a checksum of the content |
+| `decode(input, limit)` | The content of one frame, or `None`. Nothing can follow the frame |
+| `reader(limit, window)` | A `Reader` for one frame in pieces |
+| `dictionary_id(input)` | The number that a frame names, zero for none. `None` if the input is no frame or ends inside the first bytes of one |
+
+With several dictionaries, call `zstd::dictionary_id` on the start of the frame first.
+Ten bytes are always enough. Then read it with the one it names. A frame that names
+another one is refused.
+
+A frame can also name none. The wrong dictionary then gives wrong bytes, and only a
+checksum shows it, so use one with raw content.
+
+A copy can reach as far back as the frame's window and the length of the dictionary
+together. The format ends a dictionary's use once the content is longer than the window.
+The reader doesn't check that, like the `zstd` tool. Tables have to lie in the first
+128 KiB of a dictionary.
+
+The writer uses the dictionary's own tables for the first block where they are shorter.
+It decodes each frame and compares it before it returns it, and stores the input if they
+differ. It is proved that `decode` with the same dictionary gives the input back, for any
+dictionary and level. The writer goes over the whole dictionary for each frame, about 30 µs
+for 16 KiB. Frames can't be written in pieces with a dictionary yet.
+
+See [short records with a typical one as the dictionary](examples/zstd_dictionary.rt).
 
 ## Incremental LZ4 writing (unreleased on main)
 

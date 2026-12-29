@@ -4,7 +4,7 @@ use Rattle.compression_zstd.crate.given {𝓁} as goal
 use Rattle.compression_zstd.specs as specs
 use Rattle.compression_codecs.specs as pieces
 from RattleGenerated.Prelude use ⊤
-from Prim.Native.Nat use max, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌^◌, ◌≤◌, ◌<◌
+from Prim.Native.Nat use max, min, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌^◌, ◌≤◌, ◌<◌
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_or, length, replicate, take
@@ -40,7 +40,7 @@ abbrev pub decode-blocks : goal.decode-blocks-given {0}
 decode-blocks = record {
   loop-source = λ now. (now.start ≤ length now.out.old) × (length now.out.old ≤ now.end) × (length now.source.old.rest.now ≤ length now.args.source.old.rest.now)
     × ((steps : ℕ) × (length now.source.old.rest.now ≤ steps)
-      × (specs.chunks_in (length now.args.source.old.rest.now) now.args.source.old.rest.now specs.fresh now.args.out.old now.start now.window now.end
+      × (specs.chunks_in (length now.args.source.old.rest.now) now.args.source.old.rest.now (specs.past_now now.args.history) now.args.out.old now.start now.window now.end
         ≡ specs.chunks_in steps now.source.old.rest.now (specs.past_now now.history) now.out.old now.start now.window now.end));
   loop-source-measure = λ now. length now.source.rest.now;
 }
@@ -209,8 +209,8 @@ sequences-sequences = record {
 abbrev pub encode-stored : goal.encode-stored-given {0}
 encode-stored = record {
   loop-rest = λ now. (done : List ℕ) × (body : List ℕ) × (now.input.now ≡ done ++ now.rest.now) × (now.out ≡ specs.stored_start now.args.summed (length now.input.now) ++ body)
-    × ((steps : ℕ) (tail : List ℕ) → length (body ++ tail) ≤ steps → (less : ℕ) × (length tail ≤ less)
-      × (specs.chunks_in steps (body ++ tail) specs.fresh [] 0 131072 (length now.input.now) ≡ specs.chunks_in less tail specs.fresh done 0 131072 (length now.input.now)));
+    × ((past : specs.Past) (first : List ℕ) (window end steps : ℕ) (tail : List ℕ) → 131072 ≤ window → length first + length now.input.now ≤ end → length (body ++ tail) ≤ steps → (less : ℕ) × (length tail ≤ less)
+      × (specs.chunks_in steps (body ++ tail) past first 0 window end ≡ specs.chunks_in less tail past (first ++ done) 0 window end));
   loop-rest-measure = λ now. length now.rest;
 }
 
@@ -260,8 +260,8 @@ encode-write_sequences = record {
   loop-i-2-measure = λ now. now.i;
 }
 
-abbrev pub encode-frame : goal.encode-frame-given {0}
-encode-frame = record {
+abbrev pub encode-framed : goal.encode-framed-given {0}
+encode-framed = record {
   loop-end = λ now. specs.Follows 6 now.args.out.old now.out.old;
   loop-end-measure = λ now. length now.input - now.start;
 }
@@ -270,6 +270,36 @@ abbrev pub encode-packed : goal.encode-packed-given {0}
 encode-packed = record {
   loop-after = λ now. ⊤;
   loop-after-measure = λ now. length now.rest;
+}
+
+abbrev pub huffman-impl-Huffman-copy : goal.huffman-impl-Huffman-copy-given {0}
+huffman-impl-Huffman-copy = record {
+  loop-i = λ now. (now.i ≤ length now.self.now.codes) × (now.codes ≡ take now.i now.self.now.codes);
+  loop-i-measure = λ now. length now.self.codes - now.i;
+}
+
+abbrev pub fse-impl-Fse-copy : goal.fse-impl-Fse-copy-given {0}
+fse-impl-Fse-copy = record {
+  loop-i = λ now. (now.i ≤ length now.self.now.states) × (now.states ≡ take now.i now.self.now.states);
+  loop-i-measure = λ now. length now.self.states - now.i;
+}
+
+abbrev pub fit-impl-Codes-of : goal.fit-impl-Codes-of-given {0}
+fit-impl-Codes-of = record {
+  loop-tree = λ now. (length now.codes ≡ 256) × (length now.lengths ≡ 256) × (now.place ≤ length now.tree.now.codes);
+  loop-tree-measure = λ now. length now.tree.codes - now.place;
+}
+
+abbrev pub fit-impl-Codes-has : goal.fit-impl-Codes-has-given {0}
+fit-impl-Codes-has = record {
+  loop-i = λ now. (now.i ≤ length now.counts.now) × ((i : ℕ) → i < now.i → get_or now.self.now.lengths i 0 ≡ 0 → get_or now.counts.now i 0 ≡ 0);
+  loop-i-measure = λ now. length now.counts - now.i;
+}
+
+abbrev pub fit-impl-Coder-codes : goal.fit-impl-Coder-codes-given {0}
+fit-impl-Coder-codes = record {
+  loop-i = λ now. (now.i ≤ length now.self.now.counts) × (length now.codes ≡ now.i) × ((i : ℕ) → i < now.i → get_or now.codes i 0 ≡ min (get_or now.self.now.counts i 0) 512 + 1);
+  loop-i-measure = λ now. length now.self.counts - now.i;
 }
 
 abbrev pub fit-order : goal.fit-order-given {0}

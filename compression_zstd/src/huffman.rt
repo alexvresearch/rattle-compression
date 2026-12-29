@@ -163,11 +163,29 @@ impl Huffman {
         Self::with(&weights, depth)
     }
 
-    fn parse(input: &[u8]) -> Option<(Self, usize)>
+    pub(crate) fn parse(input: &[u8]) -> Option<(Self, usize)>
         ensures { specs.tree_in input.now ≡ elim result [ Some it ↦ Some ((it.0.depth, it.0.codes), it.1) | None ↦ None ] }
     {
         let (weights, used) = weights(input)?;
         Some((Self::of(weights)?, used))
+    }
+
+    /// The symbol at a place of the table, how long its code is, and the code.
+    pub(crate) fn code(&self, place: usize) -> Option<(u8, u8, usize)>
+        ensures { result ≡ specs.code_place self.now.depth self.now.codes place }
+    {
+        if place >= self.codes.len() { return None; }
+        let (symbol, width) = self.codes[place];
+        Some((symbol, width, place >> self.depth.saturating_sub(width as usize)))
+    }
+
+    pub(crate) fn copy(&self) -> Self
+        ensures { (result.depth ≡ self.now.depth) × (result.codes ≡ self.now.codes) }
+    {
+        let mut codes = Vec::with_capacity(self.codes.len());
+        let mut i = 0usize;
+        while i < self.codes.len() { codes.push(self.codes[i]); i += 1; }
+        Self { depth: self.depth, codes }
     }
 
     fn stream(&self, input: &[u8], n: usize, out: &mut Vec<u8>) -> Option<()>

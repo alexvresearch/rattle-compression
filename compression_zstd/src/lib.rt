@@ -1,4 +1,4 @@
-//! Zstandard frames, RFC 8878 section 3. External dictionaries are unsupported.
+//! Zstandard frames, RFC 8878 section 3. Dictionaries follow section 5.
 
 #![targets("x86_64-linux")]
 #![never_panics]
@@ -7,6 +7,7 @@
 mod bits;
 mod checksum;
 mod decode;
+mod dictionary;
 mod encode;
 mod fit;
 mod fse;
@@ -17,7 +18,8 @@ mod pour;
 mod search;
 mod sequences;
 
-pub use decode::{Frame, decode, decode_frame, decode_within};
+pub use decode::{Frame, decode, decode_frame, decode_within, dictionary_id};
+pub use dictionary::Dictionary;
 pub use pieces::Reader;
 pub use pour::Writer;
 pub use encode::{encode, encode_at, encode_at_with_checksum, encode_with_checksum};

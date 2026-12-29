@@ -8,6 +8,8 @@
   reading the whole frame, and proved to give the same.
 - [Read LZ4 frames in pieces](API.md#lz4-in-pieces), with linked blocks and content checksums. It is as
   fast as reading the whole frame, and proved to give the same.
+- [Zstandard dictionaries](API.md#zstandard-dictionaries-unreleased-on-main), trained or plain content,
+  for reading and writing whole frames and for reading in pieces. Every frame is proved to read back.
 - [Write Zstandard frames in pieces](API.md#zstandard-frames-in-pieces), with a flush and an optional
   checksum. The frame is proved to read back as all of the input.
 - [Write DEFLATE, zlib and GZIP in pieces](API.md#writing-in-pieces-unreleased-on-main), with a flush that

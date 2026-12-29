@@ -30,10 +30,11 @@ size_in text long window single summed start expected = cond (eqb long 0) (some 
   (on_some (number_in long text) (λ size. cond (ltb (expected - start) (size.0 + cond (eqb long 2) 256 0)) none
     (some ((cond single (size.0 + cond (eqb long 2) 256 0) window, true, start + (size.0 + cond (eqb long 2) 256 0), summed), size.1))))
 
-abbrev pub header_in : List ℕ → (start expected : ℕ) → Option (Header × List ℕ)
-header_in text start expected = on_some (byte_in text) (λ flags. cond (eqb (flags.0 / 8 % 2) 0)
-  (on_some (window_in (eqb (flags.0 / 32 % 2) 1) flags.1) (λ window. on_some (number_in (id_long (flags.0 % 4)) window.1) (λ id. cond (eqb id.0 0)
-    (size_in id.1 (size_long (flags.0 / 64) (eqb (flags.0 / 32 % 2) 1)) window.0 (eqb (flags.0 / 32 % 2) 1) (eqb (flags.0 / 4 % 2) 1) start expected) none))) none)
+-- `id` is the number of the dictionary, which a frame can name or not.
+abbrev pub header_in : List ℕ → (id start expected : ℕ) → Option (Header × List ℕ)
+header_in text id start expected = on_some (byte_in text) (λ flags. cond (eqb (flags.0 / 8 % 2) 0)
+  (on_some (window_in (eqb (flags.0 / 32 % 2) 1) flags.1) (λ window. on_some (number_in (id_long (flags.0 % 4)) window.1) (λ named. cond (cond (eqb named.0 0) true (eqb named.0 id))
+    (size_in named.1 (size_long (flags.0 / 64) (eqb (flags.0 / 32 % 2) 1)) window.0 (eqb (flags.0 / 32 % 2) 1) (eqb (flags.0 / 4 % 2) 1) start expected) none))) none)
 
 -- Whether the block is the last one, what stays for the next, and the output with it.
 abbrev pub Chunk : Type 0
@@ -66,13 +67,13 @@ payload_in text out head = on_some (chunks_in (length text) text fresh out (leng
 
 -- The output with this frame's content, and what follows the frame.
 abbrev pub frame_in : List ℕ → (out : List ℕ) → (expected : ℕ) → Option (List ℕ × List ℕ)
-frame_in text out expected = on_some (header_in text (length out) expected) (λ header. payload_in header.1 out header.0)
+frame_in text out expected = on_some (header_in text 0 (length out) expected) (λ header. payload_in header.1 out header.0)
 
 -- One frame with fresh history. A skip returns its ID and payload in place.
 abbrev pub one_frame : List ℕ → (limit window : ℕ) → Option (List ℕ × Option (ℕ × List ℕ) × List ℕ)
 one_frame text limit window = on_some (number_in 4 text) (λ magic.
   cond (eqb magic.0 4247762216)
-    (on_some (header_in magic.1 0 limit) (λ head. cond (ltb (min window 536870912) head.0.0) none
+    (on_some (header_in magic.1 0 0 limit) (λ head. cond (ltb (min window 536870912) head.0.0) none
       (on_some (payload_in head.1 [] head.0) (λ body. some (body.0, none, body.1)))))
     (cond (eqb (magic.0 / 16) 25481893) (on_some (number_in 4 magic.1) (λ size.
       on_some (taken size.0 size.1) (λ it. some ([], some (magic.0 % 16, it.0), it.1)))) none))

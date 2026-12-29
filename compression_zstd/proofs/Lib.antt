@@ -24,6 +24,7 @@ pub mod Chunks
 pub mod Sliding
 pub mod Rooms
 pub mod Pouring
+pub mod Dictionaries
 pub mod Heading
 pub mod Stepping
 pub mod Piecewise

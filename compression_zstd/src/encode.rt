@@ -8,6 +8,7 @@ use crate::decode::decode;
 use crate::checksum::checksum;
 use crate::fit::{fitted, weight, Codes, Coder};
 use crate::fse::Fse;
+use crate::huffman::Huffman;
 use crate::out::Bits;
 use crate::search::{Places, Step};
 use crate::sequences::{LL, ML, OF};
@@ -16,7 +17,9 @@ ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌<�
 ghost { from Rattle.core.specs.Numbers.Bits use little_endian };
 ghost { from native.List use get_elem?, get_or, length, replicate };
 ghost { from RattleGenerated.Prelude use Some };
-ghost { from std.Bool use cond, true };
+ghost { from std.Bool use cond, false, true };
+ghost { from std.Logic use ◌⊎◌ };
+ghost { from native.Bool use leb };
 ghost { from std.List use [], ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
@@ -108,7 +111,44 @@ fn coded_literals(literals: &[u8], codes: &Codes) -> Option<Vec<u8>>
     Some(body)
 }
 
-fn write_literals(out: &mut Vec<u8>, literals: &[u8])
+/// Tables that the reader has before the first block, from a dictionary.
+#[derive(Drop)]
+pub(crate) struct Given {
+    codes: Codes,
+    pub(crate) ll: Coder,
+    of: Coder,
+    ml: Coder,
+    ghost small: { (ll.log ≤ 9) × (of.log ≤ 9) × (ml.log ≤ 9) },
+}
+
+impl Given {
+    pub(crate) fn new(tree: &Huffman, ll: &Fse, of: &Fse, ml: &Fse) -> Option<Given>
+        ensures { (it : _) → result ≡ Some it → (it.ll.log ≡ ll.now.log) × (it.of.log ≡ of.now.log) × (it.ml.log ≡ ml.now.log) }
+    { Some(Given { codes: Codes::of(tree), ll: Coder::of(ll, ll.log)?, of: Coder::of(of, of.log)?, ml: Coder::of(ml, ml.log)? }) }
+}
+
+/// Literals with codes of their own or with those that are given, and which.
+fn shortest(literals: &[u8], counts: &[u32], given: Option<&Given>) -> Option<(usize, Vec<u8>)>
+    requires { length counts.now ≤ 256 }
+    ensures { (it : _) → result ≡ Some it → (it.0 ≤ 3) × (1 ≤ length it.1) }
+{
+    let mut old = None;
+    if let Some(given) = given {
+        if given.codes.has(counts) { old = coded_literals(literals, &given.codes); }
+    }
+    let mut new = None;
+    if literals.len() >= 32 {
+        if let Some(codes) = Codes::new(counts) { new = coded_literals(literals, &codes); }
+    }
+    match (old, new) {
+        (Some(old), Some(new)) => if old.len() <= new.len() { Some((3, old)) } else { Some((2, new)) },
+        (Some(old), None) => Some((3, old)),
+        (None, Some(new)) => Some((2, new)),
+        (None, None) => None,
+    }
+}
+
+fn write_literals(out: &mut Vec<u8>, literals: &[u8], given: Option<&Given>)
     ensures { specs.Follows 1 out.old out.new }
 {
     let counts = counts_of(literals);
@@ -118,24 +158,22 @@ fn write_literals(out: &mut Vec<u8>, literals: &[u8])
         out.push(literals[0]);
         return;
     }
-    if kinds > 1 && literals.len() >= 32 && literals.len() <= MAX_BLOCK {
-        if let Some(codes) = Codes::new(&counts) {
-            if let Some(body) = coded_literals(literals, &codes) {
-                let (count, size) = (literals.len(), body.len());
-                let most = count.max(size);
-                if size.saturating_add(size / 64) < count {
-                    if count < 256 {
-                        number(out, 2 + count * 16 + (size % 1024) * 0x4000, 3);
-                    } else if most < 1024 {
-                        number(out, 2 + 4 + count * 16 + (size % 1024) * 0x4000, 3);
-                    } else if most < 16384 {
-                        number(out, 2 + 8 + count * 16 + (size % 16384) * 0x4_0000, 4);
-                    } else {
-                        number(out, 2 + 12 + count * 16 + (size % 0x4_0000) * 0x40_0000, 5);
-                    }
-                    out.extend_from_slice(&body);
-                    return;
+    if kinds > 1 && literals.len() <= MAX_BLOCK {
+        if let Some((kind, body)) = shortest(literals, &counts, given) {
+            let (count, size) = (literals.len(), body.len());
+            let most = count.max(size);
+            if size.saturating_add(size / 64) < count {
+                if count < 256 {
+                    number(out, kind + count * 16 + (size % 1024) * 0x4000, 3);
+                } else if most < 1024 {
+                    number(out, kind + 4 + count * 16 + (size % 1024) * 0x4000, 3);
+                } else if most < 16384 {
+                    number(out, kind + 8 + count * 16 + (size % 16384) * 0x4_0000, 4);
+                } else {
+                    number(out, kind + 12 + count * 16 + (size % 0x4_0000) * 0x40_0000, 5);
                 }
+                out.extend_from_slice(&body);
+                return;
             }
         }
     }
@@ -231,23 +269,33 @@ fn cost(counts: &[u32], codes: &[u16], log: usize) -> Option<usize>
     Some(sum)
 }
 
-/// The cheapest of the predefined table, one symbol alone and a table that fits.
-fn stream_for(counts: &[u32], known: &[u16], log: usize, most: usize) -> Option<Stream>
+/// Whether there is a cost of at most `most`.
+fn below(cost: Option<usize>, most: usize) -> bool
+    ensures { result ≡ elim cost [ Some it ↦ leb it most | None ↦ false ] }
+{ match cost { Some(cost) => cost <= most, None => false } }
+
+/// The cheapest of the predefined table, one symbol alone, a table that fits
+/// and the one that is given.
+fn stream_for(counts: &[u32], known: &[u16], log: usize, most: usize, given: Option<&Coder>) -> Option<Stream>
     requires { 5 ≤ most }
-    ensures { (it : _) → result ≡ Some it → (it.mode < 3) × (it.coder.log ≤ 9) × (it.mode ≡ 0 → it.header ≡ []) × (it.mode ≡ 1 → length it.header ≡ 1) }
+    requires small { (it : _) → given ≡ Some it → it.now.log ≤ 9 }
+    ensures { (it : _) → result ≡ Some it → (it.mode ≤ 3) × (it.coder.log ≤ 9) × ((it.mode ≡ 0) ⊎ (it.mode ≡ 3) → it.header ≡ []) × (it.mode ≡ 1 → length it.header ≡ 1) }
 {
     let mut one = 0usize;
     let mut i = 0usize;
     while i < counts.len() { if counts[i] != 0 { one = i; } i += 1; }
-    if different(counts) == 1 { return Some(Stream { mode: 1, header: vec![(one % 256) as u8], coder: Coder::alone(one) }); }
+    let same = match given { Some(given) => cost(counts, &given.codes(), given.log as usize), None => None };
+    if different(counts) == 1 && !below(same, 2048) { return Some(Stream { mode: 1, header: vec![(one % 256) as u8], coder: Coder::alone(one) }); }
     let plain = cost(counts, known, log);
     if let Some(fit) = fitted(counts, most) {
         let mut header = Vec::new();
         if let Some(coder) = Coder::new(&fit, &mut header) {
             let own = cost(counts, &fit.codes, fit.log)?.saturating_add(header.len().saturating_mul(2048));
-            let better = match plain { Some(plain) => own < plain, None => true };
-            if better { return Some(Stream { mode: 2, header, coder }); }
+            if !below(plain, own) && !below(same, own) { return Some(Stream { mode: 2, header, coder }); }
         }
+    }
+    if let (Some(same), Some(given)) = (same, given) {
+        if !below(plain, same) { return Some(Stream { mode: 3, header: Vec::new(), coder: given.copy() }); }
     }
     plain?;
     Some(Stream { mode: 0, header: Vec::new(), coder: Coder::of(&Fse::new(known, log)?, log)? })
@@ -281,7 +329,7 @@ fn extras(bits: &mut Bits, out: &mut Vec<u8>, step: &Step, parts: Parts)
     wide(bits, out, step.offset as usize, parts.offset);
 }
 
-fn write_sequences(out: &mut Vec<u8>, steps: &[Step]) -> Option<()>
+fn write_sequences(out: &mut Vec<u8>, steps: &[Step], given: Option<&Given>) -> Option<()>
     ensures { result ≡ Some tt → specs.Follows 1 out.old out.new }
 {
     let n = steps.len();
@@ -311,9 +359,13 @@ fn write_sequences(out: &mut Vec<u8>, steps: &[Step]) -> Option<()>
         parts.push(part);
         i += 1;
     }
-    let ll = stream_for(&literals, &LL, 6, 9)?;
-    let of = stream_for(&offsets, &OF, 5, 8)?;
-    let ml = stream_for(&matches, &ML, 6, 9)?;
+    let (known_ll, known_of, known_ml) = match given {
+        Some(it) => (Some(&it.ll), Some(&it.of), Some(&it.ml)),
+        None => (None, None, None),
+    };
+    let ll = stream_for(&literals, &LL, 6, 9, known_ll)?;
+    let of = stream_for(&offsets, &OF, 5, 8, known_of)?;
+    let ml = stream_for(&matches, &ML, 6, 9, known_ml)?;
     out.push(ll.mode % 4 * 64 + of.mode % 4 * 16 + ml.mode % 4 * 4);
     out.extend_from_slice(&ll.header);
     out.extend_from_slice(&of.header);
@@ -357,7 +409,7 @@ fn uniform(data: &[u8]) -> bool
 }
 
 /// Write a block in the shortest of its three forms.
-pub(crate) fn block(out: &mut Vec<u8>, places: &mut Places, input: &[u8], start: usize, end: usize, last: bool) -> Option<()>
+pub(crate) fn block(out: &mut Vec<u8>, places: &mut Places, input: &[u8], start: usize, end: usize, last: bool, given: Option<&Given>) -> Option<()>
     requires { end ≤ start + 131072 }
     ensures { result ≡ Some tt → specs.Follows 3 out.old out.new }
 {
@@ -372,8 +424,8 @@ pub(crate) fn block(out: &mut Vec<u8>, places: &mut Places, input: &[u8], start:
     let before = places.recent;
     let (literals, steps) = places.steps(input, start, end)?;
     let mut packed = Vec::new();
-    write_literals(&mut packed, &literals);
-    write_sequences(&mut packed, &steps)?;
+    write_literals(&mut packed, &literals, given);
+    write_sequences(&mut packed, &steps, given)?;
     if packed.len() < data.len() {
         number(out, packed.len() % 0x20_0000 * 8 + 4 + last, 3);
         out.extend_from_slice(&packed);
@@ -387,21 +439,23 @@ pub(crate) fn block(out: &mut Vec<u8>, places: &mut Places, input: &[u8], start:
 }
 
 /// The start of a frame that says how large its content is.
-fn header(out: &mut Vec<u8>, size: usize, window: usize, summed: bool)
+fn header(out: &mut Vec<u8>, size: usize, window: usize, id: usize, summed: bool)
     requires { window ≤ 31 }
     ensures { specs.Follows 6 out.old out.new }
 {
     number(out, 0xfd2f_b528, 4);
-    let flag = if summed { 4u8 } else { 0 };
+    let long = if id == 0 { 0 } else if id < 256 { 1 } else if id < 65536 { 2 } else { 4 };
+    let flag = (if long == 4 { 3u8 } else { long as u8 }) + if summed { 4 } else { 0 };
     if size <= power(window) || size < 256 {
-        if size < 256 { out.push(0x20 | flag); number(out, size, 1); }
-        else if size < 65792 { out.push(0x60 | flag); number(out, size - 256, 2); }
-        else if size <= 0xffff_ffff { out.push(0xa0 | flag); number(out, size, 4); }
-        else { out.push(0xe0 | flag); number(out, size, 8); }
+        if size < 256 { out.push(0x20 | flag); number(out, id, long); number(out, size, 1); }
+        else if size < 65792 { out.push(0x60 | flag); number(out, id, long); number(out, size - 256, 2); }
+        else if size <= 0xffff_ffff { out.push(0xa0 | flag); number(out, id, long); number(out, size, 4); }
+        else { out.push(0xe0 | flag); number(out, id, long); number(out, size, 8); }
         return;
     }
     if size < 65792 { out.push(0x40 | flag); } else if size <= 0xffff_ffff { out.push(0x80 | flag); } else { out.push(0xc0 | flag); }
     out.push((window.saturating_sub(10) * 8) as u8);
+    number(out, id, long);
     if size < 65792 { number(out, size - 256, 2); } else if size <= 0xffff_ffff { number(out, size, 4); } else { number(out, size, 8); }
 }
 
@@ -415,14 +469,22 @@ fn finish(out: &mut Vec<u8>, input: &[u8], summed: bool)
 fn frame(out: &mut Vec<u8>, input: &[u8], level: u32, summed: bool) -> Option<()>
     ensures { result ≡ Some tt → specs.Follows 9 out.old out.new }
 {
-    let mut places = Places::new(input.len(), level);
-    header(out, input.len(), places.window, summed);
-    let mut start = 0usize;
+    framed(out, Places::new(input.len(), level), input, 0, 0, None, summed)
+}
+
+/// One frame for the input from `from` on. Copies can start before that.
+fn framed(out: &mut Vec<u8>, places: Places, input: &[u8], from: usize, id: usize, given: Option<&Given>, summed: bool) -> Option<()>
+    ensures { result ≡ Some tt → specs.Follows 9 out.old out.new }
+{
+    let mut places = places;
+    let size = input.len().saturating_sub(from);
+    header(out, size, places.window, id, summed);
+    let mut start = from;
     loop {
         let end = start.saturating_add(MAX_BLOCK).min(input.len());
-        block(out, &mut places, input, start, end, end == input.len())?;
+        block(out, &mut places, input, start, end, end == input.len(), if start == from { given } else { None })?;
         if end == input.len() {
-            finish(out, input, summed);
+            finish(out, input.get(from..)?, summed);
             return Some(());
         }
         start = end;
@@ -443,6 +505,19 @@ fn packed(input: &[u8], level: u32, summed: bool) -> Option<Vec<u8>>
     }
 }
 
+/// A frame that starts after `dictionary`.
+pub(crate) fn after(dictionary: &[u8], recent: (usize, usize, usize), id: usize, given: Option<&Given>, input: &[u8], level: u32, summed: bool) -> Option<Vec<u8>>
+    ensures { (it : _) → result ≡ Some it → 9 ≤ length it }
+{
+    let mut all = dictionary.to_vec();
+    all.extend_from_slice(input);
+    let mut places = Places::new(all.len(), level);
+    places.recent = recent;
+    let mut out = Vec::new();
+    framed(&mut out, places, &all, dictionary.len(), id, given, summed)?;
+    Some(out)
+}
+
 fn stored_flags(summed: bool) -> u8
     ensures { result ≡ specs.stored_flags summed }
 {
@@ -450,8 +525,9 @@ fn stored_flags(summed: bool) -> u8
 }
 
 /// One frame of stored blocks.
-fn stored(input: &[u8], summed: bool) -> Vec<u8>
-    ensures { specs.decoded result (length input.now) ≡ Some input.now }
+pub(crate) fn stored(input: &[u8], summed: bool) -> Vec<u8>
+    ensures exact { specs.decoded result (length input.now) ≡ Some input.now }
+    ensures after { (seed : _) → 2 * length seed.2 < 18446744073709551616 → specs.decoded_after seed result (length input.now) ≡ Some input.now }
 {
     let mut out = vec![0x28, 0xb5, 0x2f, 0xfd, stored_flags(summed), 0x38];
     out.extend_from_slice(&(input.len() as u64).to_le_bytes());

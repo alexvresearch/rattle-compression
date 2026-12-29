@@ -1,0 +1,17 @@
+use compression::zstd::{self, Dictionary};
+
+fn main() {
+    // Records are too short to compress well alone. A typical one helps.
+    let typical = b"{\"station\":\"north-04\",\"kind\":\"temperature\",\"unit\":\"celsius\",\"value\":12.5}";
+    let dictionary = Dictionary::raw(typical);
+    let (mut alone, mut together, mut size) = (0, 0, 0);
+    for (station, value) in [("north-11", 9.5), ("harbor-02", 14.0), ("valley-07", -3.5)] {
+        let record = format!("{{\"station\":\"{}\",\"kind\":\"temperature\",\"unit\":\"celsius\",\"value\":{:.1}}}", station, value);
+        let frame = dictionary.encode_at_with_checksum(record.as_bytes(), 6);
+        assert!(dictionary.decode(&frame, 1000) == Some(record.as_bytes().to_vec()));
+        alone += zstd::encode_at_with_checksum(record.as_bytes(), 6).len();
+        together += frame.len();
+        size += record.len();
+    }
+    println!("{} bytes, {} compressed, {} with a dictionary", size, alone, together);
+}

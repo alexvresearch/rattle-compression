@@ -1,0 +1,293 @@
+from RattleGenerated.Prelude use ThisTarget
+-- Frames that start after a dictionary.
+mod Dictionaries {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_zstd.crate.needs as needs
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from Rattle.compression_zstd.crate.proofs.Chunks {𝓁} use held
+from Rattle.compression_zstd.crate.proofs.Listing use got, got-first, got-last, list-same
+from Rattle.compression_zstd.crate.proofs.Sliding {𝓁} use chunks-grow, grown-long
+from Rattle.compression_zstd.specs use Header, Past, Seed, checked, code_place, chunks_in, content_after, decoded_after, dictionary_in, next_table, fitting, fresh, given_in, trained_in, tree_in, header_in, number_in, on_some, frame_after, past_now, taken, up_to
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, length-append, set, take
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Copies
+
+take-on : {A : Type 0} (list : List A) (i : ℕ) {it : A} → get_elem? list i ≡ some it → take i list ++ [ it ] ≡ take (suc i) list
+take-on [] _ is = absurd (grind only is)
+take-on (_ ∷ _) zero is = ap (λ it. it ∷ []) (sym (let it = is in grind only it))
+take-on (x ∷ rest) (suc i) is = ap (λ it. x ∷ it) (take-on rest i is)
+
+take-whole : {A : Type 0} (list : List A) (i : ℕ) → length list ≤ i → take i list ≡ list
+take-whole [] zero _ = refl
+take-whole [] (suc _) _ = refl
+take-whole (_ ∷ _) zero is = absurd (omega is)
+take-whole (x ∷ rest) (suc i) is = ap (λ it. x ∷ it) (take-whole rest i (omega is))
+
+pub huffman-impl-Huffman-copy-loop-i-preserved : needs.huffman-impl-Huffman-copy-loop-i-preserved-goal {𝓁}
+huffman-impl-Huffman-copy-loop-i-preserved known =
+  let (_, same) = known.loop-i.invariant in let codes = known.args.self.now.codes in let i = known.loop-i.i in
+  let next : known.i.result ≡ suc i = known.i.is ∙ omega in
+  let pushed : known.borrow-push.new ≡ known.loop-i.codes ++ [ known.element-value.value ] = grind (auto, known.push.ensures.value) in
+  let here : get_elem? codes i ≡ some known.element-value.value = grind (auto, known.element-value.is, known.deref.ensures.value) in
+  ( (let it : known.i.result ≤ length codes = grind (auto, known.loop-i-test.is) in it)
+  , pushed ∙ ap (λ it. it ++ [ known.element-value.value ]) same ∙ take-on codes i here ∙ ap (λ n. take n codes) (sym next) )
+
+pub huffman-impl-Huffman-copy-returns : needs.huffman-impl-Huffman-copy-returns-goal {𝓁}
+huffman-impl-Huffman-copy-returns known =
+  let (_, same) = known.loop-i.invariant in
+  (refl, same ∙ take-whole known.args.self.now.codes known.loop-i.i (let it : length known.args.self.now.codes ≤ known.loop-i.i = grind (auto, known.loop-i-test.is) in it))
+
+pub fse-impl-Fse-copy-loop-i-preserved : needs.fse-impl-Fse-copy-loop-i-preserved-goal {𝓁}
+fse-impl-Fse-copy-loop-i-preserved known =
+  let (_, same) = known.loop-i.invariant in let states = known.args.self.now.states in let i = known.loop-i.i in
+  let next : known.i.result ≡ suc i = known.i.is ∙ omega in
+  let pushed : known.borrow-push.new ≡ known.loop-i.states ++ [ known.element-value.value ] = grind (auto, known.push.ensures.value) in
+  let here : get_elem? states i ≡ some known.element-value.value = grind (auto, known.element-value.is, known.deref-state.ensures.value) in
+  ( (let it : known.i.result ≤ length states = grind (auto, known.loop-i-test.is) in it)
+  , pushed ∙ ap (λ it. it ++ [ known.element-value.value ]) same ∙ take-on states i here ∙ ap (λ n. take n states) (sym next) )
+
+pub fse-impl-Fse-copy-returns : needs.fse-impl-Fse-copy-returns-goal {𝓁}
+fse-impl-Fse-copy-returns known =
+  let (_, same) = known.loop-i.invariant in
+  (refl, same ∙ take-whole known.args.self.now.states known.loop-i.i (let it : length known.args.self.now.states ≤ known.loop-i.i = grind (auto, known.loop-i-test.is) in it))
+
+-- ---- Tables for the writer
+
+inside : {A : Type 0} (list : List A) (i : ℕ) {it : A} → get_elem? list i ≡ some it → i < length list
+inside [] _ is = absurd (grind only is)
+inside (_ ∷ _) zero _ = omega
+inside (_ ∷ rest) (suc i) is = (let it = inside rest i is in omega it)
+
+past-end : {A : Type 0} (list : List A) (i : ℕ) → length list ≤ i → get_elem? list i ≡ none
+past-end [] _ _ = refl
+past-end (_ ∷ _) zero is = absurd (omega is)
+past-end (_ ∷ rest) (suc i) is = past-end rest i (omega is)
+
+pub huffman-impl-Huffman-code-returns-then-place-len : needs.huffman-impl-Huffman-code-returns-then-place-len-goal {𝓁}
+huffman-impl-Huffman-code-returns-then-place-len known =
+  let missing : get_elem? known.args.self.now.codes known.args.place ≡ none = past-end known.args.self.now.codes known.args.place (let it : length known.args.self.now.codes ≤ known.args.place = grind auto in it) in
+  ap (λ it. on_some it (λ it. some (it.0, it.1, known.args.place / 2 ^ (known.args.self.now.depth - it.1)))) (sym missing)
+
+long-set : (list : List ℕ) (i value : ℕ) → length (set list i value) ≡ length list
+long-set [] _ _ = refl
+long-set (_ ∷ _) zero _ = refl
+long-set (_ ∷ rest) (suc i) value = ap (λ n. suc n) (long-set rest i value)
+
+entered : (depth : ℕ) (codes : List (ℕ × ℕ)) (place : ℕ) {it : ℕ × ℕ × ℕ} → code_place depth codes place ≡ some it → place < length codes
+entered depth codes place is = (let (_, here, _) = held (get_elem? codes place) (λ it. some (it.0, it.1, place / 2 ^ (depth - it.1))) is in inside codes place here)
+
+pub fit-impl-Codes-of-loop-tree-preserved : needs.fit-impl-Codes-of-loop-tree-preserved-goal {𝓁}
+fit-impl-Codes-of-loop-tree-preserved known =
+  let (codes, lengths, _) = known.loop-tree.invariant in
+  let there = entered known.args.tree.now.depth known.args.tree.now.codes known.loop-tree.place (sym known.code.ensures.value ∙ known.in-Some.is) in
+  let sizes : (length known.if-at-eq0.codes ≡ 256) × (length known.if-at-eq0.lengths ≡ 256) = elim known.if-at-eq0.branch [
+      inl way ↦
+        ( ap length (way.codes-is ∙ way.put.ensures.value) ∙ long-set known.loop-tree.codes known.in-Some.field-0.0 way.small.result ∙ codes
+        , ap length (way.lengths-is ∙ way.put-then-at-eq0.ensures.value) ∙ long-set known.loop-tree.lengths known.in-Some.field-0.0 known.in-Some.field-0.1 ∙ lengths )
+    | inr way ↦ (ap length way.codes-is ∙ codes, ap length way.lengths-is ∙ lengths)
+    ] in
+  (sizes.0, sizes.1, omega (there, known.place.is))
+
+pub fit-impl-Codes-of-loop-tree-smaller : needs.fit-impl-Codes-of-loop-tree-smaller-goal {𝓁}
+fit-impl-Codes-of-loop-tree-smaller known =
+  let there = entered known.args.tree.now.depth known.args.tree.now.codes known.loop-tree.place (sym known.code.ensures.value ∙ known.in-Some.is) in
+  omega (there, known.place.is)
+
+pub fit-impl-Coder-codes-loop-i-preserved : needs.fit-impl-Coder-codes-loop-i-preserved-goal {𝓁}
+fit-impl-Coder-codes-loop-i-preserved known =
+  let (_, long, same) = known.loop-i.invariant in let codes = known.loop-i.codes in let i = known.loop-i.i in let one = (known.min.result + 1) in
+  let pushed : known.borrow-push.new ≡ codes ++ [ one ] = grind (auto, known.push.ensures.value) in
+  let more = ap length pushed ∙ length-append codes [ one ] in
+  ( (let it : known.i.result ≤ length known.args.self.now.counts = grind (auto, known.loop-i-test.is) in it)
+  , omega (more, long, known.i.is)
+  , (λ at less. ap (λ it. get_or it at 0) pushed ∙ elim (below at i (omega (less, more, long))) [
+        inl before ↦ got-first codes [ one ] at (omega (before, long)) ∙ same at before
+      | inr here ↦ (λ k. get_or (codes ++ [ one ]) ((here ∙ sym long) k) 0) ∙ got-last codes one
+          ∙ (let it : one ≡ min (get_or known.args.self.now.counts i 0) 512 + 1 = grind (auto, known.min.ensures.value, known.at.ensures.value, known.deref.ensures.value) in it)
+          ∙ ap (λ n. min (get_or known.args.self.now.counts n 0) 512 + 1) (sym here)
+      ]) )
+  where
+    below : (a i : ℕ) → a < suc i → (a < i) ⊎ (a ≡ i)
+    below zero zero _ = inr refl
+    below zero (suc _) _ = inl omega
+    below (suc _) zero less = absurd (omega less)
+    below (suc a) (suc i) less = elim (below a i (omega less)) [ inl it ↦ inl (omega it) | inr it ↦ inr (ap (λ n. suc n) it) ]
+
+-- ---- Opening one
+
+on : {A B : Type 0} {it : Option A} {first : A} {next : A → Option B} → it ≡ some first → on_some it next ≡ next first
+on {next = next} is = ap (λ it. on_some it next) is
+
+pub sequences-impl-History-given-returns-clause-exact : needs.sequences-impl-History-given-returns-clause-exact-goal {𝓁}
+sequences-impl-History-given-returns-clause-exact known =
+  let tree : tree_in known.args.source.old.rest.now ≡ some ((known.in_ok-tree.field-0.0.depth, known.in_ok-tree.field-0.0.codes), known.in_ok-tree.field-0.1) = grind (auto, known.parse-tree.ensures.value, known.in_ok-tree.is) in
+  let start : taken known.in_ok-tree.field-0.1 known.args.source.old.rest.now ≡ some (known.in_ok-take.field-0.now, known.borrow-take.new.rest.now) = grind (auto, known.take.ensures.exact, known.in_ok-take.is) in
+  let of : next_table known.borrow-take.new.rest.now 31 8 ≡ some ((known.in_ok-of.field-0.log, known.in_ok-of.field-0.states), known.borrow-next_table.new.rest.now) = grind (auto, known.next_table-of.ensures.exact, known.in_ok-of.is) in
+  let ml : next_table known.borrow-next_table.new.rest.now 52 9 ≡ some ((known.in_ok-ml.field-0.log, known.in_ok-ml.field-0.states), known.borrow-next_table-2.new.rest.now) = grind (auto, known.next_table-ml.ensures.exact, known.in_ok-ml.is) in
+  let ll : next_table known.borrow-next_table-2.new.rest.now 35 9 ≡ some ((known.in_ok-ll.field-0.log, known.in_ok-ll.field-0.states), known.borrow-next_table-3.new.rest.now) = grind (auto, known.next_table-ll.ensures.exact, known.in_ok-ll.is) in
+  let a : number_in 4 known.borrow-next_table-3.new.rest.now ≡ some (known.in_ok-number.field-0, known.borrow-number.new.rest.now) = grind (auto, known.number.ensures.exact, known.in_ok-number.is) in
+  let b : number_in 4 known.borrow-number.new.rest.now ≡ some (known.in_ok-number-2.field-0, known.borrow-number-2.new.rest.now) = grind (auto, known.number-2.ensures.exact, known.in_ok-number-2.is) in
+  let c : number_in 4 known.borrow-number-2.new.rest.now ≡ some (known.in_ok-number-3.field-0, known.args.source.new.rest.now) = grind (auto, known.number-3.ensures.exact, known.in_ok-number-3.is) in
+  on tree ∙ on start ∙ on of ∙ on ml ∙ on ll ∙ on a ∙ on b ∙ on c
+
+take-least : (list : List ℕ) (n : ℕ) → take (min (length list) n) list ≡ take n list
+take-least list n = by (ltb (length list) n) refl
+  where
+    by : (less : Bool) → ltb (length list) n ≡ less → take (min (length list) n) list ≡ take n list
+    by true is = ap (λ n. take n list) (let it : min (length list) n ≡ length list = grind only is in it) ∙ take-whole list (length list) omega ∙ sym (take-whole list n (let it : length list ≤ n = grind only is in it))
+    by false is = ap (λ n. take n list) (let it : min (length list) n ≡ n = grind only is in it)
+
+abbrev Fit : (id : ℕ) (text : List ℕ) → Past × List ℕ → Option Seed
+Fit id text it = fitting id it.0 (drop (min (length text) 131072 - length it.1) text)
+
+-- The magic number and the number after it are there.
+opens : (bytes first text : List ℕ) (id : ℕ) → number_in 4 bytes ≡ some (3962610743, first) → number_in 4 first ≡ some (id, text)
+  → dictionary_in bytes ≡ on_some (given_in (take 131072 text)) (Fit id text)
+opens bytes first text id magic named = ap Kind magic ∙ ap (λ it. on_some it (λ id. on_some (given_in (take 131072 id.1)) (Fit id.0 id.1))) named
+  where
+    Kind : Option (ℕ × List ℕ) → Option Seed
+    Kind it = elim it [ none ↦ some (0, fresh, bytes) | some magic ↦ cond (eqb magic.0 3962610743) (trained_in magic.1) (some (0, fresh, bytes)) ]
+
+pub dictionary-impl-Dictionary-new-returns-in_err-history : needs.dictionary-impl-Dictionary-new-returns-in_err-history-goal {𝓁}
+dictionary-impl-Dictionary-new-returns-in_err-history known =
+  let bytes = known.args.bytes.now in let first = known.borrow-number.new.rest.now in let text = known.borrow-number-2.new.rest.now in
+  let magic : number_in 4 bytes ≡ some (3962610743, first) = grind (auto, known.number.ensures.exact, known.eq.ensures.value, known.if-not-eq.is) in
+  let named : number_in 4 first ≡ some (known.in_ok-number.field-0, text) = grind (auto, known.number-2.ensures.exact, known.in_ok-number.is) in
+  let part : known.index.result.now ≡ take 131072 text = known.index.ensures.value ∙ (let it : take known.min.result text ≡ take 131072 text = ap (λ n. take n text) (known.min.ensures.value ∙ ap (λ n. min n 131072) known.len.ensures.value) ∙ take-least text 131072 in it) in
+  let bad : given_in (take 131072 text) ≡ none = ap given_in (sym part) ∙ known.given-history.ensures.exact ∙ grind (auto, known.in_err-history.is) in
+  opens bytes first text known.in_ok-number.field-0 magic named ∙ ap (λ it. on_some it (Fit known.in_ok-number.field-0 text)) bad
+
+abbrev Limits : Past → List ℕ → Bool
+Limits past content = eqb (min (min past.4.0 past.4.1) past.4.2) 0 || ltb (length content) (max (max past.4.0 past.4.1) past.4.2)
+
+pub dictionary-impl-Dictionary-new-returns-then-max-len : needs.dictionary-impl-Dictionary-new-returns-then-max-len-goal {𝓁}
+dictionary-impl-Dictionary-new-returns-then-max-len known =
+  let bytes = known.args.bytes.now in let first = known.borrow-number.new.rest.now in let text = known.borrow-number-2.new.rest.now in
+  let id = known.in_ok-number.field-0 in let rest = known.borrow-given.new.rest.now in let past = known.in_ok-history.field-0 in
+  let magic : number_in 4 bytes ≡ some (3962610743, first) = grind (auto, known.number.ensures.exact, known.eq.ensures.value, known.if-not-eq.is) in
+  let named : number_in 4 first ≡ some (id, text) = grind (auto, known.number-2.ensures.exact, known.in_ok-number.is) in
+  let part : known.index.result.now ≡ take 131072 text = known.index.ensures.value ∙ (let it : take known.min.result text ≡ take 131072 text = ap (λ n. take n text) (known.min.ensures.value ∙ ap (λ n. min n 131072) known.len.ensures.value) ∙ take-least text 131072 in it) in
+  let good : given_in (take 131072 text) ≡ some (past_now past, rest) = ap given_in (sym part) ∙ known.given-history.ensures.exact ∙ grind (auto, known.in_ok-history.is) in
+  let content = drop (min (length text) 131072 - length rest) text in
+  let content-is : known.index-content.result.now ≡ content = grind (auto, known.index-content.ensures.value, known.min-2.ensures.value, known.len-2.ensures.value, known.len-3.ensures.value) in
+  let bad : Limits (past_now past) content ≡ true = elim known.after-if-min-eq0-2.branch [
+      inl way ↦ grind (auto, way.if-min-eq0.is, known.min-3.ensures.value, known.min-4.ensures.value)
+    | inr way ↦ grind (auto, content-is, way.if-max-len.is, way.max.ensures.value, way.max-else-min-eq0.ensures.value, way.len-else-min-eq0.ensures.value)
+    ] in
+  opens bytes first text id magic named ∙ on good ∙ ap (λ it. cond it none (some (id, past_now past, content))) bad
+
+pub dictionary-impl-Dictionary-new-returns : needs.dictionary-impl-Dictionary-new-returns-goal {𝓁}
+dictionary-impl-Dictionary-new-returns known =
+  let bytes = known.args.bytes.now in let first = known.borrow-number.new.rest.now in let text = known.borrow-number-2.new.rest.now in
+  let id = known.in_ok-number.field-0 in let rest = known.borrow-given.new.rest.now in let past = known.in_ok-history.field-0 in
+  let magic : number_in 4 bytes ≡ some (3962610743, first) = grind (auto, known.number.ensures.exact, known.eq.ensures.value, known.if-not-eq.is) in
+  let named : number_in 4 first ≡ some (id, text) = grind (auto, known.number-2.ensures.exact, known.in_ok-number.is) in
+  let part : known.index.result.now ≡ take 131072 text = known.index.ensures.value ∙ (let it : take known.min.result text ≡ take 131072 text = ap (λ n. take n text) (known.min.ensures.value ∙ ap (λ n. min n 131072) known.len.ensures.value) ∙ take-least text 131072 in it) in
+  let good : given_in (take 131072 text) ≡ some (past_now past, rest) = ap given_in (sym part) ∙ known.given-history.ensures.exact ∙ grind (auto, known.in_ok-history.is) in
+  let content : known.to_vec.result ≡ drop (min (length text) 131072 - length rest) text = grind (auto, with_exact_clones, known.to_vec.ensures.value, known.index-content.ensures.value, known.min-2.ensures.value, known.len-2.ensures.value, known.len-3.ensures.value) in
+  let id-is : known.id.result ≡ id = grind (auto, known.id.is, known.number-2.ensures.small) in
+  opens bytes first text id magic named ∙ on good
+    ∙ grind (auto, content, id-is, known.if-max-len.is, known.max.ensures.value, known.max-else-min-eq0.ensures.value, known.len-else-min-eq0.ensures.value, known.if-min-eq0.is, known.min-3.ensures.value, known.min-4.ensures.value)
+
+pub dictionary-impl-Dictionary-write-returns-then-eq : needs.dictionary-impl-Dictionary-write-returns-then-eq-goal {𝓁}
+dictionary-impl-Dictionary-write-returns-then-eq known =
+  let same : known.index.result.now ≡ known.args.input.now = list-same _ (λ x y is. grind (auto, is)) known.index.result.now known.args.input.now (sym known.eq.ensures.value ∙ known.if-eq.is) in
+  let back : known.in-Some-decode.field-0 ≡ known.args.input.now = grind (auto, same, known.index.ensures.value, known.deref-in-Some-2.ensures.value) in
+  grind (auto, back, known.decode.ensures.value, known.in-Some-decode.is, known.deref-in-Some.ensures.value, known.len.ensures.value)
+
+-- ---- Reading
+
+abbrev Alone : List ℕ × List ℕ → Option (List ℕ)
+Alone it = cond (eqb (length it.1) 0) (some it.0) none
+
+abbrev Behind : (start : ℕ) → List ℕ × List ℕ → Option (List ℕ × List ℕ)
+Behind start it = some (drop start it.0, it.1)
+
+-- Only what follows the last block is left to check.
+read-on : (seed : Seed) (text : List ℕ) (limit : ℕ) {first after out rest : List ℕ} {head : Header} → number_in 4 text ≡ some (4247762216, first)
+  → header_in first seed.0 (length seed.2) (up_to seed.2 limit) ≡ some (head, after) → ltb 536870912 head.0 ≡ false
+  → chunks_in (length after) after seed.1 seed.2 0 (head.0 + length seed.2) head.2 ≡ some (out, rest)
+  → decoded_after seed text limit ≡ on_some (on_some (checked head (length seed.2) out rest) (Behind (length seed.2))) Alone
+read-on seed text limit {first} {after} {out} {rest} {head} tag start fine blocks =
+  on tag
+    ∙ ap (λ it. on_some (on_some it (λ head. cond (ltb 536870912 head.0.0) none (content_after seed head.1 head.0))) Alone) start
+    ∙ ap (λ it. on_some (cond it none (content_after seed after head)) Alone) fine
+    ∙ ap (λ it. on_some (on_some it (λ body. on_some (checked head (length seed.2) body.0 body.1) (Behind (length seed.2)))) Alone) blocks
+
+pub decode-seeded-ended-requires : needs.decode-seeded-ended-requires-goal {𝓁}
+decode-seeded-ended-requires known =
+  let seed : Seed = (known.args.id, past_now known.args.history, known.args.seed.now) in let start = length known.args.seed.now in let head = known.in_ok-header.field-0 in
+  let H : Header = (head.window, head.sized, head.end, head.summed) in let first = known.borrow-number.new.rest.now in let after = known.borrow-header.new.rest.now in
+  let out = known.borrow-blocks-2.new in let rest = known.borrow-blocks.new.rest.now in
+  let seeded : known.to_vec-out.result ≡ known.args.seed.now = grind (auto, with_exact_clones, known.to_vec-out.ensures.value) in
+  let blocks : chunks_in (length after) after seed.1 seed.2 0 (head.window + start) head.end ≡ some (out, rest) =
+        (λ i. chunks_in (length after) after seed.1 (sym seeded i) 0 (head.window + (let it : start ≡ known.len-start.result = grind (auto, known.len-start.ensures.value) in it) i) head.end) ∙ known.blocks.ensures.exact ∙ grind (auto, known.in_ok-blocks.is) in
+  let far : start ≤ length out = grown-long known.args.seed.now out (chunks-grow (length after) after seed.1 seed.2 (head.window + start) head.end (out, rest) blocks) in
+  grind (auto, far, known.len-start.ensures.value, known.deref.ensures.value)
+
+pub decode-seeded-index-requires : needs.decode-seeded-index-requires-goal {𝓁}
+decode-seeded-index-requires known =
+  let seed : Seed = (known.args.id, past_now known.args.history, known.args.seed.now) in let start = length known.args.seed.now in let head = known.in_ok-header.field-0 in
+  let H : Header = (head.window, head.sized, head.end, head.summed) in let first = known.borrow-number.new.rest.now in let after = known.borrow-header.new.rest.now in
+  let out = known.borrow-blocks-2.new in let rest = known.borrow-blocks.new.rest.now in
+  let seeded : known.to_vec-out.result ≡ known.args.seed.now = grind (auto, with_exact_clones, known.to_vec-out.ensures.value) in
+  let blocks : chunks_in (length after) after seed.1 seed.2 0 (head.window + start) head.end ≡ some (out, rest) =
+        (λ i. chunks_in (length after) after seed.1 (sym seeded i) 0 (head.window + (let it : start ≡ known.len-start.result = grind (auto, known.len-start.ensures.value) in it) i) head.end) ∙ known.blocks.ensures.exact ∙ grind (auto, known.in_ok-blocks.is) in
+  let far : start ≤ length out = grown-long known.args.seed.now out (chunks-grow (length after) after seed.1 seed.2 (head.window + start) head.end (out, rest) blocks) in
+  grind (auto, far, known.len-start.ensures.value)
+
+pub decode-seeded-returns-in_err-ended : needs.decode-seeded-returns-in_err-ended-goal {𝓁}
+decode-seeded-returns-in_err-ended known =
+  let seed : Seed = (known.args.id, past_now known.args.history, known.args.seed.now) in let start = length known.args.seed.now in let head = known.in_ok-header.field-0 in
+  let H : Header = (head.window, head.sized, head.end, head.summed) in let first = known.borrow-number.new.rest.now in let after = known.borrow-header.new.rest.now in
+  let out = known.borrow-blocks-2.new in let rest = known.borrow-blocks.new.rest.now in
+  let seeded : known.to_vec-out.result ≡ known.args.seed.now = grind (auto, with_exact_clones, known.to_vec-out.ensures.value) in
+  let blocks : chunks_in (length after) after seed.1 seed.2 0 (head.window + start) head.end ≡ some (out, rest) =
+        (λ i. chunks_in (length after) after seed.1 (sym seeded i) 0 (head.window + (let it : start ≡ known.len-start.result = grind (auto, known.len-start.ensures.value) in it) i) head.end) ∙ known.blocks.ensures.exact ∙ grind (auto, known.in_ok-blocks.is) in
+  let tag : number_in 4 known.args.input.now ≡ some (4247762216, first) = grind (auto, known.number.ensures.exact, known.in_ok-number.is, known.if-number-ne4247762216.is) in
+  let end : up_to known.args.seed.now known.args.limit ≡ known.len-start.result + known.min.result = grind (auto, known.min.ensures.value, known.len-start.ensures.value, known.target-width) in
+  let begin : header_in first seed.0 start (up_to known.args.seed.now known.args.limit) ≡ some (H, after) =
+        (λ i. header_in first seed.0 ((let it : start ≡ known.len-start.result = grind (auto, known.len-start.ensures.value) in it) i) (end i)) ∙ known.header-header.ensures.exact ∙ grind (auto, known.in_ok-header.is) in
+  let fine : ltb 536870912 head.window ≡ false = grind (auto, known.if-window-gt536870912.is) in
+  let last : checked H start out rest ≡ none = (λ i. checked H ((let it : start ≡ known.len-start.result = grind (auto, known.len-start.ensures.value) in it) i) ((let it : out ≡ known.deref.result.now = grind (auto, known.deref.ensures.value) in it) i) rest) ∙ known.ended.ensures.exact ∙ grind (auto, known.in_err-ended.is) in
+  sym (read-on seed known.args.input.now known.args.limit tag begin fine blocks ∙ ap (λ it. on_some (on_some it (Behind start)) Alone) last)
+
+pub decode-seeded-returns : needs.decode-seeded-returns-goal {𝓁}
+decode-seeded-returns known =
+  let seed : Seed = (known.args.id, past_now known.args.history, known.args.seed.now) in let start = length known.args.seed.now in let head = known.in_ok-header.field-0 in
+  let H : Header = (head.window, head.sized, head.end, head.summed) in let first = known.borrow-number.new.rest.now in let after = known.borrow-header.new.rest.now in
+  let out = known.borrow-blocks-2.new in let rest = known.borrow-blocks.new.rest.now in
+  let seeded : known.to_vec-out.result ≡ known.args.seed.now = grind (auto, with_exact_clones, known.to_vec-out.ensures.value) in
+  let blocks : chunks_in (length after) after seed.1 seed.2 0 (head.window + start) head.end ≡ some (out, rest) =
+        (λ i. chunks_in (length after) after seed.1 (sym seeded i) 0 (head.window + (let it : start ≡ known.len-start.result = grind (auto, known.len-start.ensures.value) in it) i) head.end) ∙ known.blocks.ensures.exact ∙ grind (auto, known.in_ok-blocks.is) in
+  let tag : number_in 4 known.args.input.now ≡ some (4247762216, first) = grind (auto, known.number.ensures.exact, known.in_ok-number.is, known.if-number-ne4247762216.is) in
+  let end : up_to known.args.seed.now known.args.limit ≡ known.len-start.result + known.min.result = grind (auto, known.min.ensures.value, known.len-start.ensures.value, known.target-width) in
+  let begin : header_in first seed.0 start (up_to known.args.seed.now known.args.limit) ≡ some (H, after) =
+        (λ i. header_in first seed.0 ((let it : start ≡ known.len-start.result = grind (auto, known.len-start.ensures.value) in it) i) (end i)) ∙ known.header-header.ensures.exact ∙ grind (auto, known.in_ok-header.is) in
+  let fine : ltb 536870912 head.window ≡ false = grind (auto, known.if-window-gt536870912.is) in
+  let last : checked H start out rest ≡ some (out, known.borrow-ended.new.rest.now) = (λ i. checked H ((let it : start ≡ known.len-start.result = grind (auto, known.len-start.ensures.value) in it) i) ((let it : out ≡ known.deref.result.now = grind (auto, known.deref.ensures.value) in it) i) rest) ∙ known.ended.ensures.exact ∙ grind (auto, known.in_ok-ended.is, known.deref.ensures.value) in
+  sym (read-on seed known.args.input.now known.args.limit tag begin fine blocks ∙ ap (λ it. on_some (on_some it (Behind start)) Alone) last
+    ∙ elim known.if-is_empty.branch [
+        inl way ↦
+          let gone : eqb (length known.borrow-ended.new.rest.now) 0 ≡ true = grind (auto, known.is_empty.ensures.value, way.if-is_empty.is) in
+          let content : way.to_vec.result ≡ drop start out = grind (auto, with_exact_clones, way.to_vec.ensures.value, way.index.ensures.value, way.deref-then-is_empty.ensures.value, known.len-start.ensures.value) in
+          ap (λ it. cond it (some (drop start out)) none) gone ∙ ap (λ it. some it) (sym content) ∙ sym way.value-is
+      | inr way ↦
+          let more : eqb (length known.borrow-ended.new.rest.now) 0 ≡ false = grind (auto, known.is_empty.ensures.value, way.if-is_empty.is) in
+          ap (λ it. cond it (some (drop start out)) none) more ∙ sym way.value-is
+      ])
+
+pub pieces-impl-Reader-after-returns : needs.pieces-impl-Reader-after-returns-goal {𝓁}
+pieces-impl-Reader-after-returns known more =
+  let start = length known.args.seed.now in
+  let out : known.to_vec.result ≡ known.args.seed.now = grind (auto, with_exact_clones, known.to_vec.ensures.value) in
+  let end : known.len.result + known.min.result ≡ up_to known.args.seed.now known.args.limit = grind (auto, known.min.ensures.value, known.len.ensures.value, known.len-2.ensures.value, known.target-width) in
+  let sent : drop 0 known.new.result ≡ [] = grind (auto, known.new.ensures.value) in
+  (λ i. frame_after (known.args.id, past_now known.args.history, out i) (sent i ++ more) (end i) known.args.window)

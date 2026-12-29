@@ -99,6 +99,39 @@ def mixed():
     return bytes(out)
 
 
+def dictionaries(tmp, data):
+    """One that zstd trains on pieces of the data, and some of the data alone."""
+    names = []
+    for i in range(0, len(data) - 300, 150):
+        names.append(Path(tmp) / f"piece{i}")
+        names[-1].write_bytes(data[i:i + 300])
+    trained, plain = Path(tmp) / "trained", Path(tmp) / "plain"
+    subprocess.check_output(["zstd", "-q", "--train", *names, "--maxdict=8000", "-o", trained], stderr=subprocess.DEVNULL)
+    plain.write_bytes(data[-5000:])
+    return trained, plain
+
+
+def dictionary_program(data, paths):
+    source = "use compression::zstd::{self, Dictionary};\nuse std::io::{self, Write};\nfn main() {\n    let mut sink = io::stdout();\n"
+    source += "    let original = " + str(list(data)) + ";\n"
+    for path in paths:
+        source += "    let dictionary = Dictionary::new(&" + str(list(path.read_bytes())) + ").unwrap();\n"
+        for level in ("-1", "-3", "-9", "-19"):
+            for size in (0, 200, len(data)):
+                frame = subprocess.check_output(["zstd", "-q", "-c", level, "-D", path], input=data[:size])
+                source += f"""    let frame = {list(frame)};
+    assert!(zstd::dictionary_id(&frame) == Some(dictionary.id()));
+    assert!(dictionary.decode(&frame, {size}) == Some(original[..{size}].to_vec()));
+"""
+        source += """    for level in 1..10 { for size in [0, 200, original.len()] {
+        let frame = dictionary.encode_at_with_checksum(&original[..size], level);
+        sink.write_all(&(frame.len() as u32).to_le_bytes()).unwrap();
+        sink.write_all(&frame).unwrap();
+    } }
+"""
+    return source + "}\n"
+
+
 def tool_program(data):
     source = "fn main() {\n    let original = " + str(list(data)) + ";\n"
     for call, commands in TOOLS.items():
@@ -544,6 +577,21 @@ def main():
         app.write_text(tool_program(data))
         result = subprocess.check_output([ROOT / "run", app])
     print("ok lz4 and zstd files at", sum(map(len, TOOLS.values())), "settings, without a known size")
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = dictionaries(tmp, data)
+        app = Path(tmp) / "dictionaries.rt"
+        app.write_text(dictionary_program(data, paths))
+        frames = subprocess.check_output([ROOT / "run", app])
+        for path in paths:
+            for level in range(1, 10):
+                for size in (0, 200, len(data)):
+                    long, = struct.unpack("<I", frames[:4])
+                    frame, frames = frames[4:4 + long], frames[4 + long:]
+                    if subprocess.check_output(["zstd", "-q", "-d", "-c", "-D", path], input=frame) != data[:size]:
+                        raise ValueError(f"zstd reads level {level} with a dictionary differently")
+        if frames:
+            raise ValueError("Unexpected trailing output")
+    print("ok zstd frames with a trained dictionary and with plain content, both ways")
     reference = subprocess.check_output(["zstd", "-q", "--check", "-c"], input=data)
     sizes = {"zstd": [], "lz4": []}
     for level in range(1, 10):

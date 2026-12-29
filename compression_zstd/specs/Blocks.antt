@@ -40,11 +40,14 @@ abbrev pub table_now : Option fse-Fse → Option Table
 table_now none = none
 table_now (some it) = some (it.log, it.states)
 
+abbrev pub next_table : List ℕ → (highest most : ℕ) → Option (Table × List ℕ)
+next_table text highest most = on_some (table_in text highest most) (λ table. on_some (taken table.1 text) (λ it. some (table.0, it.1)))
+
 -- By mode: the predefined table, one symbol, a table in the input, or the last one again.
 abbrev pub table_for : List ℕ → Option Table → (mode : ℕ) → (codes : List ℕ) → (log highest : ℕ) → Option (Table × List ℕ)
 table_for text last mode codes log highest = cond (eqb mode 0) (on_some (table_of codes log) (λ table. some (table, text)))
   (cond (eqb mode 1) (on_some (byte_in text) (λ it. cond (ltb highest it.0) none (some ((0, rle_states it.0), it.1))))
-    (cond (eqb mode 2) (on_some (table_in text highest (log + 3)) (λ table. on_some (taken table.1 text) (λ it. some (table.0, it.1))))
+    (cond (eqb mode 2) (next_table text highest (log + 3))
       (cond (eqb mode 3) (on_some last (λ table. some (table, text))) none)))
 
 -- ---- One sequence

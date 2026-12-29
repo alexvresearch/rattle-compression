@@ -2,8 +2,9 @@
 mod Pieces where
 
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
-from Rattle.compression_zstd.specs.Blocks use Past, fresh, number_in, past_now, taken
+from Rattle.compression_zstd.specs.Blocks use Past, number_in, past_now, taken
 from Rattle.compression_zstd.specs.Checksum use hash_end, xxh64
+from Rattle.compression_zstd.specs.Dictionary use frame_after
 from Rattle.compression_zstd.specs.Frames use chunks_in, id_long, one_frame, size_long
 from Rattle.compression_zstd.specs.Reading use on_some
 from Rattle.compression_zstd.types use checksum-Hash, pieces-Reader, pieces-Stage, pieces-Step, sequences-History
@@ -45,7 +46,7 @@ blocks_in hash past window sized summed end out text =
   on_some (chunks_in (length text) text past out 0 window end) (λ it. sum_in hash (length out) sized summed end it.0 it.1)
 
 abbrev pub stage_come : pieces-Stage → pieces-Reader → (text : List ℕ) → Read
-stage_come pieces-Stage.Head it text = frame_step text it.end it.window
+stage_come pieces-Stage.Head it text = frame_after (it.id, past_now it.history, it.out) text it.end it.window
 stage_come (pieces-Stage.Skip size) it text = on_some (taken size text) (λ it. some ([], it.1))
 stage_come pieces-Stage.Blocks it text = on_some (blocks_in it.hash (past_now it.history) it.window it.sized it.summed it.end it.out text) (Before (drop it.sent it.out))
 stage_come pieces-Stage.Trailer it text = on_some (sum_in it.hash (length it.out) it.sized it.summed it.end it.out text) (Before (drop it.sent it.out))
@@ -60,8 +61,8 @@ abbrev pub zstd_rest : pieces-Reader → List ℕ
 zstd_rest it = drop it.at it.held
 
 -- Nothing of the frame has come before its header.
-abbrev pub Unused : pieces-Stage → sequences-History → (out : List ℕ) → checksum-Hash → Type 0
-Unused stage history out hash = stage ≡ pieces-Stage.Head → (out ≡ []) × (past_now history ≡ fresh) × ((more : List ℕ) → hash_end hash more ≡ xxh64 more)
+abbrev pub Unused : pieces-Stage → (sent : ℕ) → (out : List ℕ) → checksum-Hash → Type 0
+Unused stage sent out hash = stage ≡ pieces-Stage.Head → (sent ≡ length out) × ((more : List ℕ) → hash_end hash more ≡ xxh64 more)
 
 -- ---- One step
 
@@ -112,4 +113,4 @@ ahead_now it = 2 * (length it.held - it.at) + stage_weight it.stage + cond (eqb 
 
 -- What always holds for a reader.
 abbrev pub Sound : pieces-Reader → Type 0
-Sound it = (it.at ≤ length it.held) × (it.sent ≤ length it.out) × (length it.out ≤ it.end) × Unused it.stage it.history it.out it.hash
+Sound it = (it.at ≤ length it.held) × (it.sent ≤ length it.out) × (length it.out ≤ it.end) × Unused it.stage it.sent it.out it.hash

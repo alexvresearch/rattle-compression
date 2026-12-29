@@ -1,0 +1,77 @@
+-- Frames that start after a dictionary, RFC 8878 section 5.
+mod Dictionary where
+
+from Prim.Native.Nat use max, min, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.compression_zstd.specs.Blocks use Past, byte_in, fresh, next_table, number_in, past_now, taken
+from Rattle.compression_zstd.specs.Frames use Header, checked, chunks_in, header_in, id_long
+from Rattle.compression_zstd.specs.Literals use tree_in
+from Rattle.compression_zstd.specs.Reading use on_some
+from Rattle.compression_zstd.types use dictionary-Dictionary
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use cond, ◌||◌
+from std.List use List, []
+from std.Option use Option, none, some
+
+-- The number that frames name it by, what a reader has kept, and the content.
+abbrev pub Seed : Type 0
+Seed = ℕ × Past × List ℕ
+
+abbrev pub seed_now : dictionary-Dictionary → Seed
+seed_now it = (it.id, past_now it.history, it.content)
+
+-- The tables and the last three offsets.
+abbrev pub given_in : List ℕ → Option (Past × List ℕ)
+given_in text = on_some (tree_in text) (λ tree. on_some (taken tree.1 text) (λ start.
+  on_some (next_table start.1 31 8) (λ of. on_some (next_table of.1 52 9) (λ ml.
+    on_some (next_table ml.1 35 9) (λ ll. on_some (number_in 4 ll.1) (λ a. on_some (number_in 4 a.1) (λ b.
+      on_some (number_in 4 b.1) (λ c. some ((some tree.0, some ll.0, some of.0, some ml.0, (a.0, b.0, c.0)), c.1)))))))))
+
+-- An offset is at least one and stays inside the content.
+abbrev pub fitting : (id : ℕ) → Past → List ℕ → Option Seed
+fitting id past content = cond (eqb (min (min past.4.0 past.4.1) past.4.2) 0 || ltb (length content) (max (max past.4.0 past.4.1) past.4.2)) none (some (id, past, content))
+
+-- The tables have to be in the first 128 KiB.
+abbrev pub trained_in : List ℕ → Option Seed
+trained_in text = on_some (number_in 4 text) (λ id. on_some (given_in (take 131072 id.1)) (λ it.
+  fitting id.0 it.0 (drop (min (length id.1) 131072 - length it.1) id.1)))
+
+-- Without the magic number all of the bytes are content.
+abbrev pub dictionary_in : List ℕ → Option Seed
+dictionary_in text = elim (number_in 4 text) [
+    none ↦ some (0, fresh, text)
+  | some magic ↦ cond (eqb magic.0 3962610743) (trained_in magic.1) (some (0, fresh, text))
+  ]
+
+-- Where the content ends that a reader takes at most, after that of the dictionary.
+abbrev pub up_to : (content : List ℕ) → (limit : ℕ) → ℕ
+up_to content limit = length content + min limit (18446744073709551615 - length content)
+
+-- What a frame holds, and what follows it.
+abbrev pub content_after : Seed → List ℕ → Header → Option (List ℕ × List ℕ)
+content_after seed text head = on_some (chunks_in (length text) text seed.1 seed.2 0 (head.0 + length seed.2) head.2) (λ body.
+  on_some (checked head (length seed.2) body.0 body.1) (λ it. some (drop (length seed.2) it.0, it.1)))
+
+-- After the magic number.
+abbrev pub opened_after : Seed → List ℕ → (end window : ℕ) → Option (List ℕ × List ℕ)
+opened_after seed text end window = on_some (header_in text seed.0 (length seed.2) end) (λ head.
+  cond (ltb (min window 536870912) head.0.0) none (content_after seed head.1 head.0))
+
+-- One frame. One to skip has no content.
+abbrev pub frame_after : Seed → List ℕ → (end window : ℕ) → Option (List ℕ × List ℕ)
+frame_after seed text end window = on_some (number_in 4 text) (λ magic. cond (eqb magic.0 4247762216) (opened_after seed magic.1 end window)
+  (cond (eqb (magic.0 / 16) 25481893) (on_some (number_in 4 magic.1) (λ size. on_some (taken size.0 size.1) (λ it. some ([], it.1)))) none))
+
+-- One frame with content and nothing after it.
+abbrev pub decoded_after : Seed → List ℕ → (limit : ℕ) → Option (List ℕ)
+decoded_after seed text limit = on_some (number_in 4 text) (λ magic. cond (eqb magic.0 4247762216)
+  (on_some (opened_after seed magic.1 (up_to seed.2 limit) 536870912) (λ it. cond (eqb (length it.1) 0) (some it.0) none)) none)
+
+-- The number in a header, without a look at the rest.
+abbrev pub id_in : List ℕ → Option ℕ
+id_in text = on_some (number_in 4 text) (λ magic. cond (eqb magic.0 4247762216) (on_some (byte_in magic.1) (λ flags.
+  on_some (cond (eqb (flags.0 / 32 % 2) 0) (byte_in flags.1) (some (0, flags.1))) (λ start. on_some (number_in (id_long (flags.0 % 4)) start.1) (λ id. some id.0)))) none)
+
+-- A symbol, how long its code is, and the code, which is the start of the place.
+abbrev pub code_place : (depth : ℕ) → List (ℕ × ℕ) → (place : ℕ) → Option (ℕ × ℕ × ℕ)
+code_place depth codes place = on_some (get_elem? codes place) (λ it. some (it.0, it.1, place / 2 ^ (depth - it.1)))

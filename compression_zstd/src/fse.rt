@@ -18,7 +18,7 @@ pub(crate) struct State {
 
 #[derive(Drop)]
 pub(crate) struct Fse {
-    log: usize,
+    pub(crate) log: usize,
     states: Vec<State>,
 }
 
@@ -210,6 +210,19 @@ impl Fse {
             left -= slots(code as u16);
         }
         Some((Self::new(&codes, log)?, fields.used()))
+    }
+
+    pub(crate) fn copy(&self) -> Self
+        ensures { (result.log ≡ self.now.log) × (result.states ≡ self.now.states) }
+    {
+        let mut states = Vec::with_capacity(self.states.len());
+        let mut i = 0usize;
+        while i < self.states.len() {
+            let state = &self.states[i];
+            states.push(State { symbol: state.symbol, width: state.width, base: state.base });
+            i += 1;
+        }
+        Self { log: self.log, states }
     }
 
     pub(crate) fn start(&self, bits: &mut Bits<'_>) -> Option<usize>

@@ -3,20 +3,20 @@ from RattleGenerated.Prelude use ThisTarget
 mod Piecewise {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.compression_zstd.crate.needs as needs
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.compression_codecs.specs.Sealed use Reads, Reports
 from Rattle.compression_codecs.types use flow-Progress
-from Rattle.compression_zstd.crate.proofs.Chunks {𝓁} use later, number-rest
+from Rattle.compression_zstd.crate.proofs.Chunks {𝓁} use number-rest
 from Rattle.compression_zstd.crate.proofs.Hashing {𝓁} use drop-all, drop-start
 from Rattle.compression_zstd.crate.proofs.Listing use cut, got, got-drop, joined, long-drop, long-take, no-more, take-all
 from Rattle.compression_zstd.crate.proofs.Sliding {𝓁} use chunk-grows, grown-long
-from Rattle.compression_zstd.crate.proofs.Stepping {𝓁} use Ends, Onto, Opened, Plain, Shown, Skipped, before-both, before-none, blocks-bad, blocks-on, blocks-short, blocks-slid, chunk-ends, ends-drop, ends-on, ends-place, frame-opened, frame-part, frame-skip, header-ends, number-ends, open-blocks, skip-end, skip-part
-from Rattle.compression_zstd.specs use Before, Chunk, Gives, Header, Past, Read, Same, Tells, Tells_room, Unused, blocks_in, chunk_in, chunk_whole, frame_step, hash_end, header_in, header_long, number_in, on_some, past_now, payload_in, stage_come, sum_in, taken, zstd_rest, zstd_to_come
-from Rattle.compression_zstd.types use checksum-Hash, pieces-Reader, pieces-Stage, pieces-Step
+from Rattle.compression_zstd.crate.proofs.Stepping {𝓁} use Ends, Onto, Opened, Skipped, before-both, before-none, blocks-bad, blocks-on, blocks-slid, chunk-ends, ends-drop, ends-on, ends-place, frame-opened, frame-part, frame-skip, header-ends, number-ends, open-blocks, skip-end, skip-part
+from Rattle.compression_zstd.specs use Before, Gives, Header, Read, Seed, content_after, Same, Tells, Tells_room, blocks_in, chunk_in, chunk_whole, hash_end, header_in, header_long, number_in, on_some, past_now, stage_come, sum_in, zstd_rest, zstd_to_come
+from Rattle.compression_zstd.types use pieces-Reader, pieces-Stage, pieces-Step
 from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
-from native.Bool use eqb, leb, ltb
+from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_or, length, length-append, take
-from std.Bool use Bool, cond, false, true
+from std.Bool use cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -25,6 +25,10 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 -- What is to come, once the stage is known.
 come : (it : pieces-Reader) (stage : pieces-Stage) → it.stage ≡ stage → (more : List ℕ) → zstd_to_come it more ≡ stage_come stage it (drop it.at it.held ++ more)
 come it _ is more = ap (λ stage. stage_come stage it (drop it.at it.held ++ more)) is
+
+-- What the frame can copy from.
+abbrev Start : pieces-Reader → Seed
+Start it = (it.id, past_now it.history, it.out)
 
 abbrev In : pieces-Reader → List ℕ → Read
 In it text = on_some (blocks_in it.hash (past_now it.history) it.window it.sized it.summed it.end it.out text) (Before (drop it.sent it.out))
@@ -58,7 +62,7 @@ pieces-impl-Reader-head-returns-then-len-header_long-clause-tells known =
         inr (subst (λ n. length rest < n) (way.header_long.ensures.value ∙ ap header_long (sym flags-is)) (omega (way.if-len-header_long.is, len', ap length rest-is, long)))
     ] in
   let same : new ≡ old = grind auto in
-  ap (λ it. zstd_to_come it []) same ∙ come old pieces-Stage.Head known.requires [] ∙ frame-part text old.end old.window rest tag-is short
+  ap (λ it. zstd_to_come it []) same ∙ come old pieces-Stage.Head known.requires [] ∙ frame-part (Start old) text old.end old.window rest tag-is short
 
 pub pieces-impl-Reader-head-returns-else-header-clause-same : needs.pieces-impl-Reader-head-returns-else-header-clause-same-goal {𝓁}
 pieces-impl-Reader-head-returns-else-header-clause-same known more =
@@ -69,9 +73,9 @@ pieces-impl-Reader-head-returns-else-header-clause-same known more =
   let len : known.len.result ≡ length text = grind (auto, text-is) in let len' : known.len-else-len-lt5.result ≡ length text = grind (auto, text-is) in
   let flags-is = first-of text rest 4247762216 known.element-text.value tag-is (subst (λ it. get_elem? it 4 ≡ some known.element-text.value) text-is known.element-text.is) in
   let enough : header_long (get_or rest 0 0) ≤ length rest = subst (λ n. n ≤ length rest) (known.header_long.ensures.value ∙ ap header_long (sym flags-is)) (omega (known.if-len-header_long.is, len', ap length rest-is, long)) in
-  let bad : header_in rest 0 old.end ≡ none = known.header-head.ensures.exact ∙ grind (auto, known.in-None-header.is) in
-  come old pieces-Stage.Head known.requires more ∙ frame-opened text more old.end old.window rest tag-is (omega (known.if-len-lt5.is, len, ap length rest-is, long)) enough
-    ∙ ap (λ it. on_some it (Opened old.window more)) bad ∙ sym (come new pieces-Stage.Broken (grind auto) more)
+  let bad : header_in rest old.id (length old.out) old.end ≡ none = ap (λ n. header_in rest old.id n old.end) (let it : length old.out ≡ known.len-then-tag-eq4247762216.result = grind auto in it) ∙ known.header-head.ensures.exact ∙ grind (auto, known.in-None-header.is) in
+  come old pieces-Stage.Head known.requires more ∙ frame-opened (Start old) text more old.end old.window rest tag-is (omega (known.if-len-lt5.is, len, ap length rest-is, long)) enough
+    ∙ ap (λ it. on_some it (Opened (Start old) old.window more)) bad ∙ sym (come new pieces-Stage.Broken (grind auto) more)
 
 pub pieces-impl-Reader-head-returns-then-window-min-clause-same : needs.pieces-impl-Reader-head-returns-then-window-min-clause-same-goal {𝓁}
 pieces-impl-Reader-head-returns-then-window-min-clause-same known more =
@@ -83,11 +87,11 @@ pieces-impl-Reader-head-returns-then-window-min-clause-same known more =
   let len : known.len.result ≡ length text = grind (auto, text-is) in let len' : known.len-else-len-lt5.result ≡ length text = grind (auto, text-is) in
   let flags-is = first-of text rest 4247762216 known.element-text.value tag-is (subst (λ it. get_elem? it 4 ≡ some known.element-text.value) text-is known.element-text.is) in
   let enough : header_long (get_or rest 0 0) ≤ length rest = subst (λ n. n ≤ length rest) (known.header_long.ensures.value ∙ ap header_long (sym flags-is)) (omega (known.if-len-header_long.is, len', ap length rest-is, long)) in
-  let good : header_in rest 0 old.end ≡ some ((head.window, head.sized, head.end, head.summed), after) = known.header-head.ensures.exact ∙ grind (auto, known.in-Some-header.is) in
+  let good : header_in rest old.id (length old.out) old.end ≡ some ((head.window, head.sized, head.end, head.summed), after) = ap (λ n. header_in rest old.id n old.end) (let it : length old.out ≡ known.len-then-tag-eq4247762216.result = grind auto in it) ∙ known.header-head.ensures.exact ∙ grind (auto, known.in-Some-header.is) in
   let wide : ltb (min old.window 536870912) head.window ≡ true = grind (auto, known.min.ensures.value, known.if-window-min.is) in
-  come old pieces-Stage.Head known.requires more ∙ frame-opened text more old.end old.window rest tag-is (omega (known.if-len-lt5.is, len, ap length rest-is, long)) enough
-    ∙ ap (λ it. on_some it (Opened old.window more)) good
-    ∙ ap (λ bad. on_some (cond bad none (on_some (payload_in (after ++ more) [] (head.window, head.sized, head.end, head.summed)) Plain)) Shown) wide ∙ sym (come new pieces-Stage.Broken (grind auto) more)
+  come old pieces-Stage.Head known.requires more ∙ frame-opened (Start old) text more old.end old.window rest tag-is (omega (known.if-len-lt5.is, len, ap length rest-is, long)) enough
+    ∙ ap (λ it. on_some it (Opened (Start old) old.window more)) good
+    ∙ ap (λ bad. cond bad none (content_after (Start old) (after ++ more) (head.window, head.sized, head.end, head.summed))) wide ∙ sym (come new pieces-Stage.Broken (grind auto) more)
 
 pub pieces-impl-Reader-head-returns-then-tag-eq4247762216-clause-same : needs.pieces-impl-Reader-head-returns-then-tag-eq4247762216-clause-same-goal {𝓁}
 pieces-impl-Reader-head-returns-then-tag-eq4247762216-clause-same known more =
@@ -99,21 +103,20 @@ pieces-impl-Reader-head-returns-then-tag-eq4247762216-clause-same known more =
   let len : known.len.result ≡ length text = grind (auto, text-is) in let len' : known.len-else-len-lt5.result ≡ length text = grind (auto, text-is) in
   let flags-is = first-of text rest 4247762216 known.element-text.value tag-is (subst (λ it. get_elem? it 4 ≡ some known.element-text.value) text-is known.element-text.is) in
   let enough : header_long (get_or rest 0 0) ≤ length rest = subst (λ n. n ≤ length rest) (known.header_long.ensures.value ∙ ap header_long (sym flags-is)) (omega (known.if-len-header_long.is, len', ap length rest-is, long)) in
-  let good : header_in rest 0 old.end ≡ some (H, after) = known.header-head.ensures.exact ∙ grind (auto, known.in-Some-header.is) in
+  let good : header_in rest old.id (length old.out) old.end ≡ some (H, after) = ap (λ n. header_in rest old.id n old.end) (let it : length old.out ≡ known.len-then-tag-eq4247762216.result = grind auto in it) ∙ known.header-head.ensures.exact ∙ grind (auto, known.in-Some-header.is) in
   let fine : ltb (min old.window 536870912) head.window ≡ false = grind (auto, known.min.ensures.value, known.if-window-min.is) in
-  let ends : Ends old.held after = ends-on old.held text after (ends-drop old.at old.held) (ends-on text rest after (number-ends 4 text (4247762216, rest) tag-is) (header-ends rest old.end (H, after) good)) in
+  let ends : Ends old.held after = ends-on old.held text after (ends-drop old.at old.held) (ends-on text rest after (number-ends 4 text (4247762216, rest) tag-is) (header-ends rest old.id (length old.out) old.end (H, after) good)) in
   let at-is : new.at ≡ length old.held - length after = grind auto in let held-is : new.held ≡ old.held = grind auto in
   let place : drop new.at new.held ≡ after = (λ i. drop (at-is i) (held-is i)) ∙ ends-place old.held after ends in
-  let (out-is, past-is, start) = known.ranges.self-invariant.fresh known.requires in
-  let window : new.window ≡ head.window = grind auto in let end : new.end ≡ head.end = grind auto in let sized : new.sized ≡ head.sized = grind auto in let summed : new.summed ≡ head.summed = grind auto in
-  let history : new.history ≡ old.history = grind auto in let hash : new.hash ≡ old.hash = grind auto in let out : new.out ≡ [] = (let it : new.out ≡ old.out = grind auto in it) ∙ out-is in
-  let sent : drop new.sent new.out ≡ [] = ap (drop new.sent) out ∙ drop-all new.sent [] omega in
-  come old pieces-Stage.Head known.requires more ∙ frame-opened text more old.end old.window rest tag-is (omega (known.if-len-lt5.is, len, ap length rest-is, long)) enough
-    ∙ ap (λ it. on_some it (Opened old.window more)) good
-    ∙ ap (λ bad. on_some (cond bad none (on_some (payload_in (after ++ more) [] H) Plain)) Shown) fine
-    ∙ later (payload_in (after ++ more) [] H) Plain Shown
-    ∙ open-blocks old.hash (past_now old.history) H (after ++ more) past-is start
-    ∙ sym (before-none (blocks_in old.hash (past_now old.history) head.window head.sized head.summed head.end [] (after ++ more)))
+  let (sent-is, start) = known.ranges.self-invariant.fresh known.requires in
+  let window : new.window ≡ head.window + length old.out = grind auto in let end : new.end ≡ head.end = grind auto in let sized : new.sized ≡ head.sized = grind auto in let summed : new.summed ≡ head.summed = grind auto in
+  let history : new.history ≡ old.history = grind auto in let hash : new.hash ≡ old.hash = grind auto in let out : new.out ≡ old.out = grind auto in
+  let sent : drop new.sent new.out ≡ [] = all-out new.sent new.out ((let it : new.sent ≡ old.sent = grind auto in it) ∙ sent-is ∙ ap length (sym out)) in
+  come old pieces-Stage.Head known.requires more ∙ frame-opened (Start old) text more old.end old.window rest tag-is (omega (known.if-len-lt5.is, len, ap length rest-is, long)) enough
+    ∙ ap (λ it. on_some it (Opened (Start old) old.window more)) good
+    ∙ ap (λ bad. cond bad none (content_after (Start old) (after ++ more) H)) fine
+    ∙ open-blocks old.hash (Start old) H (after ++ more) start
+    ∙ sym (before-none (blocks_in old.hash (past_now old.history) (head.window + length old.out) head.sized head.summed head.end old.out (after ++ more)))
     ∙ (λ i. on_some (blocks_in (sym hash i) (past_now (sym history i)) (sym window i) (sym sized i) (sym summed i) (sym end i) (sym out i) (sym place i ++ more)) (Before (sym sent i)))
     ∙ sym (come new pieces-Stage.Blocks (grind auto) more)
 
@@ -128,7 +131,7 @@ pieces-impl-Reader-head-returns-clause-same known more =
   let ends : Ends old.held after = ends-on old.held text after (ends-drop old.at old.held) (ends-on text rest after (number-ends 4 text (tag, rest) tag-is) (number-ends 4 rest (size, after) size-is)) in
   let at-is : new.at ≡ length old.held - length after = grind auto in let held-is : new.held ≡ old.held = grind auto in
   let place : drop new.at new.held ≡ after = (λ i. drop (at-is i) (held-is i)) ∙ ends-place old.held after ends in
-  come old pieces-Stage.Head known.requires more ∙ frame-skip text more old.end old.window tag rest size after tag-is other skips size-is ∙ ap (λ it. Skipped size (it ++ more)) (sym place)
+  come old pieces-Stage.Head known.requires more ∙ frame-skip (Start old) text more old.end old.window tag rest size after tag-is other skips size-is ∙ ap (λ it. Skipped size (it ++ more)) (sym place)
     ∙ sym (come new (pieces-Stage.Skip size) (grind auto) more)
 
 -- ---- A frame to skip

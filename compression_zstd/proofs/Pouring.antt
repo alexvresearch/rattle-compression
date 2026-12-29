@@ -193,20 +193,20 @@ seen it head wait out text (code, body, done, past, wide, out-is, text-is, reach
 
 -- ---- The whole frame
 
-head-back : (summed : Bool) (window code : ℕ) → Window window code → (rest : List ℕ) (limit : ℕ) → header_in (cond summed 4 0 ∷ (code ∷ rest)) 0 limit ≡ some ((window, false, limit, summed), rest)
+head-back : (summed : Bool) (window code : ℕ) → Window window code → (rest : List ℕ) (limit : ℕ) → header_in (cond summed 4 0 ∷ (code ∷ rest)) 0 0 limit ≡ some ((window, false, limit, summed), rest)
 head-back summed window code wide rest limit = by summed wide
   where
     Rest : (summed : Bool) → (window : ℕ) → ℕ × List ℕ → Option (Header × List ℕ)
-    Rest summed window id = cond (eqb id.0 0) (size_in id.1 0 window false summed 0 limit) none
+    Rest summed window id = cond (cond (eqb id.0 0) true (eqb id.0 0)) (size_in id.1 0 window false summed 0 limit) none
     from : (summed : Bool) (window : ℕ) → on_some (number_in 0 rest) (Rest summed window) ≡ some ((window, false, limit, summed), rest)
     from summed window = ap (λ it. on_some it (Rest summed window)) (number-front [] rest 0 0 refl refl)
-    by : (summed : Bool) → Window window code → header_in (cond summed 4 0 ∷ (code ∷ rest)) 0 limit ≡ some ((window, false, limit, summed), rest)
-    by true (inl (size, is)) = (λ i. header_in (4 ∷ (is i ∷ rest)) 0 limit) ∙ from true 524288 ∙ ap (λ it. some ((it, false, limit, true), rest)) (sym size)
-    by true (inr (inl (size, is))) = (λ i. header_in (4 ∷ (is i ∷ rest)) 0 limit) ∙ from true 2097152 ∙ ap (λ it. some ((it, false, limit, true), rest)) (sym size)
-    by true (inr (inr (size, is))) = (λ i. header_in (4 ∷ (is i ∷ rest)) 0 limit) ∙ from true 4194304 ∙ ap (λ it. some ((it, false, limit, true), rest)) (sym size)
-    by false (inl (size, is)) = (λ i. header_in (0 ∷ (is i ∷ rest)) 0 limit) ∙ from false 524288 ∙ ap (λ it. some ((it, false, limit, false), rest)) (sym size)
-    by false (inr (inl (size, is))) = (λ i. header_in (0 ∷ (is i ∷ rest)) 0 limit) ∙ from false 2097152 ∙ ap (λ it. some ((it, false, limit, false), rest)) (sym size)
-    by false (inr (inr (size, is))) = (λ i. header_in (0 ∷ (is i ∷ rest)) 0 limit) ∙ from false 4194304 ∙ ap (λ it. some ((it, false, limit, false), rest)) (sym size)
+    by : (summed : Bool) → Window window code → header_in (cond summed 4 0 ∷ (code ∷ rest)) 0 0 limit ≡ some ((window, false, limit, summed), rest)
+    by true (inl (size, is)) = (λ i. header_in (4 ∷ (is i ∷ rest)) 0 0 limit) ∙ from true 524288 ∙ ap (λ it. some ((it, false, limit, true), rest)) (sym size)
+    by true (inr (inl (size, is))) = (λ i. header_in (4 ∷ (is i ∷ rest)) 0 0 limit) ∙ from true 2097152 ∙ ap (λ it. some ((it, false, limit, true), rest)) (sym size)
+    by true (inr (inr (size, is))) = (λ i. header_in (4 ∷ (is i ∷ rest)) 0 0 limit) ∙ from true 4194304 ∙ ap (λ it. some ((it, false, limit, true), rest)) (sym size)
+    by false (inl (size, is)) = (λ i. header_in (0 ∷ (is i ∷ rest)) 0 0 limit) ∙ from false 524288 ∙ ap (λ it. some ((it, false, limit, false), rest)) (sym size)
+    by false (inr (inl (size, is))) = (λ i. header_in (0 ∷ (is i ∷ rest)) 0 0 limit) ∙ from false 2097152 ∙ ap (λ it. some ((it, false, limit, false), rest)) (sym size)
+    by false (inr (inr (size, is))) = (λ i. header_in (0 ∷ (is i ∷ rest)) 0 0 limit) ∙ from false 4194304 ∙ ap (λ it. some ((it, false, limit, false), rest)) (sym size)
 
 few-bytes : (window code : ℕ) → Window window code → window ≤ 4194304
 few-bytes window code (inl (is, _)) = omega only is
@@ -258,7 +258,7 @@ frame-for summed window code body text wide blocks =
       let near : ltb (min most 536870912) window ≡ false = not-less (min most 536870912) window (let few = few-bytes window code wide in omega only (few, enough)) in
       ap (λ it. frame_step it limit most) (shape more)
         ∙ ap (λ it. on_some (on_some it (λ (magic : ℕ × List ℕ). cond (eqb magic.0 4247762216)
-              (on_some (header_in magic.1 0 limit) (λ head. cond (ltb (min most 536870912) head.0.0) none (on_some (payload_in head.1 [] head.0) (λ body. Alone body))))
+              (on_some (header_in magic.1 0 0 limit) (λ head. cond (ltb (min most 536870912) head.0.0) none (on_some (payload_in head.1 [] head.0) (λ body. Alone body))))
               (cond (eqb (magic.0 / 16) 25481893) (on_some (number_in 4 magic.1) (λ long. on_some (taken long.0 long.1) (λ it. some ([], some (magic.0 % 16, it.0), it.1)))) none))) (λ it. some (it.0, it.2)))
             (number-front start (Behind summed code body text more) 4 4247762216 refl refl)
         ∙ ap (λ it. on_some (on_some it (λ (head : Header × List ℕ). cond (ltb (min most 536870912) head.0.0) none (on_some (payload_in head.1 [] head.0) (λ body. Alone body)))) (λ it. some (it.0, it.2)))

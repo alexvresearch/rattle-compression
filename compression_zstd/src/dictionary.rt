@@ -1,0 +1,88 @@
+//! Content that a writer and a reader both have before a frame.
+
+use crate::MAX_BLOCK;
+use crate::decode::{seeded, Cursor};
+use crate::encode::{after, stored, Given};
+use crate::pieces::Reader;
+use crate::sequences::History;
+
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.List use length };
+ghost { from std.List use List };
+ghost { from std.Path use ◌≡◌ };
+
+/// What frames can copy from, and perhaps the first tables. RFC 8878, section 5.
+#[derive(Drop)]
+pub struct Dictionary {
+    id: u32,
+    content: Vec<u8>,
+    history: History,
+    given: Option<Given>,
+}
+
+impl Dictionary {
+    /// Any bytes as content alone. Its frames name no dictionary.
+    pub fn raw(content: &[u8]) -> Dictionary
+        ensures { specs.seed_now result ≡ (0, specs.fresh, content.now) }
+    { Dictionary { id: 0, content: content.to_vec(), history: History::new(), given: None } }
+
+    /// A dictionary from `zstd --train`, or content alone if the bytes don't
+    /// start like one. None if its tables are wrong.
+    pub fn new(bytes: &[u8]) -> Option<Dictionary>
+        ensures { specs.dictionary_in bytes.now ≡ elim result [ Some it ↦ Some (specs.seed_now it) | None ↦ None ] }
+    {
+        let mut source = Cursor { rest: bytes };
+        if source.number(4) != Some(0xec30_a437) { return Some(Dictionary::raw(bytes)); }
+        let id = source.number(4)? as u32;
+        let rest = source.rest;
+        let mut start = Cursor { rest: &rest[..rest.len().min(MAX_BLOCK)] };
+        let history = History::given(&mut start)?;
+        let content = &rest[rest.len().min(MAX_BLOCK) - start.rest.len()..];
+        let (a, b, c) = history.recent;
+        if a.min(b).min(c) == 0 || a.max(b).max(c) > content.len() { return None; }
+        let given = history.to_give();
+        Some(Dictionary { id, content: content.to_vec(), history, given })
+    }
+
+    /// The number that frames name it by. Zero is none.
+    pub fn id(&self) -> u32
+        ensures { result ≡ (specs.seed_now self.now).0 }
+    { self.id }
+
+    pub fn content(&self) -> &[u8]
+        ensures { result.now ≡ (specs.seed_now self.now).2 }
+    { &self.content }
+
+    /// Decode one frame with at most `limit` bytes of content.
+    pub fn decode(&self, input: &[u8], limit: usize) -> Option<Vec<u8>>
+        ensures { result ≡ specs.decoded_after (specs.seed_now self.now) input.now limit }
+    { seeded(self.id as usize, self.history.copy(), &self.content, input, limit) }
+
+    /// Reads one frame in pieces, with limits as for `Reader::new`.
+    pub fn reader(&self, limit: usize, window: usize) -> Reader
+        ensures { (more : List ℕ) → specs.zstd_to_come result more ≡ specs.frame_after (specs.seed_now self.now) more (specs.up_to self.now.content limit) window }
+    { Reader::after(&self.content, self.id as usize, self.history.copy(), limit, window) }
+
+    /// One frame that holds the input.
+    pub fn encode_at(&self, input: &[u8], level: u32) -> Vec<u8>
+        ensures { specs.decoded_after (specs.seed_now self.now) result (length input.now) ≡ Some input.now }
+    { self.write(input, level, false) }
+
+    /// The same with a checksum of the content, which shows a reader that it
+    /// has the wrong dictionary.
+    pub fn encode_at_with_checksum(&self, input: &[u8], level: u32) -> Vec<u8>
+        ensures { specs.decoded_after (specs.seed_now self.now) result (length input.now) ≡ Some input.now }
+    { self.write(input, level, true) }
+
+    fn write(&self, input: &[u8], level: u32, summed: bool) -> Vec<u8>
+        ensures { specs.decoded_after (specs.seed_now self.now) result (length input.now) ≡ Some input.now }
+    {
+        if let Some(out) = after(&self.content, self.history.recent, self.id as usize, self.given.as_ref(), input, level, summed) {
+            if let Some(back) = self.decode(&out, input.len()) {
+                if back[..] == *input { return out; }
+            }
+        }
+        stored(input, summed)
+    }
+}

@@ -506,4 +506,3 @@ pub fse-impl-Fse-next-returns-in_err-current-clause-exact : fse-impl-Fse-next-re
 fse-impl-Fse-next-returns-in_err-current-clause-exact known =
   let far : length known.args.self.now.states ≤ known.args.state = grind (auto, known.get-current.ensures.value, known.deref.ensures.value, known.in_err-current.is) in
   ap (λ it. on_some it (λ current. on_some (back_field known.args.bits.old.input.now known.args.bits.old.end current.width) (λ low. some (current.base + low.0, low.1)))) (get_elem?-eq-none known.args.self.now.states far)
-

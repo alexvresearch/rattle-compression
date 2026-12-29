@@ -87,12 +87,13 @@ pub(crate) fn id_long(form: usize) -> usize
     if form == 3 { 4 } else { form }
 }
 
-pub(crate) fn header(source: &mut Cursor<'_>, start: usize, expected: usize) -> Option<Header>
+/// The header of a frame that names this dictionary, or none.
+pub(crate) fn header(source: &mut Cursor<'_>, id: usize, start: usize, expected: usize) -> Option<Header>
     requires room { start ≤ expected }
     ensures inside { (it : _) → result ≡ Some it → (start ≤ it.end) × (it.end ≤ expected) }
     ensures shorter { length source.new.rest.now ≤ length source.old.rest.now }
     ensures exact {
-        specs.header_in source.old.rest.now start expected
+        specs.header_in source.old.rest.now id start expected
             ≡ elim result [ Some it ↦ Some ((it.window, it.sized, it.end, it.summed), source.new.rest.now) | None ↦ None ]
     }
 {
@@ -101,8 +102,8 @@ pub(crate) fn header(source: &mut Cursor<'_>, start: usize, expected: usize) -> 
     let single = flags / 32 % 2 == 1;
     let summed = flags / 4 % 2 == 1;
     let window = window(source, single)?;
-    // A dictionary has to come with the frame, and here none does.
-    if source.number(id_long(flags % 4))? != 0 { return None; }
+    let named = source.number(id_long(flags % 4))?;
+    if named != 0 && named != id { return None; }
     let long = size_long(flags / 64, single);
     if long == 0 { return Some(Header { window, sized: false, end: expected, summed }); }
     let size = source.number(long)?;
@@ -148,17 +149,17 @@ pub(crate) fn block(source: &mut Cursor<'_>, history: &mut History, out: &mut Ve
     None
 }
 
-fn blocks(source: &mut Cursor<'_>, out: &mut Vec<u8>, start: usize, window: usize, end: usize) -> Option<()>
+fn blocks(source: &mut Cursor<'_>, history: History, out: &mut Vec<u8>, start: usize, window: usize, end: usize) -> Option<()>
     requires started { start ≤ length out.old }
     requires room { length out.old ≤ end }
     ensures grown { result ≡ Some tt → (start ≤ length out.new) × (length out.new ≤ end) }
     ensures shorter { result ≡ Some tt → length source.new.rest.now ≤ length source.old.rest.now }
     ensures exact {
-        specs.chunks_in (length source.old.rest.now) source.old.rest.now specs.fresh out.old start window end
+        specs.chunks_in (length source.old.rest.now) source.old.rest.now (specs.past_now history) out.old start window end
             ≡ elim result [ Some _ ↦ Some (out.new, source.new.rest.now) | None ↦ None ]
     }
 {
-    let mut history = History::new();
+    let mut history = history;
     loop {
         if block(source, &mut history, out, start, window, end)? { return Some(()); }
     }
@@ -173,7 +174,7 @@ fn frame(source: &mut Cursor<'_>, out: &mut Vec<u8>, expected: usize) -> Option<
     }
 {
     let start = out.len();
-    let header = header(source, start, expected)?;
+    let header = header(source, 0, start, expected)?;
     payload(source, out, header)
 }
 
@@ -187,7 +188,19 @@ fn payload(source: &mut Cursor<'_>, out: &mut Vec<u8>, header: Header) -> Option
     }
 {
     let start = out.len();
-    blocks(source, out, start, header.window, header.end)?;
+    blocks(source, History::new(), out, start, header.window, header.end)?;
+    ended(source, out, start, header)
+}
+
+/// What follows the last block of a frame with content from `start` on.
+fn ended(source: &mut Cursor<'_>, out: &[u8], start: usize, header: Header) -> Option<()>
+    requires { start ≤ length out.now }
+    ensures shorter { result ≡ Some tt → length source.new.rest.now ≤ length source.old.rest.now }
+    ensures exact {
+        specs.checked (header.window, header.sized, header.end, header.summed) start out.now source.old.rest.now
+            ≡ elim result [ Some _ ↦ Some (out.now, source.new.rest.now) | None ↦ None ]
+    }
+{
     if header.sized && out.len() != header.end { return None; }
     if !header.summed { return Some(()); }
     let sum = source.number(4)?;
@@ -226,7 +239,7 @@ pub fn decode_frame<'a>(input: &'a [u8], limit: usize, window_limit: usize) -> O
     let tag = magic(&mut source)?;
     let mut data = Vec::new();
     if tag == MAGIC {
-        let head = header(&mut source, 0, limit)?;
+        let head = header(&mut source, 0, 0, limit)?;
         if head.window > window_limit.min(MAX_WINDOW) { return None; }
         payload(&mut source, &mut data, head)?;
         return Some(Frame { data, skipped: None, rest: source.rest });
@@ -235,6 +248,33 @@ pub fn decode_frame<'a>(input: &'a [u8], limit: usize, window_limit: usize) -> O
     let n = source.number(4)?;
     let bytes = source.take(n)?;
     Some(Frame { data, skipped: Some((tag % 16, bytes)), rest: source.rest })
+}
+
+/// Decode one frame after the content of its dictionary, with no bytes after it.
+pub(crate) fn seeded(id: usize, history: History, seed: &[u8], input: &[u8], limit: usize) -> Option<Vec<u8>>
+    ensures { result ≡ specs.decoded_after (id, specs.past_now history, seed.now) input.now limit }
+{
+    let mut source = Cursor { rest: input };
+    if source.number(4)? != MAGIC { return None; }
+    let start = seed.len();
+    let header = header(&mut source, id, start, start + limit.min(usize::MAX - start))?;
+    if header.window > MAX_WINDOW { return None; }
+    let mut out = seed.to_vec();
+    blocks(&mut source, history, &mut out, 0, header.window + start, header.end)?;
+    ended(&mut source, &out, start, header)?;
+    if source.rest.is_empty() { Some(out[start..].to_vec()) } else { None }
+}
+
+/// The dictionary that a frame names, from its first ten bytes or fewer. Zero
+/// stands for none. None if the input doesn't hold that much of a frame.
+pub fn dictionary_id(input: &[u8]) -> Option<u32>
+    ensures { result ≡ specs.id_in input.now }
+{
+    let mut source = Cursor { rest: input };
+    if source.number(4)? != MAGIC { return None; }
+    let flags = source.byte()? as usize;
+    if flags / 32 % 2 == 0 { source.byte()?; }
+    Some(source.number(id_long(flags % 4))? as u32)
 }
 
 /// Decode complete frames with at most `limit` bytes of content in all. A

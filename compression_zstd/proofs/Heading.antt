@@ -68,35 +68,35 @@ window-rest false (code ∷ rest) it is = by (ltb 536870912 (2 ^ (7 + code / 8) 
 abbrev Single : (flags : ℕ) → Bool
 Single flags = eqb (flags / 32 % 2) 1
 
-abbrev Named : (flags limit window : ℕ) → ℕ × List ℕ → Option (Header × List ℕ)
-Named flags limit window id = cond (eqb id.0 0) (size_in id.1 (size_long (flags / 64) (Single flags)) window (Single flags) (eqb (flags / 4 % 2) 1) 0 limit) none
+abbrev Named : (flags name start limit window : ℕ) → ℕ × List ℕ → Option (Header × List ℕ)
+Named flags name start limit window id = cond (cond (eqb id.0 0) true (eqb id.0 name)) (size_in id.1 (size_long (flags / 64) (Single flags)) window (Single flags) (eqb (flags / 4 % 2) 1) start limit) none
 
-abbrev Windowed : (flags limit : ℕ) → ℕ × List ℕ → Option (Header × List ℕ)
-Windowed flags limit window = on_some (number_in (id_long (flags % 4)) window.1) (Named flags limit window.0)
+abbrev Windowed : (flags name start limit : ℕ) → ℕ × List ℕ → Option (Header × List ℕ)
+Windowed flags name start limit window = on_some (number_in (id_long (flags % 4)) window.1) (Named flags name start limit window.0)
 
-pub header-more : (flags : ℕ) (rest more : List ℕ) (limit : ℕ) → header_long flags ≤ suc (length rest)
-  → header_in (flags ∷ (rest ++ more)) 0 limit ≡ on_some (header_in (flags ∷ rest) 0 limit) (Longer more)
-header-more flags rest more limit enough =
-  either-way (eqb (flags / 8 % 2) 0) (on_some (window_in (Single flags) (rest ++ more)) (Windowed flags limit)) none (on_some (on_some (window_in (Single flags) rest) (Windowed flags limit)) (Longer more)) none (λ _.
-      ap (λ it. on_some it (Windowed flags limit)) (window-more (Single flags) rest more (omega enough))
-        ∙ later (window_in (Single flags) rest) (Longer more) (Windowed flags limit)
-        ∙ through (window_in (Single flags) rest) (λ window. Windowed flags limit (window.0, window.1 ++ more)) (λ window. on_some (Windowed flags limit window) (Longer more)) (λ window window-is.
+pub header-more : (flags : ℕ) (rest more : List ℕ) (name start limit : ℕ) → header_long flags ≤ suc (length rest)
+  → header_in (flags ∷ (rest ++ more)) name start limit ≡ on_some (header_in (flags ∷ rest) name start limit) (Longer more)
+header-more flags rest more name start limit enough =
+  either-way (eqb (flags / 8 % 2) 0) (on_some (window_in (Single flags) (rest ++ more)) (Windowed flags name start limit)) none (on_some (on_some (window_in (Single flags) rest) (Windowed flags name start limit)) (Longer more)) none (λ _.
+      ap (λ it. on_some it (Windowed flags name start limit)) (window-more (Single flags) rest more (omega enough))
+        ∙ later (window_in (Single flags) rest) (Longer more) (Windowed flags name start limit)
+        ∙ through (window_in (Single flags) rest) (λ window. Windowed flags name start limit (window.0, window.1 ++ more)) (λ window. on_some (Windowed flags name start limit window) (Longer more)) (λ window window-is.
             let long = window-rest (Single flags) rest window window-is in
-            ap (λ it. on_some it (Named flags limit window.0)) (number-more (id_long (flags % 4)) window.1 more (omega (long, enough)))
-              ∙ later (number_in (id_long (flags % 4)) window.1) (Longer more) (Named flags limit window.0)
-              ∙ through (number_in (id_long (flags % 4)) window.1) (λ id. Named flags limit window.0 (id.0, id.1 ++ more)) (λ id. on_some (Named flags limit window.0 id) (Longer more)) (λ id id-is.
+            ap (λ it. on_some it (Named flags name start limit window.0)) (number-more (id_long (flags % 4)) window.1 more (omega (long, enough)))
+              ∙ later (number_in (id_long (flags % 4)) window.1) (Longer more) (Named flags name start limit window.0)
+              ∙ through (number_in (id_long (flags % 4)) window.1) (λ id. Named flags name start limit window.0 (id.0, id.1 ++ more)) (λ id. on_some (Named flags name start limit window.0 id) (Longer more)) (λ id id-is.
                   let (fits, rest-is) = number-rest (id_long (flags % 4)) window.1 id id-is in let less = long-drop window.1 (id_long (flags % 4)) in
-                  ap (λ it. cond (eqb id.0 0) it none) (size-more id.1 more (size_long (flags / 64) (Single flags)) window.0 (Single flags) (eqb (flags / 4 % 2) 1) 0 limit (omega (long, enough, fits, less, ap length rest-is)))
-                    ∙ sym (inside (eqb id.0 0) (size_in id.1 (size_long (flags / 64) (Single flags)) window.0 (Single flags) (eqb (flags / 4 % 2) 1) 0 limit) none (Longer more)))
-              ∙ sym (later (number_in (id_long (flags % 4)) window.1) (Named flags limit window.0) (Longer more)))
-        ∙ sym (later (window_in (Single flags) rest) (Windowed flags limit) (Longer more))) (λ _. refl)
-    ∙ sym (inside (eqb (flags / 8 % 2) 0) (on_some (window_in (Single flags) rest) (Windowed flags limit)) none (Longer more))
+                  ap (λ it. cond (cond (eqb id.0 0) true (eqb id.0 name)) it none) (size-more id.1 more (size_long (flags / 64) (Single flags)) window.0 (Single flags) (eqb (flags / 4 % 2) 1) start limit (omega (long, enough, fits, less, ap length rest-is)))
+                    ∙ sym (inside (cond (eqb id.0 0) true (eqb id.0 name)) (size_in id.1 (size_long (flags / 64) (Single flags)) window.0 (Single flags) (eqb (flags / 4 % 2) 1) start limit) none (Longer more)))
+              ∙ sym (later (number_in (id_long (flags % 4)) window.1) (Named flags name start limit window.0) (Longer more)))
+        ∙ sym (later (window_in (Single flags) rest) (Windowed flags name start limit) (Longer more))) (λ _. refl)
+    ∙ sym (inside (eqb (flags / 8 % 2) 0) (on_some (window_in (Single flags) rest) (Windowed flags name start limit)) none (Longer more))
 
-pub header-short : (flags : ℕ) (rest : List ℕ) (limit : ℕ) → suc (length rest) < header_long flags → header_in (flags ∷ rest) 0 limit ≡ none
-header-short flags rest limit short =
-  ap (λ it. cond (eqb (flags / 8 % 2) 0) it none) (no-next (window_in (Single flags) rest) (Windowed flags limit) (λ window window-is.
+pub header-short : (flags : ℕ) (rest : List ℕ) (name start limit : ℕ) → suc (length rest) < header_long flags → header_in (flags ∷ rest) name start limit ≡ none
+header-short flags rest name start limit short =
+  ap (λ it. cond (eqb (flags / 8 % 2) 0) it none) (no-next (window_in (Single flags) rest) (Windowed flags name start limit) (λ window window-is.
       let long = window-rest (Single flags) rest window window-is in
-      no-next (number_in (id_long (flags % 4)) window.1) (Named flags limit window.0) (λ id id-is.
+      no-next (number_in (id_long (flags % 4)) window.1) (Named flags name start limit window.0) (λ id id-is.
         let (fits, rest-is) = number-rest (id_long (flags % 4)) window.1 id id-is in let less = long-drop window.1 (id_long (flags % 4)) in
-        ap (λ it. cond (eqb id.0 0) it none) (size-short id.1 (size_long (flags / 64) (Single flags)) window.0 (Single flags) (eqb (flags / 4 % 2) 1) 0 limit (omega (long, short, fits, less, ap length rest-is))) ∙ nothing (eqb id.0 0))))
+        ap (λ it. cond (cond (eqb id.0 0) true (eqb id.0 name)) it none) (size-short id.1 (size_long (flags / 64) (Single flags)) window.0 (Single flags) (eqb (flags / 4 % 2) 1) start limit (omega (long, short, fits, less, ap length rest-is))) ∙ nothing (cond (eqb id.0 0) true (eqb id.0 name)))))
     ∙ nothing (eqb (flags / 8 % 2) 0)

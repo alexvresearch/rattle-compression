@@ -3,17 +3,16 @@ from RattleGenerated.Prelude use ThisTarget
 mod Stepping {𝓁} ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
-from Rattle.compression_zstd.crate.proofs.Chunks {𝓁} use Longer, chunk-more, chunk-rest, chunk-short, chunks-same, either-way, held, inside, later, number-more, number-rest, taken-fits, taken-here, through
+from Rattle.compression_zstd.crate.proofs.Chunks {𝓁} use Longer, chunk-more, chunk-rest, chunk-short, chunks-same, held, inside, later, number-more, number-rest, taken-fits, taken-here, through
 from Rattle.compression_zstd.crate.proofs.Decoding {𝓁} use chunks-none, chunks-step
-from Rattle.compression_zstd.crate.proofs.Hashing {𝓁} use drop-all
-from Rattle.compression_zstd.crate.proofs.Heading {𝓁} use header-more, header-short, no-next, nothing
+from Rattle.compression_zstd.crate.proofs.Heading {𝓁} use header-more, header-short
 from Rattle.compression_zstd.crate.proofs.Listing use joined, long-drop, long-take, no-more, take-all
-from Rattle.compression_zstd.crate.proofs.Sliding {𝓁} use First, Grown, chunk-grows, chunks-grow, chunks-past, grown-long, never, right
-from Rattle.compression_zstd.specs use Before, Chunk, Header, Past, Read, block_in, blocks_in, byte_in, chunk_in, chunk_whole, chunk_with, chunks_in, checked, frame_step, fresh, hash_end, header_in, header_long, id_long, number_in, on_some, payload_in, size_in, size_long, sum_in, taken, window_in, xxh64
+from Rattle.compression_zstd.crate.proofs.Sliding {𝓁} use First, Grown, chunk-grows, chunks-grow, chunks-past, never, right
+from Rattle.compression_zstd.specs use Before, Chunk, Header, Past, Read, Seed, block_in, blocks_in, byte_in, chunk_in, chunk_whole, chunk_with, chunks_in, checked, content_after, frame_after, opened_after, hash_end, header_in, header_long, id_long, number_in, on_some, size_in, size_long, sum_in, taken, window_in, xxh64, xxh64_low
 from Rattle.compression_zstd.types use checksum-Hash
-from native.Bool use eqb, leb, ltb
+from native.Bool use eqb, ltb
 from native.List use drop, get_or, length, length-append, replicate, take
-from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -73,19 +72,19 @@ when : {A : Type 0} (good : Bool) (it : Option A) {end : A} → cond good it non
 when true _ is = is
 when false _ is = absurd (never is)
 
-pub header-ends : (text : List ℕ) (limit : ℕ) (it : Header × List ℕ) → header_in text 0 limit ≡ some it → Ends text it.1
-header-ends text limit it is =
+pub header-ends : (text : List ℕ) (name start limit : ℕ) (it : Header × List ℕ) → header_in text name start limit ≡ some it → Ends text it.1
+header-ends text name start limit it is =
   let (flags, flags-is, one) = held (byte_in text) Go is in
   let two = when (eqb (flags.0 / 8 % 2) 0) (on_some (window_in (eqb (flags.0 / 32 % 2) 1) flags.1) (Sized flags.0)) one in
   let (window, window-is, three) = held (window_in (eqb (flags.0 / 32 % 2) 1) flags.1) (Sized flags.0) two in
   let (id, id-is, four) = held (number_in (id_long (flags.0 % 4)) window.1) (Named flags.0 window.0) three in
-  let five = when (eqb id.0 0) (size_in id.1 (size_long (flags.0 / 64) (eqb (flags.0 / 32 % 2) 1)) window.0 (eqb (flags.0 / 32 % 2) 1) (eqb (flags.0 / 4 % 2) 1) 0 limit) four in
+  let five = when (cond (eqb id.0 0) true (eqb id.0 name)) (size_in id.1 (size_long (flags.0 / 64) (eqb (flags.0 / 32 % 2) 1)) window.0 (eqb (flags.0 / 32 % 2) 1) (eqb (flags.0 / 4 % 2) 1) start limit) four in
   ends-on text flags.1 it.1 (byte-ends text flags flags-is) (ends-on flags.1 window.1 it.1 (window-ends (eqb (flags.0 / 32 % 2) 1) flags.1 window window-is)
     (ends-on window.1 id.1 it.1 (number-ends (id_long (flags.0 % 4)) window.1 id id-is)
-      (size-ends id.1 (size_long (flags.0 / 64) (eqb (flags.0 / 32 % 2) 1)) window.0 (eqb (flags.0 / 32 % 2) 1) (eqb (flags.0 / 4 % 2) 1) 0 limit it five)))
+      (size-ends id.1 (size_long (flags.0 / 64) (eqb (flags.0 / 32 % 2) 1)) window.0 (eqb (flags.0 / 32 % 2) 1) (eqb (flags.0 / 4 % 2) 1) start limit it five)))
   where
     Named : (flags window : ℕ) → ℕ × List ℕ → Option (Header × List ℕ)
-    Named flags window id = cond (eqb id.0 0) (size_in id.1 (size_long (flags / 64) (eqb (flags / 32 % 2) 1)) window (eqb (flags / 32 % 2) 1) (eqb (flags / 4 % 2) 1) 0 limit) none
+    Named flags window id = cond (cond (eqb id.0 0) true (eqb id.0 name)) (size_in id.1 (size_long (flags / 64) (eqb (flags / 32 % 2) 1)) window (eqb (flags / 32 % 2) 1) (eqb (flags / 4 % 2) 1) start limit) none
     Sized : (flags : ℕ) → ℕ × List ℕ → Option (Header × List ℕ)
     Sized flags window = on_some (number_in (id_long (flags % 4)) window.1) (Named flags window.0)
     Go : ℕ × List ℕ → Option (Header × List ℕ)
@@ -131,67 +130,53 @@ drop-grown a b rest = ap (drop (length a)) (joined a b rest) ∙ drop-front a (b
 
 -- ---- The header
 
-abbrev pub Plain : List ℕ × List ℕ → Option (List ℕ × Option (ℕ × List ℕ) × List ℕ)
-Plain body = some (body.0, none, body.1)
-
 -- The first frame, with a header that is all here.
-abbrev pub Opened : (window : ℕ) → (more : List ℕ) → Header × List ℕ → Read
-Opened window more head = on_some (cond (ltb (min window 536870912) head.0.0) none (on_some (payload_in (head.1 ++ more) [] head.0) Plain)) (λ it. some (it.0, it.2))
+abbrev pub Opened : Seed → (window : ℕ) → (more : List ℕ) → Header × List ℕ → Read
+Opened seed window more head = cond (ltb (min window 536870912) head.0.0) none (content_after seed (head.1 ++ more) head.0)
 
-abbrev Tagged : (limit window : ℕ) → ℕ × List ℕ → Option (List ℕ × Option (ℕ × List ℕ) × List ℕ)
-Tagged limit window magic =
-  cond (eqb magic.0 4247762216)
-    (on_some (header_in magic.1 0 limit) (λ head. cond (ltb (min window 536870912) head.0.0) none
-      (on_some (payload_in head.1 [] head.0) Plain)))
-    (cond (eqb (magic.0 / 16) 25481893) (on_some (number_in 4 magic.1) (λ size.
-      on_some (taken size.0 size.1) (λ it. some ([], some (magic.0 % 16, it.0), it.1)))) none)
+abbrev Skips : ℕ × List ℕ → Read
+Skips size = on_some (taken size.0 size.1) (λ it. some ([], it.1))
 
-abbrev pub Shown : List ℕ × Option (ℕ × List ℕ) × List ℕ → Read
-Shown it = some (it.0, it.2)
+abbrev Tagged : Seed → (limit window : ℕ) → ℕ × List ℕ → Read
+Tagged seed limit window magic = cond (eqb magic.0 4247762216) (opened_after seed magic.1 limit window)
+  (cond (eqb (magic.0 / 16) 25481893) (on_some (number_in 4 magic.1) Skips) none)
 
-tagged : (text more : List ℕ) (limit window magic : ℕ) (rest : List ℕ) → number_in 4 text ≡ some (magic, rest) → frame_step (text ++ more) limit window ≡ on_some (Tagged limit window (magic, rest ++ more)) Shown
-tagged text more limit window magic rest is =
+tagged : (seed : Seed) (text more : List ℕ) (limit window magic : ℕ) (rest : List ℕ) → number_in 4 text ≡ some (magic, rest) → frame_after seed (text ++ more) limit window ≡ Tagged seed limit window (magic, rest ++ more)
+tagged seed text more limit window magic rest is =
   let (fits, _) = number-rest 4 text (magic, rest) is in
-  ap (λ it. on_some (on_some it (Tagged limit window)) Shown) (number-more 4 text more fits ∙ ap (λ it. on_some it (Longer more)) is)
+  ap (λ it. on_some it (Tagged seed limit window)) (number-more 4 text more fits ∙ ap (λ it. on_some it (Longer more)) is)
 
-pub frame-opened : (text more : List ℕ) (limit window : ℕ) (rest : List ℕ) → number_in 4 text ≡ some (4247762216, rest) → 1 ≤ length rest → header_long (get_or rest 0 0) ≤ length rest
-  → frame_step (text ++ more) limit window ≡ on_some (header_in rest 0 limit) (Opened window more)
-frame-opened _ _ _ _ [] _ some-it _ = absurd (omega some-it)
-frame-opened text more limit window (flags ∷ rest) is _ enough =
-  tagged text more limit window 4247762216 (flags ∷ rest) is
-    ∙ ap (λ it. on_some (on_some it Go) Shown) (header-more flags rest more limit enough)
-    ∙ ap (λ it. on_some it Shown) (later (header_in (flags ∷ rest) 0 limit) (Longer more) Go)
-    ∙ later (header_in (flags ∷ rest) 0 limit) (λ head. Go (head.0, head.1 ++ more)) Shown
+pub frame-opened : (seed : Seed) (text more : List ℕ) (limit window : ℕ) (rest : List ℕ) → number_in 4 text ≡ some (4247762216, rest) → 1 ≤ length rest → header_long (get_or rest 0 0) ≤ length rest
+  → frame_after seed (text ++ more) limit window ≡ on_some (header_in rest seed.0 (length seed.2) limit) (Opened seed window more)
+frame-opened _ _ _ _ _ [] _ some-it _ = absurd (omega some-it)
+frame-opened seed text more limit window (flags ∷ rest) is _ enough =
+  tagged seed text more limit window 4247762216 (flags ∷ rest) is
+    ∙ ap (λ it. on_some it Go) (header-more flags rest more seed.0 (length seed.2) limit enough)
+    ∙ later (header_in (flags ∷ rest) seed.0 (length seed.2) limit) (Longer more) Go
   where
-    Go : Header × List ℕ → Option (List ℕ × Option (ℕ × List ℕ) × List ℕ)
-    Go head = cond (ltb (min window 536870912) head.0.0) none (on_some (payload_in head.1 [] head.0) Plain)
+    Go : Header × List ℕ → Read
+    Go head = cond (ltb (min window 536870912) head.0.0) none (content_after seed head.1 head.0)
 
-no-header : (rest : List ℕ) (limit : ℕ) → (length rest < 1) ⊎ (length rest < header_long (get_or rest 0 0)) → header_in rest 0 limit ≡ none
-no-header [] _ _ = refl
-no-header (_ ∷ _) _ (inl short) = absurd (omega short)
-no-header (flags ∷ rest) limit (inr short) = header-short flags rest limit short
+no-header : (rest : List ℕ) (name start limit : ℕ) → (length rest < 1) ⊎ (length rest < header_long (get_or rest 0 0)) → header_in rest name start limit ≡ none
+no-header [] _ _ _ _ = refl
+no-header (_ ∷ _) _ _ _ (inl short) = absurd (omega short)
+no-header (flags ∷ rest) name start limit (inr short) = header-short flags rest name start limit short
 
-pub frame-part : (text : List ℕ) (limit window : ℕ) (rest : List ℕ) → number_in 4 text ≡ some (4247762216, rest) → (length rest < 1) ⊎ (length rest < header_long (get_or rest 0 0)) → frame_step (text ++ []) limit window ≡ none
-frame-part text limit window rest is short =
-  tagged text [] limit window 4247762216 rest is ∙ ap (λ it. on_some (on_some (header_in it 0 limit) (λ head. cond (ltb (min window 536870912) head.0.0) none
-      (on_some (payload_in head.1 [] head.0) Plain))) Shown) (no-more rest)
-    ∙ ap (λ it. on_some (on_some it (λ head. cond (ltb (min window 536870912) head.0.0) none (on_some (payload_in head.1 [] head.0) Plain))) Shown) (no-header rest limit short)
+pub frame-part : (seed : Seed) (text : List ℕ) (limit window : ℕ) (rest : List ℕ) → number_in 4 text ≡ some (4247762216, rest) → (length rest < 1) ⊎ (length rest < header_long (get_or rest 0 0)) → frame_after seed (text ++ []) limit window ≡ none
+frame-part seed text limit window rest is short =
+  tagged seed text [] limit window 4247762216 rest is ∙ ap (λ it. opened_after seed it limit window) (no-more rest)
+    ∙ ap (λ it. on_some it (λ head. cond (ltb (min window 536870912) head.0.0) none (content_after seed head.1 head.0))) (no-header rest seed.0 (length seed.2) limit short)
 
 abbrev pub Skipped : (size : ℕ) → List ℕ → Read
 Skipped size text = on_some (taken size text) (λ it. some ([], it.1))
 
-pub frame-skip : (text more : List ℕ) (limit window magic : ℕ) (rest : List ℕ) (size : ℕ) (after : List ℕ) → number_in 4 text ≡ some (magic, rest) → eqb magic 4247762216 ≡ false → eqb (magic / 16) 25481893 ≡ true
-  → number_in 4 rest ≡ some (size, after) → frame_step (text ++ more) limit window ≡ Skipped size (after ++ more)
-frame-skip text more limit window magic rest size after is other skips size-is =
+pub frame-skip : (seed : Seed) (text more : List ℕ) (limit window magic : ℕ) (rest : List ℕ) (size : ℕ) (after : List ℕ) → number_in 4 text ≡ some (magic, rest) → eqb magic 4247762216 ≡ false → eqb (magic / 16) 25481893 ≡ true
+  → number_in 4 rest ≡ some (size, after) → frame_after seed (text ++ more) limit window ≡ Skipped size (after ++ more)
+frame-skip seed text more limit window magic rest size after is other skips size-is =
   let (fits, _) = number-rest 4 rest (size, after) size-is in
-  tagged text more limit window magic rest is
-    ∙ (λ i. on_some (cond (other i) (on_some (header_in (rest ++ more) 0 limit) (λ head. cond (ltb (min window 536870912) head.0.0) none (on_some (payload_in head.1 [] head.0) Plain)))
-          (cond (skips i) (on_some (number_in 4 (rest ++ more)) Go) none)) Shown)
-    ∙ ap (λ it. on_some (on_some it Go) Shown) (number-more 4 rest more fits ∙ ap (λ it. on_some it (Longer more)) size-is)
-    ∙ later (taken size (after ++ more)) (λ it. some ([], some (magic % 16, it.0), it.1)) Shown
-  where
-    Go : ℕ × List ℕ → Option (List ℕ × Option (ℕ × List ℕ) × List ℕ)
-    Go size = on_some (taken size.0 size.1) (λ it. some ([], some (magic % 16, it.0), it.1))
+  tagged seed text more limit window magic rest is
+    ∙ (λ i. cond (other i) (opened_after seed (rest ++ more) limit window) (cond (skips i) (on_some (number_in 4 (rest ++ more)) Skips) none))
+    ∙ ap (λ it. on_some it Skips) (number-more 4 rest more fits ∙ ap (λ it. on_some it (Longer more)) size-is)
 
 abbrev Halves : (bad : Bool) → (first second : List ℕ) → Read
 Halves bad first second = on_some (let it : Option (List ℕ × List ℕ) = cond bad none (some (first, second)) in it) (λ it. some ([], it.1))
@@ -216,17 +201,26 @@ pub skip-end : (text more : List ℕ) (size : ℕ) → size ≤ length text → 
 skip-end text more size enough = ap (λ it. on_some it (λ it. some ([], it.1))) (taken-here size text more enough)
 
 -- The state after the header.
-pub open-blocks : (hash : checksum-Hash) (past : Past) (head : Header) (text : List ℕ) → past ≡ fresh → ((more : List ℕ) → hash_end hash more ≡ xxh64 more)
-  → on_some (payload_in text [] head) (λ it. some (it.0, it.1)) ≡ blocks_in hash past head.0 head.1 head.3 head.2 [] text
-open-blocks hash past head text past-is start =
-  later (chunks_in (length text) text fresh [] 0 head.0 head.2) (λ body. checked head 0 body.0 body.1) (λ it. some (it.0, it.1))
-    ∙ through (chunks_in (length text) text fresh [] 0 head.0 head.2) (λ body. on_some (checked head 0 body.0 body.1) (λ it. some (it.0, it.1))) (λ it. sum_in hash 0 head.1 head.3 head.2 it.0 it.1) (λ body _.
-        whole (checked head 0 body.0 body.1) ∙ (λ i. cond (head.1 && cond (eqb (length body.0) head.2) false true) none (cond head.3 (on_some (number_in 4 body.1) (λ sum. cond (eqb sum.0 (sym (start body.0) i % 2 ^ 32)) (some (body.0, sum.1)) none)) (some (body.0, body.1)))))
-    ∙ ap (λ past. on_some (chunks_in (length text) text past [] 0 head.0 head.2) (λ it. sum_in hash 0 head.1 head.3 head.2 it.0 it.1)) (sym past-is)
+pub open-blocks : (hash : checksum-Hash) (seed : Seed) (head : Header) (text : List ℕ) → ((more : List ℕ) → hash_end hash more ≡ xxh64 more)
+  → content_after seed text head ≡ blocks_in hash seed.1 (head.0 + length seed.2) head.1 head.3 head.2 seed.2 text
+open-blocks hash seed head text start =
+  through (chunks_in (length text) text seed.1 seed.2 0 (head.0 + length seed.2) head.2) (λ body. on_some (checked head (length seed.2) body.0 body.1) (λ it. some (drop (length seed.2) it.0, it.1)))
+    (λ it. sum_in hash (length seed.2) head.1 head.3 head.2 it.0 it.1) (λ body _. by body (head.1 && cond (eqb (length body.0) head.2) false true) head.3)
   where
-    whole : (it : Read) → on_some it (λ it. some (it.0, it.1)) ≡ it
-    whole none = refl
-    whole (some _) = refl
+    Checks : List ℕ × List ℕ → (wrong summed : Bool) → Read
+    Checks body wrong summed = cond wrong none (cond summed (on_some (number_in 4 body.1) (λ sum. cond (eqb sum.0 (xxh64_low (drop (length seed.2) body.0))) (some (body.0, sum.1)) none)) (some (body.0, body.1)))
+    by : (body : List ℕ × List ℕ) (wrong summed : Bool)
+      → on_some (Checks body wrong summed) (λ it. let it : Read = some (drop (length seed.2) it.0, it.1) in it)
+        ≡ cond wrong none (cond summed (on_some (number_in 4 body.1) (λ sum. cond (eqb sum.0 (hash_end hash (drop (length seed.2) body.0) % 2 ^ 32)) (some (drop (length seed.2) body.0, sum.1)) none)) (some (drop (length seed.2) body.0, body.1)))
+    by _ true _ = refl
+    by _ false false = refl
+    by body false true =
+      let Tail : List ℕ × List ℕ → Read = λ it. some (drop (length seed.2) it.0, it.1) in
+      later (number_in 4 body.1) (λ sum. cond (eqb sum.0 (xxh64_low (drop (length seed.2) body.0))) (some (body.0, sum.1)) none) Tail
+        ∙ through (number_in 4 body.1) (λ sum. on_some (cond (eqb sum.0 (xxh64_low (drop (length seed.2) body.0))) (some (body.0, sum.1)) none) Tail)
+            (λ sum. cond (eqb sum.0 (hash_end hash (drop (length seed.2) body.0) % 2 ^ 32)) (some (drop (length seed.2) body.0, sum.1)) none) (λ sum _.
+              inside (eqb sum.0 (xxh64_low (drop (length seed.2) body.0))) (some (body.0, sum.1)) none Tail
+                ∙ ap (λ n. cond (eqb sum.0 (n % 2 ^ 32)) (some (drop (length seed.2) body.0, sum.1)) none) (sym (start (drop (length seed.2) body.0))))
 
 -- ---- Blocks
 

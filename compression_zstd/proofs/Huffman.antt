@@ -329,4 +329,3 @@ huffman-coded_literals-returns-clause-exact known =
     ∙ (λ i. cond (not-less most count known.if-count-most.is i || not-less (length input) (start + size) (omega (fits, start-is)) i) none
         (section_out (sym part-is i) (first % 4) count (sym four-is i) (sym start-is i + size) tree))
     ∙ known.section.ensures.exact
-

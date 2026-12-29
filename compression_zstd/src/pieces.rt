@@ -7,7 +7,7 @@ use crate::decode::{block, header, id_long, size_long, Cursor, MAX_WINDOW};
 use crate::sequences::History;
 
 ghost { use Rattle.compression_codecs.specs as pieces };
-ghost { from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌ };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌ };
 ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from native.List use drop, length };
 ghost { from std.List use List, [], ◌++◌ };
@@ -40,6 +40,8 @@ pub struct Reader {
     /// What the frame can have, and what its header says once it is here.
     window: usize,
     end: usize,
+    /// The dictionary that a frame can name.
+    id: usize,
     sized: bool,
     summed: bool,
     history: History,
@@ -51,7 +53,7 @@ pub struct Reader {
     ghost inside: { at ≤ length held },
     ghost given: { sent ≤ length out },
     ghost room: { length out ≤ end },
-    ghost fresh: { specs.Unused stage history out hash },
+    ghost fresh: { specs.Unused stage sent out hash },
 }
 
 /// What a step did.
@@ -83,8 +85,17 @@ impl Reader {
         ensures { (more : List ℕ) → specs.zstd_to_come result more ≡ specs.frame_step more limit window }
     {
         Reader {
-            held: Vec::new(), at: 0, stage: Stage::Head, window, end: limit, sized: false, summed: false,
+            held: Vec::new(), at: 0, stage: Stage::Head, window, end: limit, id: 0, sized: false, summed: false,
             history: History::new(), out: Vec::new(), sent: 0, hash: Hash::new(),
+        }
+    }
+
+    pub(crate) fn after(seed: &[u8], id: usize, history: History, limit: usize, window: usize) -> Reader
+        ensures { (more : List ℕ) → specs.zstd_to_come result more ≡ specs.frame_after (id, specs.past_now history, seed.now) more (specs.up_to seed.now limit) window }
+    {
+        Reader {
+            held: Vec::new(), at: 0, stage: Stage::Head, window, end: seed.len() + limit.min(usize::MAX - seed.len()), id,
+            sized: false, summed: false, history, out: seed.to_vec(), sent: seed.len(), hash: Hash::new(),
         }
     }
 
@@ -100,11 +111,11 @@ impl Reader {
         let Some(tag) = source.number(4) else { return Step::Input; };
         if tag == MAGIC {
             if text.len() < 5 || text.len() - 4 < header_long(text[4] as usize) { return Step::Input; }
-            let Some(head) = header(&mut source, 0, self.end) else { self.stage = Stage::Broken; return Step::Failed; };
+            let Some(head) = header(&mut source, self.id, self.out.len(), self.end) else { self.stage = Stage::Broken; return Step::Failed; };
             if head.window > self.window.min(MAX_WINDOW) { self.stage = Stage::Broken; return Step::Failed; }
             self.at = self.held.len() - source.rest.len();
             self.stage = Stage::Blocks;
-            self.window = head.window;
+            self.window = head.window + self.out.len();
             self.end = head.end;
             self.sized = head.sized;
             self.summed = head.summed;
