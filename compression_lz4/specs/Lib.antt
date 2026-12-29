@@ -378,6 +378,60 @@ frames_after (suc steps) limit found out (x ∷ xs) = on_some (member_in limit f
 abbrev pub frames_within : ℕ → List ℕ → Option (List ℕ)
 frames_within limit text = frames_after (length text) limit false [] text
 
+-- ---- Frames that start after a dictionary
+
+-- An identifier in the header has to be the one that the caller gave.
+abbrev pub named : Option ℕ → List ℕ → (start : ℕ) → Bool
+named id fields start = elim id as (λ _. Bool) [ none ↦ false | some it ↦ eqb (word_at fields start) it ]
+
+abbrev pub opened_after : (flags expected : ℕ) → Option ℕ → (fields text : List ℕ) → Option ((ℕ × ℕ) × List ℕ)
+opened_after flags expected id fields text = elim text as (λ _. Option ((ℕ × ℕ) × List ℕ)) [
+    [] ↦ none
+  | sum ∷ rest ↦ cond (on flags 8 && not (same_bytes (take 8 (drop 2 fields)) (little_endian 8 expected))) none
+      (cond (on flags 1 && not (named id fields (cond (on flags 8) 10 2))) none
+        (cond (eqb sum (xxh32 fields / 256 % 256)) (on_some (max_of (get_or fields 1 0)) (λ max. some ((flags, max), rest))) none))
+  ]
+
+-- Version 1 and no reserved bit. A size and an identifier are optional.
+abbrev pub opened_in : (expected : ℕ) → Option ℕ → List ℕ → Option ((ℕ × ℕ) × List ℕ)
+opened_in expected id text = on_some (word_in text) (λ magic. elim magic.1 as (λ _. Option ((ℕ × ℕ) × List ℕ)) [
+    [] ↦ none
+  | flags ∷ rest ↦ cond (eqb magic.0 407708164 && (eqb (flags / 64) 1 && not (on flags 2)))
+      (on_some (taken (cond (on flags 8) 10 2 + cond (on flags 1) 4 0) (flags ∷ rest)) (λ fields. opened_after flags expected id fields.0 fields.1)) none
+  ])
+
+-- `out` starts with the seed. An independent block sees the seed alone, a linked one all of `out`.
+abbrev pub seeded_after : (flags max limit tag : ℕ) → (seed out block text : List ℕ) → Option (Option (List ℕ) × List ℕ)
+seeded_after flags max limit tag seed out block text =
+  cond (leb 2147483648 tag) (cond (ltb (limit - length out) (length block)) none (some (some (out ++ block), text)))
+    (on_some (block_with (cond (on flags 32) seed out) block (min max (limit - length out))) (λ more. some (some (out ++ more), text)))
+
+abbrev pub seeded_in : (flags max limit : ℕ) → (seed out text : List ℕ) → Option (Option (List ℕ) × List ℕ)
+seeded_in flags max limit seed out text = on_some (word_in text) (λ tag. cond (eqb tag.0 0) (some (none, tag.1))
+  (cond (ltb max (tag.0 % 2147483648)) none (on_some (taken (tag.0 % 2147483648) tag.1) (λ block.
+    on_some (after_sum (on flags 16) block.0 block.1) (λ rest. seeded_after flags max limit tag.0 seed out block.0 rest)))))
+
+abbrev pub seeded_chunks : (steps flags max limit : ℕ) → (seed out text : List ℕ) → Option (List ℕ × List ℕ)
+seeded_chunks zero _ _ _ _ _ _ = none
+seeded_chunks (suc steps) flags max limit seed out text = on_some (seeded_in flags max limit seed out text) (λ it.
+  elim it.0 as (λ _. Option (List ℕ × List ℕ)) [ none ↦ some (out, it.1) | some after ↦ seeded_chunks steps flags max limit seed after it.1 ])
+
+-- The content checksum covers the new bytes alone, and nothing may follow it.
+abbrev pub seeded_end : (any : Bool) → (flags expected : ℕ) → (bytes text : List ℕ) → Option (List ℕ)
+seeded_end any flags expected bytes text = cond (any || eqb (length bytes) expected)
+  (on_some (after_sum (on flags 4) bytes text) (λ rest. cond (eqb (length rest) 0) (some bytes) none)) none
+
+abbrev pub seeded_frame : (any : Bool) → (seed : List ℕ) → Option ℕ → (expected : ℕ) → List ℕ → Option (List ℕ)
+seeded_frame any seed id expected text = on_some (opened_in expected id text) (λ head.
+  on_some (seeded_chunks (length head.1) head.0.0 head.0.1 (min (length seed + expected) 18446744073709551615) seed seed head.1)
+    (λ last. seeded_end any head.0.0 expected (drop (length seed) last.0) last.1))
+
+abbrev pub frame_with : (dictionary : List ℕ) → Option ℕ → (text : List ℕ) → (limit : ℕ) → Option (List ℕ)
+frame_with dictionary id text limit = elim (declared text) as (λ _. Option (List ℕ)) [
+    some size ↦ cond (ltb limit size) none (seeded_frame false (history_tail dictionary) id size text)
+  | none ↦ seeded_frame true (history_tail dictionary) id limit text
+  ]
+
 -- The streaming writer uses independent 64 KiB blocks with no declared
 -- content size. Only the descriptor has a checksum.
 abbrev pub stream_header : List ℕ

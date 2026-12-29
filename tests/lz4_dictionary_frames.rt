@@ -1,0 +1,80 @@
+use compression::lz4;
+
+// Each frame was also read by the official `lz4 -d -D`, with the dictionary "abc".
+
+/// Two blocks that only see the dictionary.
+const APART: [u8; 37] = [
+    4, 34, 77, 24, 96, 64, 130, 9, 0, 0, 0, 5, 3, 0, 80, 116, 97, 105, 108, 33, 9, 0, 0, 0, 5, 3, 0, 80, 116, 97, 105, 108, 33,
+    0, 0, 0, 0,
+];
+
+/// The second block copies the output of the first.
+const LINKED: [u8; 37] = [
+    4, 34, 77, 24, 64, 64, 192, 9, 0, 0, 0, 5, 3, 0, 80, 116, 97, 105, 108, 33, 9, 0, 0, 0, 10, 14, 0, 80, 97, 103, 97, 105, 110,
+    0, 0, 0, 0,
+];
+
+/// Names dictionary 7, gives its size, and has both checksums.
+const NAMED: [u8; 44] = [
+    4, 34, 77, 24, 125, 64, 14, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 191, 9, 0, 0, 0, 5, 3, 0, 80, 116, 97, 105, 108, 33, 65, 127, 120,
+    81, 0, 0, 0, 0, 37, 243, 142, 44,
+];
+
+fn blocks() {
+    let twice = b"abcabcabctail!abcabcabctail!";
+    assert_eq!(lz4::decode_frame_with(b"abc", None, &APART, 28).unwrap(), twice);
+    assert_eq!(lz4::decode_frame_with(b"abc", None, &APART, usize::MAX).unwrap(), twice);
+    assert!(lz4::decode_frame_with(b"abc", None, &APART, 27).is_none());
+    // A frame without an identifier can't tell that it got another dictionary.
+    assert_eq!(lz4::decode_frame_with(b"xyz", Some(9), &APART, 28).unwrap(), b"xyzxyzxyztail!xyzxyzxyztail!");
+
+    let linked = b"abcabcabctail!abcabcabctail!again";
+    assert_eq!(lz4::decode_frame_with(b"abc", None, &LINKED, 33).unwrap(), linked);
+    assert!(lz4::decode_frame_with(b"abc", None, &LINKED, 32).is_none());
+    // Without the dictionary no block can start.
+    for frame in [&APART, &LINKED] {
+        assert!(lz4::decode_frame_with(b"", None, frame, 100).is_none());
+        assert!(lz4::decode_frame_within(frame, 100).is_none());
+    }
+}
+
+fn names() {
+    assert_eq!(lz4::decode_frame_with(b"abc", Some(7), &NAMED, 14).unwrap(), b"abcabcabctail!");
+    assert!(lz4::decode_frame_with(b"abc", None, &NAMED, 14).is_none());
+    assert!(lz4::decode_frame_with(b"abc", Some(8), &NAMED, 14).is_none());
+    assert!(lz4::decode_frame_with(b"abc", Some(7), &NAMED, 13).is_none());
+    // The content checksum finds a wrong dictionary.
+    assert!(lz4::decode_frame_with(b"xyz", Some(7), &NAMED, 14).is_none());
+    // The frame has checksums over everything, so no changed byte passes.
+    for at in 0..NAMED.len() {
+        let mut bad = NAMED;
+        bad[at] ^= 1;
+        assert!(lz4::decode_frame_with(b"abc", Some(7), &bad, 14).is_none());
+        assert!(lz4::decode_frame_with(b"abc", Some(7), &NAMED[..at], 14).is_none());
+    }
+    let mut longer = NAMED.to_vec();
+    longer.push(0);
+    assert!(lz4::decode_frame_with(b"abc", Some(7), &longer, 14).is_none());
+}
+
+fn plain() {
+    // A frame that never uses the dictionary reads the same with one.
+    for size in [0usize, 1, 300, 70_000, 200_000] {
+        let text: Vec<u8> = (0..size).map(|i| (i * i / 7 % 251) as u8).collect();
+        let frame = lz4::encode_frame(&text);
+        assert_eq!(lz4::decode_frame_with(b"", None, &frame, size).unwrap(), text);
+        assert_eq!(lz4::decode_frame_with(b"unused", Some(3), &frame, size).unwrap(), text);
+        if size > 0 { assert!(lz4::decode_frame_with(b"unused", None, &frame, size - 1).is_none()); }
+    }
+    // Only the last 65,535 bytes of a dictionary are in reach.
+    let mut long = vec![9u8; 70_000];
+    long[69_997..].copy_from_slice(b"abc");
+    assert_eq!(lz4::decode_frame_with(&long, None, &LINKED, 33).unwrap(), b"abcabcabctail!abcabcabctail!again");
+}
+
+fn main() {
+    blocks();
+    names();
+    plain();
+    println!("lz4 dictionary frames ok");
+}

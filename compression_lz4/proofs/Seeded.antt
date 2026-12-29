@@ -1,0 +1,66 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Seeded {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_lz4.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.compression_lz4.specs use on_some, seeded_chunks, seeded_in
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- What follows a block that was read.
+abbrev next : (steps flags max limit : ℕ) (seed out : List ℕ) → Option (List ℕ) × List ℕ → Option (List ℕ × List ℕ)
+next steps flags max limit seed out it =
+  elim it.0 as (λ _. Option (List ℕ × List ℕ)) [ none ↦ some (out, it.1) | some after ↦ seeded_chunks steps flags max limit seed after it.1 ]
+
+no-block : (steps flags max limit : ℕ) (seed out text : List ℕ) → seeded_in flags max limit seed out text ≡ none
+  → seeded_chunks steps flags max limit seed out text ≡ none
+no-block zero _ _ _ _ _ _ _ = refl
+no-block (suc steps) flags max limit seed out _ is = ap (λ it. on_some it (next steps flags max limit seed out)) is
+
+one-block : (steps flags max limit : ℕ) (seed out text : List ℕ) (it : Option (List ℕ) × List ℕ) → seeded_in flags max limit seed out text ≡ some it
+  → length it.1 < length text → length text ≤ steps
+  → (less : ℕ) × (steps ≡ suc less) × (seeded_chunks steps flags max limit seed out text ≡ next less flags max limit seed out it)
+one-block zero _ _ _ _ _ _ _ _ less short = absurd (omega (less, short))
+one-block (suc steps) flags max limit seed out _ _ is _ _ = (steps, refl, ap (λ it. on_some it (next steps flags max limit seed out)) is)
+
+pub decode-seeded_blocks-loop-src-init : needs.decode-seeded_blocks-loop-src-init-goal {𝓁}
+decode-seeded_blocks-loop-src-init known =
+  let args = known.args in let seed = args.seed.now in let input = args.input.now in
+  let out-is : known.to_vec-out.result ≡ seed = grind auto in
+  ( omega (ap length out-is, known.requires), omega (ap length out-is), length input, omega
+  , ap (λ out. seeded_chunks (length input) args.flags args.max args.limit seed out input) (sym out-is) )
+
+pub decode-seeded_blocks-loop-src-preserved : needs.decode-seeded_blocks-loop-src-preserved-goal {𝓁}
+decode-seeded_blocks-loop-src-preserved known =
+  let (_, longer, steps, short, same) = known.loop-src.invariant in
+  let args = known.args in let seed = args.seed.now in
+  let went : known.seeded_chunk.result ≡ some true = known.in_ok-seeded_chunk.is ∙ ap some known.loop-src-test.is in
+  let end = known.borrow-seeded_chunk.new.rest.now in
+  let out = known.borrow-seeded_chunk-2.new in
+  let more : seeded_in args.flags args.max args.limit seed known.loop-src.out known.loop-src.src.rest.now ≡ some (some out, end) =
+        known.seeded_chunk.ensures.exact ∙ ap (λ it. elim it as (λ _. Option (Option (List ℕ) × List ℕ)) [ none ↦ none | some more ↦ some (cond more (some out) none, end) ]) went in
+  let less = known.seeded_chunk.ensures.shorter true went in
+  let (fewer, steps-is, step) = one-block steps args.flags args.max args.limit seed known.loop-src.out known.loop-src.src.rest.now (some out, end) more less short in
+  let room = known.seeded_chunk.ensures.room true went in
+  (room.1, omega (longer, room.0), fewer, omega (short, steps-is, less), same ∙ step)
+
+pub decode-seeded_blocks-returns-in_err-seeded_chunk-clause-exact : needs.decode-seeded_blocks-returns-in_err-seeded_chunk-clause-exact-goal {𝓁}
+decode-seeded_blocks-returns-in_err-seeded_chunk-clause-exact known =
+  let (_, _, steps, _, same) = known.loop-src.invariant in let args = known.args in
+  let failed : seeded_in args.flags args.max args.limit args.seed.now known.loop-src.out known.loop-src.src.rest.now ≡ none = grind auto in
+  same ∙ no-block steps args.flags args.max args.limit args.seed.now known.loop-src.out known.loop-src.src.rest.now failed
+
+pub decode-seeded_blocks-returns-clause-exact : needs.decode-seeded_blocks-returns-clause-exact-goal {𝓁}
+decode-seeded_blocks-returns-clause-exact known =
+  let (_, _, steps, short, same) = known.loop-src.invariant in
+  let args = known.args in let after = known.borrow-seeded_chunk.new.rest.now in
+  let done = known.in_ok-seeded_chunk.is ∙ ap some known.loop-src-test.is in
+  let stops : seeded_in args.flags args.max args.limit args.seed.now known.loop-src.out known.loop-src.src.rest.now ≡ some (none, after) =
+        known.seeded_chunk.ensures.exact ∙ ap (λ it. elim it as (λ _. Option (Option (List ℕ) × List ℕ)) [ none ↦ none | some more ↦ some (cond more (some known.borrow-seeded_chunk-2.new) none, after) ]) done in
+  let (_, _, step) = one-block steps args.flags args.max args.limit args.seed.now known.loop-src.out known.loop-src.src.rest.now (none, after) stops
+        (known.seeded_chunk.ensures.shorter false done) short in
+  same ∙ step ∙ ap (λ out. some (out, after)) (sym (known.seeded_chunk.ensures.done done))

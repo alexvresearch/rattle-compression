@@ -290,6 +290,28 @@ fn main() {
     assert!(lz4::decode_block_with(&[], &block, sample.len()).is_none());
     assert!(lz4::decode_block_with(&history, &block, sample.len() - 1).is_none());
     assert_eq!(lz4::decode_block_with(&history, &block, sample.len()).unwrap(), sample.as_slice());
+    let frame = {list(frame)};
+    assert_eq!(lz4::decode_frame_with(&history, None, &frame, sample.len()).unwrap(), sample.as_slice());
+    assert!(lz4::decode_frame_with(&history, None, &frame, sample.len() - 1).is_none());
+    assert!(lz4::decode_frame_with(&[], None, &frame, sample.len()).is_none());
+"""
+    # Several blocks after a dictionary, linked and independent, with
+    # block checksums and a declared size.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "history"
+        path.write_bytes(DATA[:4000])
+        file = Path(tmp) / "rows"
+        file.write_bytes(DATA)
+        for options in (["-BD"], ["-BI"], ["-BD", "-BX", "--content-size"], ["-9", "-BD", "--content-size"]):
+            command = ["lz4", "-q", "-c", "-B4", *options, "-D", str(path)]
+            frame = subprocess.check_output(command + [str(file)])
+            if subprocess.check_output(["lz4", "-q", "-d", "-c", "-D", str(path)], input=frame) != DATA:
+                raise ValueError("LZ4 reference rejected its dictionary frame")
+            source += f"""
+    let frame = {list(frame)};
+    assert_eq!(lz4::decode_frame_with(&original[..4000], None, &frame, original.len()).unwrap(), original);
+    assert!(lz4::decode_frame_with(&original[..4000], None, &frame, original.len() - 1).is_none());
+    assert!(lz4::decode_frame_with(&[], None, &frame, original.len()).is_none());
 """
     # Separate linked blocks, checksums and a metadata record. Split in
     # the middle of a row so swapping frames cannot preserve the output.

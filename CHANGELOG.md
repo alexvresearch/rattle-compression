@@ -5,6 +5,9 @@
 - [Read raw LZ4 blocks with external history](API.md#raw-lz4-blocks-with-history-unreleased-on-main)
   and a separate limit on newly decoded bytes.
 
+- [Read LZ4 frames that need a dictionary](API.md#lz4-frames-with-a-dictionary-unreleased-on-main),
+  with linked or independent blocks, dictionary IDs and checksums.
+
 - [Read a single zlib stream](API.md#reading-one-zlib-stream-unreleased-on-main)
   with an output limit and optional preset dictionary. Keep the unread suffix.
 

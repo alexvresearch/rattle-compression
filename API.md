@@ -31,7 +31,7 @@ except where noted below.
 - Readers of `gzip` and `zstd` accept several members or frames in a row and join them.
 - `lz4::decode_frame` and `lz4::decode_frame_within` read exactly one frame.
   Both return `None` for concatenated frames or any other trailing bytes.
-- The LZ4 and Zstandard frame readers don't accept frames that declare a dictionary.
+- The Zstandard reader and the plain LZ4 frame readers don't accept frames that declare a dictionary. Use [`lz4::decode_frame_with`](#lz4-frames-with-a-dictionary-unreleased-on-main) for those LZ4 frames.
 - `zstd` caps explicit window descriptors at 512 MiB. For single-segment frames the window is the content size, bounded by the output limit in the aggregate readers.
 - DEFLATE copies reach the last 32 KiB of a preset dictionary. Supply the whole dictionary to zlib so its Adler-32 identifier can be checked.
 
@@ -118,6 +118,27 @@ bytes. Check the dictionary and integrity information in the enclosing
 format. This call does not parse an LZ4 frame.
 
 See [a record that reuses the previous city name](examples/lz4_dictionary.rt).
+
+## LZ4 frames with a dictionary (unreleased on main)
+
+`lz4::decode_frame_with(dictionary, id, input, limit)` returns
+`Option<Vec<u8>>` for one complete frame, such as a file from
+`lz4 -D words.txt`. The limit caps the decoded bytes. A frame that
+declares a larger size is refused before any block is read.
+
+- A frame that names its dictionary needs the same number as `Some(id)`.
+  With `None` or another number the call returns `None`.
+- A frame that names none is read with the dictionary as given. The `lz4`
+  tool writes these. Only a content checksum can tell that the dictionary
+  was wrong, so keep checksums on, which is the tool's default.
+- Linked blocks see the dictionary and all earlier output. Independent
+  blocks each see the dictionary alone. Either way only the last 65,535
+  dictionary bytes are used.
+- Header, block and content checksums are checked when present. Bytes
+  after the frame, including a second frame, are refused.
+
+The call holds a copy of the used dictionary bytes together with the
+output, so its working memory is up to 65,535 bytes more than the limit.
 
 ## Incremental LZ4 writing (unreleased on main)
 

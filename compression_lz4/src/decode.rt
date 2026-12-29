@@ -371,3 +371,102 @@ pub fn decode_frames_within(input: &[u8], limit: usize) -> Option<Vec<u8>>
     }
     if found { Some(out) } else { None }
 }
+
+/// Whether a header's identifier is the one that the caller gave.
+fn named(fields: &[u8], start: usize, id: Option<u32>) -> bool
+    requires { start + 4 ≤ length fields.now }
+    ensures { result ≡ specs.named id fields.now start }
+{
+    match id {
+        Some(id) => word(fields, start) == id,
+        None => false,
+    }
+}
+
+/// `header`, for a frame that may name a dictionary.
+fn opened(src: &mut Cursor<'_>, expected: usize, id: Option<u32>) -> Option<(u8, usize)>
+    ensures exact { elim result [ Some it ↦ specs.opened_in expected id src.old.rest.now ≡ Some (it, src.new.rest.now) | None ↦ specs.opened_in expected id src.old.rest.now ≡ None ] }
+{
+    if src.number()? != MAGIC || src.rest.is_empty() { return None; }
+    let flags = src.rest[0];
+    if flags / 64 != 1 || on(flags, 2) { return None; }
+    let sized = on(flags, 8);
+    let tagged = on(flags, 1);
+    let start = if sized { 10usize } else { 2usize };
+    let fields = src.take(start + (if tagged { 4 } else { 0 }))?;
+    let sum = src.byte()?;
+    if sized && fields[2..10] != (expected as u64).to_le_bytes() { return None; }
+    if tagged && !named(fields, start, id) { return None; }
+    if sum != (checksum(fields) / 256 % 256) as u8 { return None; }
+    Some((flags, max_of(fields[1])?))
+}
+
+/// Read one block of a frame into `out`, which starts with the dictionary,
+/// or give false at the end mark.
+fn seeded_chunk(src: &mut Cursor<'_>, seed: &[u8], out: &mut Vec<u8>, flags: u8, max: usize, limit: usize) -> Option<bool>
+    requires room { length out.old ≤ limit }
+    ensures room { (it : _) → result ≡ Some it → (length out.old ≤ length out.new) × (length out.new ≤ limit) }
+    ensures shorter { (it : _) → result ≡ Some it → length src.new.rest.now < length src.old.rest.now }
+    ensures done { result ≡ Some false → out.new ≡ out.old }
+    ensures exact {
+        specs.seeded_in flags max limit seed.now out.old src.old.rest.now
+          ≡ elim result [ Some more ↦ Some (cond more (Some out.new) None, src.new.rest.now) | None ↦ None ]
+    }
+{
+    let tag = src.number()?;
+    if tag == 0 { return Some(false); }
+    let size = (tag % STORED) as usize;
+    if size > max { return None; }
+    let block = src.take(size)?;
+    if on(flags, 16) && src.number()? != checksum(block) { return None; }
+    let room = limit - out.len();
+    if tag >= STORED {
+        if size > room { return None; }
+        out.extend_from_slice(block);
+        return Some(true);
+    }
+    let history = if on(flags, 32) { seed } else { out.as_slice() };
+    let more = decode_block_with(history, block, max.min(room))?;
+    out.extend_from_slice(&more);
+    Some(true)
+}
+
+/// All blocks of a frame after the dictionary, and what follows the end mark.
+fn seeded_blocks<'a>(input: &'a [u8], seed: &[u8], flags: u8, max: usize, limit: usize) -> Option<(Vec<u8>, &'a [u8])>
+    requires { length seed.now ≤ limit }
+    ensures room { (it : _) → result ≡ Some it → length seed.now ≤ length it.0 }
+    ensures exact {
+        specs.seeded_chunks (length input.now) flags max limit seed.now seed.now input.now
+          ≡ elim result [ Some it ↦ Some (it.0, it.1.now) | None ↦ None ]
+    }
+{
+    let mut src = Cursor { rest: input };
+    let mut out = seed.to_vec();
+    while seeded_chunk(&mut src, seed, &mut out, flags, max, limit)? {}
+    Some((out, src.rest))
+}
+
+fn seeded_frame(seed: &[u8], id: Option<u32>, input: &[u8], expected: usize, any: bool) -> Option<Vec<u8>>
+    ensures { result ≡ specs.seeded_frame any seed.now id expected input.now }
+{
+    let mut src = Cursor { rest: input };
+    let (flags, max) = opened(&mut src, expected, id)?;
+    let (all, rest) = seeded_blocks(src.rest, seed, flags, max, seed.len().saturating_add(expected))?;
+    let bytes = unseed(all, seed.len());
+    if !any && bytes.len() != expected { return None; }
+    let after = trailer(rest, &bytes, flags)?;
+    if after.is_empty() { Some(bytes) } else { None }
+}
+
+/// Decode one frame that was compressed with a dictionary, with at most
+/// `limit` bytes of content. A frame that names its dictionary needs the
+/// same `id`. One that doesn't is read with the dictionary as given.
+pub fn decode_frame_with(dictionary: &[u8], id: Option<u32>, input: &[u8], limit: usize) -> Option<Vec<u8>>
+    ensures { result ≡ specs.frame_with dictionary.now id input.now limit }
+{
+    let seed = &dictionary[dictionary.len().saturating_sub(65535)..];
+    match declared(input) {
+        Some(size) => if size > limit { None } else { seeded_frame(seed, id, input, size, false) },
+        None => seeded_frame(seed, id, input, limit, true),
+    }
+}

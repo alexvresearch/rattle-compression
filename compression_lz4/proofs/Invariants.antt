@@ -145,3 +145,12 @@ decode-decode_frames_within = record {
     × (specs.frames_within now.limit now.input.now ≡ specs.frames_after steps now.limit now.found now.out now.rest.now);
   loop-rest-measure = λ now. length now.rest;
 }
+
+abbrev pub decode-seeded_blocks : goal.decode-seeded_blocks-given {0}
+decode-seeded_blocks = record {
+  loop-src = λ now. (length now.out ≤ now.limit) × (length now.seed.now ≤ length now.out)
+    × (steps : ℕ) × (length now.src.rest.now ≤ steps)
+    × (specs.seeded_chunks (length now.input.now) now.flags now.max now.limit now.seed.now now.seed.now now.input.now
+         ≡ specs.seeded_chunks steps now.flags now.max now.limit now.seed.now now.out now.src.rest.now);
+  loop-src-measure = λ now. length now.src.rest.now;
+}
