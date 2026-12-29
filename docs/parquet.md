@@ -23,8 +23,9 @@ fn main() {
 }
 ```
 
-Start the input just after the page header. Supply the following fields
-after checking the header for negative lengths.
+Start the input just after the page header. On main, [`V2Header::check`](#check-a-page-header)
+makes the descriptor and refuses wrong numbers. Without it, supply the following
+fields after checking the header for negative lengths.
 
 | `V2Descriptor` field | Source |
 | --- | --- |
@@ -50,6 +51,25 @@ a raw length mismatch or a codec failure returns
 `ReadError::Decode(Error::InvalidPage(i))`. All errors leave the input,
 position and budget unchanged. A successful V2 page consumes exactly
 `compressed_size` input bytes and charges `size` bytes.
+
+On main, a compressed page without value bytes may also leave out the codec's empty
+frame, as some writers do.
+
+## Check a page header
+
+On main, put the numbers of `PageHeader` and `DataPageHeaderV2` into a `V2Header`
+as they stand in the file. The caller reads them from Thrift's compact form.
+`header.check(codec)` takes the codec of the column chunk, `None` if it has none.
+
+| `HeaderError` in check order | Cause |
+| --- | --- |
+| `Negative` | One of the seven numbers is less than zero. |
+| `Counts` | There are more rows or nulls than values. |
+| `LevelSizes` | Both level streams together are larger than the page, compressed or not. |
+| `PageSizes` | The page isn't compressed, but its two sizes differ. |
+
+The `V2Page` that it returns has the `descriptor` for `read_v2`. Its `flat(optional)` and
+`nested(lists, max_definition)` give the counts for the columns below.
 
 ## Flat PLAIN INT32 and INT64 columns
 
@@ -135,6 +155,39 @@ the levels as for BYTE_ARRAY. A missing or excessive width, malformed run,
 missing or extra data or out-of-range ID gives `PlainError::InvalidValues`.
 An empty dictionary can serve a page with no present rows.
 
+## Columns inside lists
+
+On main, run `./run examples/parquet_nested.rt` to [rebuild four rows of lists](../examples/parquet_nested.rt)
+from a page that PyArrow wrote.
+
+| Encoding and type | Call | `values` |
+| --- | --- | --- |
+| PLAIN INT32, INT64 | `body.nested_i32(column, limit)`, `body.nested_i64(column, limit)` | `Vec<Option<i32>>`, `Vec<Option<i64>>` |
+| PLAIN BYTE_ARRAY | `body.nested_bytes(column, limit)` | `Vec<Option<&[u8]>>` |
+| RLE_DICTIONARY | `body.nested_indices(column, entries, limit)` | `Vec<Option<u32>>`, each less than `entries` |
+| Any other | `body.nested_levels(column, limit)` | Only the levels |
+
+The first four return a `Nested` with `levels.repetition`, `levels.definition` and `values`,
+all `num_values` long. An entry of `values` is `None` for a null, an empty list or a null list.
+
+`NestedColumn.lists` has one number for each REPEATED field on the path to the leaf, from the
+outside in: the definition level of an entry that is there. Count the OPTIONAL and REPEATED
+fields down to and including it. Its length is the maximum repetition level. For
+`optional group a (LIST) { repeated group list { optional int32 element } }` it is `[2]` and
+`max_definition` is 3. Two such lists have `[2, 4]` and 5.
+
+| `NestedError` in check order | Cause |
+| --- | --- |
+| `Limit` | `num_values` exceeds `limit`, which bounds everything that is allocated. |
+| `InvalidSchema` | The numbers in `lists` don't rise from at least 1 to at most `max_definition`. |
+| `InvalidCount` | There are more rows or nulls than values, or more than `i32::MAX` values. |
+| `InvalidLevels` | A stream is damaged, the rows or nulls in it differ from the header's, or a pair goes on with a list that has no entry before it. |
+| `InvalidValues` | The bytes don't hold exactly one valid value for each pair at `max_definition`. |
+
+A page has to start with a new row, as version 2 pages do. The caller builds the rows
+and handles nulls of groups on the path. Structs without lists around them work too, with
+an empty `lists`.
+
 ## Repetition and definition levels
 
 Run `./run examples/parquet_lists.rt` to [rebuild five list rows](../examples/parquet_lists.rt)
@@ -146,7 +199,8 @@ Call `pages::decode_levels(input, max_level, count, limit)` separately for
 schema as a `u32`. For both calls use the page's nonnegative
 `DataPageHeaderV2.num_values` as `count`, including nulls. A list can
 contribute several levels to a single row. The caller checks that the
-two streams describe valid rows and match the stored values.
+two streams describe valid rows and match the stored values, or uses
+[the calls above](#columns-inside-lists).
 
 Set a trusted `limit` in levels per call. Each successful call returns
 a `Vec<u32>` with exactly `count` entries. Budget four bytes per entry

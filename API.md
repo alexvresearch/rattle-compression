@@ -472,6 +472,8 @@ arrives in pieces. See [retrying a short page](docs/pages.md#segmented-input).
 | `reader.read_v2(descriptor)` | A `V2Payload` with `repetition`, `definition` and `values()`. |
 | `payload.plain_i32(column, limit)`, `plain_i64(column, limit)` (unreleased on main), `plain_bytes(column, limit)` | One `Option` for each row of a flat column. |
 | `payload.dictionary_indices(column, entries, limit)` (unreleased on main) | Flat V2 dictionary IDs as `Vec<Option<u32>>`, checked against the dictionary length. |
+| `payload.nested_i32(column, limit)`, `nested_i64`, `nested_bytes`, `nested_indices(column, entries, limit)`, `nested_levels(column, limit)` (unreleased on main) | [A column inside lists](docs/parquet.md#columns-inside-lists): both levels, and one `Option` for each pair. |
+| `header.check(codec)` on a `pages::V2Header` (unreleased on main) | [A checked page header](docs/parquet.md#check-a-page-header) with its descriptor and counts, or a `HeaderError`. |
 | `pages::decode_levels(input, max_level, count, limit)` | One stream of levels. |
 | `hybrid::decode(input, count, width)` | Numbers in the run-length and bit-packed encoding. |
 | `hybrid::flags(input, count)` | The same for numbers of one bit, without going through them if they are a single run. |

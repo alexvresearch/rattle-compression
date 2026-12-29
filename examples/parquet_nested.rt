@@ -1,0 +1,28 @@
+use compression::pages::{Reader, V2Header};
+
+fn main() {
+    // PyArrow wrote [[1, null, 3], null, [], [4]] as this page. The header
+    // stands before it in Thrift's compact form, which the caller reads.
+    let input = [3, 6, 3, 0x3b, 0x0d, 1, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0];
+    let header = V2Header {
+        uncompressed_page_size: 17, compressed_page_size: 17, num_values: 6, num_nulls: 3, num_rows: 4,
+        definition_levels_byte_length: 3, repetition_levels_byte_length: 2, is_compressed: false,
+    };
+    let Ok(page) = header.check(None) else { panic!("bad header"); };
+    let mut reader = Reader::new(&input, 1024, 4096);
+    let Ok(body) = reader.read_v2(page.descriptor) else { panic!("bad page"); };
+
+    // Level 1 is an empty list, 2 an entry without a value and 3 a value.
+    let Ok(found) = body.nested_i32(page.nested(&[2], 3), 100) else { panic!("bad column"); };
+    let mut rows: Vec<Option<Vec<Option<i32>>>> = Vec::new();
+    for (i, value) in found.values.iter().enumerate() {
+        if found.levels.repetition[i] == 0 {
+            rows.push(if found.levels.definition[i] == 0 { None } else { Some(Vec::new()) });
+        }
+        if found.levels.definition[i] >= 2 {
+            if let Some(Some(list)) = rows.last_mut() { list.push(*value); }
+        }
+    }
+    assert!(rows == vec![Some(vec![Some(1), None, Some(3)]), None, Some(vec![]), Some(vec![Some(4)])]);
+    println!("{:?}", rows);
+}

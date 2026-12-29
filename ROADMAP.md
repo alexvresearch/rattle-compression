@@ -14,7 +14,7 @@ The original tools and their format documents are the reference: zlib, `snappy`,
 | Zstandard | Reading and writing, levels 1 to 9, individual or concatenated frames including skippable records, reading and writing in pieces, dictionaries (unreleased on main), checksums when reading and optional checksums when writing (unreleased on main) | Writing in pieces has no dictionary, explicit windows up to 512 MiB |
 | Checksums | CRC32, CRC32C, Adler-32, with incremental updates (unreleased on main) | |
 | Pages | Every format above except zlib and framed Snappy, per-page and total output limits, segmented input with a wire limit (unreleased on main) | |
-| Parquet | Version 2 pages, levels, PLAIN INT32, BYTE_ARRAY, INT64 and flat dictionary indices (the last two unreleased on main) | No page headers, no nested columns |
+| Parquet | Version 2 pages, levels, PLAIN INT32, BYTE_ARRAY, INT64, dictionary indices, columns inside lists and checks of header numbers (the last four unreleased on main) | No Thrift, other types or version 1 pages |
 
 Snappy and LZ4 support incremental writing. The Snappy reader accepts split input
 when the caller retains incomplete chunks. DEFLATE, zlib and GZIP read and write in pieces of

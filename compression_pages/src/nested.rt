@@ -1,0 +1,291 @@
+//! Parquet columns inside lists, and the numbers of a V2 page header.
+
+use crate::{byte_rows, decode_levels, index_rows, index_stream, optional_i32, optional_i64, present};
+use crate::{FlatColumn, Format, V2Descriptor, V2Payload};
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from RattleGenerated.Prelude use Some, Ok, Err };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+/// Schema and DataPageHeaderV2 counts for a leaf inside any number of lists.
+#[derive(Clone, Copy)]
+pub struct NestedColumn<'a> {
+    /// One number for each REPEATED field on the path, from the outside in:
+    /// the definition level of an entry that is there. Its length is the
+    /// leaf's maximum repetition level.
+    pub lists: &'a [u32],
+    /// The definition level of a leaf that isn't null.
+    pub max_definition: u32,
+    /// Rows described by the page header.
+    pub num_rows: usize,
+    /// Level pairs: values, nulls and empty lists.
+    pub num_values: usize,
+    /// Level pairs without a value.
+    pub num_nulls: usize,
+}
+
+/// Failure to read a nested column, in the order of the checks.
+#[derive(Clone, Copy)]
+pub enum NestedError {
+    /// The declared value count exceeds the caller's limit.
+    Limit,
+    /// The levels of the lists don't rise from 1 to at most the maximum.
+    InvalidSchema,
+    /// More rows or nulls than values, or a count that exceeds INT32.
+    InvalidCount,
+    /// Damaged levels, the wrong number of rows or nulls, or an entry that
+    /// goes on with a list that isn't there.
+    InvalidLevels,
+    /// The value bytes do not hold exactly one valid value per full pair.
+    InvalidValues,
+}
+
+/// Both levels of each value, null or empty list, in the order of the page.
+#[derive(Drop)]
+pub struct NestedLevels {
+    pub repetition: Vec<u32>,
+    pub definition: Vec<u32>,
+}
+
+/// The levels, and beside each pair its value or None.
+#[derive(Drop)]
+pub struct Nested<T> {
+    pub levels: NestedLevels,
+    pub values: Vec<Option<T>>,
+}
+
+fn rising(lists: &[u32], most: u32) -> bool
+    ensures { result ≡ specs.rising 0 lists.now most }
+{
+    let mut rest = lists;
+    let mut before = 0;
+    while let Some((level, tail)) = rest.split_first() {
+        if *level <= before { return false; }
+        before = *level;
+        rest = tail;
+    }
+    before <= most
+}
+
+fn schema_ok(column: NestedColumn<'_>) -> bool
+    ensures { result ≡ specs.schema_ok column }
+{
+    column.lists.len() <= column.max_definition as usize && rising(column.lists, column.max_definition)
+}
+
+fn nested_counts(column: NestedColumn<'_>) -> bool
+    ensures { result ≡ specs.nested_counts column }
+{
+    column.num_values <= i32::MAX as usize && column.num_rows <= column.num_values && column.num_nulls <= column.num_values
+}
+
+// A pair that goes on with a list needs an entry before it, and has one.
+fn joined(lists: &[u32], repetition: &[u32], definition: &[u32]) -> bool
+    ensures { result ≡ specs.joined lists.now 0 repetition.now definition.now }
+{
+    let mut starts = repetition;
+    let mut ends = definition;
+    let mut before = 0;
+    while let (Some((start, more)), Some((end, tail))) = (starts.split_first(), ends.split_first()) {
+        if *start != 0 {
+            let place = *start as usize - 1;
+            if place >= lists.len() { return false; }
+            let least = lists[place];
+            if before < least || *end < least { return false; }
+        }
+        before = *end;
+        starts = more;
+        ends = tail;
+    }
+    true
+}
+
+// One for each pair with a value, zero for the others.
+fn full(definition: &[u32], most: u32) -> Vec<u32>
+    ensures { result ≡ specs.full most definition.now }
+{
+    let mut flags = Vec::with_capacity(definition.len());
+    let mut rest = definition;
+    while let Some((level, tail)) = rest.split_first() {
+        flags.push(if *level == most { 1 } else { 0 });
+        rest = tail;
+    }
+    flags
+}
+
+impl<'a> V2Payload<'a> {
+    fn opened(&self, column: NestedColumn<'_>, limit: usize) -> Result<(NestedLevels, Vec<u32>), NestedError>
+        ensures exact { result ≡ specs.opened self.now column limit }
+        ensures size {
+            (it : _) → result ≡ Ok it → (length it.1 ≡ column.num_values)
+            × (specs.present it.1 ≡ column.num_values - column.num_nulls)
+        }
+    {
+        if column.num_values > limit { return Err(NestedError::Limit); }
+        if !schema_ok(column) { return Err(NestedError::InvalidSchema); }
+        if !nested_counts(column) { return Err(NestedError::InvalidCount); }
+        let Ok(repetition) = decode_levels(self.repetition, column.lists.len() as u32, column.num_values, limit) else {
+            return Err(NestedError::InvalidLevels);
+        };
+        let Ok(definition) = decode_levels(self.definition, column.max_definition, column.num_values, limit) else {
+            return Err(NestedError::InvalidLevels);
+        };
+        let flags = full(&definition, column.max_definition);
+        if present(&repetition) != column.num_values - column.num_rows
+            || present(&flags) != column.num_values - column.num_nulls
+            || !joined(column.lists, &repetition, &definition)
+        {
+            return Err(NestedError::InvalidLevels);
+        }
+        Ok((NestedLevels { repetition, definition }, flags))
+    }
+
+    /// Check and return both levels of a column inside lists. Supply a
+    /// trusted limit on `num_values`, which bounds everything allocated.
+    pub fn nested_levels(&self, column: NestedColumn<'_>, limit: usize) -> Result<NestedLevels, NestedError>
+        ensures { result ≡ specs.nested_levels self.now column limit }
+    {
+        let (levels, _) = self.opened(column, limit)?;
+        Ok(levels)
+    }
+
+    /// The levels and values of a PLAIN INT32 column inside lists.
+    pub fn nested_i32(&self, column: NestedColumn<'_>, limit: usize) -> Result<Nested<i32>, NestedError>
+        ensures { result ≡ specs.nested_int 4 self.now column limit }
+    {
+        let (levels, flags) = self.opened(column, limit)?;
+        let bytes = self.values();
+        if bytes.len() != 4 * (column.num_values - column.num_nulls) { return Err(NestedError::InvalidValues); }
+        let values = optional_i32(bytes, &flags);
+        Ok(Nested { levels, values })
+    }
+
+    /// The levels and values of a PLAIN INT64 column inside lists.
+    pub fn nested_i64(&self, column: NestedColumn<'_>, limit: usize) -> Result<Nested<i64>, NestedError>
+        ensures { result ≡ specs.nested_int 8 self.now column limit }
+    {
+        let (levels, flags) = self.opened(column, limit)?;
+        let bytes = self.values();
+        if bytes.len() != 8 * (column.num_values - column.num_nulls) { return Err(NestedError::InvalidValues); }
+        let values = optional_i64(bytes, &flags);
+        Ok(Nested { levels, values })
+    }
+
+    /// The levels and values of a PLAIN BYTE_ARRAY column inside lists.
+    /// Values borrow from this payload. No UTF-8 check is performed.
+    pub fn nested_bytes(&self, column: NestedColumn<'_>, limit: usize) -> Result<Nested<&[u8]>, NestedError>
+        ensures { result ≡ specs.nested_bytes self.now column limit }
+    {
+        let (levels, flags) = self.opened(column, limit)?;
+        let Some(values) = byte_rows(self.values(), &flags, column.num_values) else {
+            return Err(NestedError::InvalidValues);
+        };
+        Ok(Nested { levels, values })
+    }
+
+    /// The levels and dictionary indices of an RLE_DICTIONARY column inside
+    /// lists. Every index is less than `entries`.
+    pub fn nested_indices(&self, column: NestedColumn<'_>, entries: usize, limit: usize) -> Result<Nested<u32>, NestedError>
+        ensures exact { result ≡ specs.nested_indices self.now column entries limit }
+        ensures bound { (it : _) → result ≡ Ok it → specs.valid_ids entries it.values ≡ true }
+    {
+        let (levels, flags) = self.opened(column, limit)?;
+        let Some(ids) = index_stream(self.values(), column.num_values - column.num_nulls) else {
+            return Err(NestedError::InvalidValues);
+        };
+        let Some(values) = index_rows(&ids, &flags, column.num_values, entries) else {
+            return Err(NestedError::InvalidValues);
+        };
+        Ok(Nested { levels, values })
+    }
+}
+
+/// The numbers of PageHeader and DataPageHeaderV2, as they stand in the file.
+#[derive(Clone, Copy)]
+pub struct V2Header {
+    pub uncompressed_page_size: i32,
+    pub compressed_page_size: i32,
+    pub num_values: i32,
+    pub num_nulls: i32,
+    pub num_rows: i32,
+    pub definition_levels_byte_length: i32,
+    pub repetition_levels_byte_length: i32,
+    /// True if the header leaves it out.
+    pub is_compressed: bool,
+}
+
+/// Why a header can't describe a page, in the order of the checks.
+#[derive(Clone, Copy)]
+pub enum HeaderError {
+    /// A size or count is less than zero.
+    Negative,
+    /// More rows or nulls than values.
+    Counts,
+    /// The levels take more bytes than the whole page.
+    LevelSizes,
+    /// The page isn't compressed, but its two sizes differ.
+    PageSizes,
+}
+
+/// A checked header.
+#[derive(Clone, Copy)]
+pub struct V2Page {
+    /// What `Reader::read_v2` needs.
+    pub descriptor: V2Descriptor,
+    pub num_rows: usize,
+    pub num_values: usize,
+    pub num_nulls: usize,
+}
+
+fn extent(value: i32) -> Option<usize>
+    ensures { result ≡ specs.extent value }
+{
+    if value < 0 { None } else { Some(value as usize) }
+}
+
+impl V2Header {
+    /// Check the header of a page in a column with this codec, None for
+    /// an uncompressed column.
+    pub fn check(&self, codec: Option<Format>) -> Result<V2Page, HeaderError>
+        ensures { result ≡ specs.header_page self.now codec }
+    {
+        let Some(size) = extent(self.uncompressed_page_size) else { return Err(HeaderError::Negative); };
+        let Some(compressed_size) = extent(self.compressed_page_size) else { return Err(HeaderError::Negative); };
+        let Some(num_values) = extent(self.num_values) else { return Err(HeaderError::Negative); };
+        let Some(num_nulls) = extent(self.num_nulls) else { return Err(HeaderError::Negative); };
+        let Some(num_rows) = extent(self.num_rows) else { return Err(HeaderError::Negative); };
+        let Some(definition_size) = extent(self.definition_levels_byte_length) else { return Err(HeaderError::Negative); };
+        let Some(repetition_size) = extent(self.repetition_levels_byte_length) else { return Err(HeaderError::Negative); };
+        if num_nulls > num_values || num_rows > num_values { return Err(HeaderError::Counts); }
+        let levels = repetition_size + definition_size;
+        if levels > size || levels > compressed_size { return Err(HeaderError::LevelSizes); }
+        let format = if self.is_compressed { codec } else { None };
+        if format.is_none() && size != compressed_size { return Err(HeaderError::PageSizes); }
+        let descriptor = V2Descriptor { format, compressed_size, size, repetition_size, definition_size };
+        Ok(V2Page { descriptor, num_rows, num_values, num_nulls })
+    }
+}
+
+impl V2Page {
+    /// The counts for a leaf outside of lists.
+    pub fn flat(&self, optional: bool) -> FlatColumn
+        ensures {
+            (result.optional ≡ optional) × (result.num_rows ≡ self.now.num_rows)
+            × (result.num_values ≡ self.now.num_values) × (result.num_nulls ≡ self.now.num_nulls)
+        }
+    {
+        FlatColumn { optional, num_rows: self.num_rows, num_values: self.num_values, num_nulls: self.num_nulls }
+    }
+
+    /// The counts for a leaf inside lists.
+    pub fn nested<'a>(&self, lists: &'a [u32], max_definition: u32) -> NestedColumn<'a>
+        ensures {
+            (result.lists.now ≡ lists.now) × (result.max_definition ≡ max_definition)
+            × (result.num_rows ≡ self.now.num_rows) × (result.num_values ≡ self.now.num_values)
+            × (result.num_nulls ≡ self.now.num_nulls)
+        }
+    {
+        NestedColumn { lists, max_definition, num_rows: self.num_rows, num_values: self.num_values, num_nulls: self.num_nulls }
+    }
+}

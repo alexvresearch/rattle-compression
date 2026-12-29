@@ -5,7 +5,7 @@ use Rattle.compression_pages.crate.given {𝓁} as goal
 use Rattle.compression_pages.specs as specs
 from Prim.Native.Nat use ◌+◌, ◌*◌, ◌≤◌
 from native.List use length
-from std.List use []
+from std.List use [], ◌++◌
 from std.Bool use true
 from std.Path use ◌≡◌
 
@@ -77,4 +77,23 @@ index_rows = record {
     × (specs.valid_ids now.entries now.rows ≡ true)
     × (specs.index_rows now.entries now.count now.levels.now now.input.now [] ≡ specs.index_rows now.entries now.left now.rest.now now.ids.now now.rows);
   loop-left-measure = λ now. now.left;
+}
+
+abbrev pub nested-rising : goal.nested-rising-given {0}
+nested-rising = record {
+  loop-rest = λ now. specs.rising 0 now.lists.now now.most ≡ specs.rising now.before now.rest.now now.most;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub nested-joined : goal.nested-joined-given {0}
+nested-joined = record {
+  loop-start = λ now. specs.joined now.lists.now 0 now.repetition.now now.definition.now
+    ≡ specs.joined now.lists.now now.before now.starts.now now.ends.now;
+  loop-start-measure = λ now. length now.starts;
+}
+
+abbrev pub nested-full : goal.nested-full-given {0}
+nested-full = record {
+  loop-rest = λ now. specs.full now.most now.definition.now ≡ now.flags ++ specs.full now.most now.rest.now;
+  loop-rest-measure = λ now. length now.rest;
 }

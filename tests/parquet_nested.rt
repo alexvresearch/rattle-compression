@@ -1,0 +1,307 @@
+use compression::pages::{self, Error, Format, HeaderError, Nested, NestedColumn, NestedError, ReadError, Reader, V2Header, V2Page, V2Payload};
+
+/// Rows of lists as JSON. Levels 2 and 4 are entries of the two lists.
+fn json(rows: &mut String, first: &mut bool, repetition: &[u32], definition: &[u32], lists: &[u32], most: u32, values: &[String]) {
+    let depth = lists.len() as u32;
+    for (i, start) in repetition.iter().enumerate() {
+        let end = definition[i];
+        if !*first {
+            // The number of lists that the last pair left open.
+            let mut open = rows.chars().filter(|c| *c == '[').count() - rows.chars().filter(|c| *c == ']').count();
+            while open > *start as usize { rows.push(']'); open -= 1; }
+            rows.push_str(", ");
+        }
+        *first = false;
+        let mut at = *start;
+        let mut done = false;
+        while at < depth && !done {
+            let level = lists[at as usize];
+            if end >= level { rows.push('['); at += 1; } else {
+                rows.push_str(if end == level - 1 { "[]" } else { "null" });
+                done = true;
+            }
+        }
+        if !done { rows.push_str(if end == most { &values[i] } else { "null" }); }
+    }
+}
+
+fn shown<T>(nested: &Nested<T>, show: &impl Fn(&T) -> String) -> Vec<String> {
+    nested.values.iter().map(|value| match value { Some(it) => show(it), None => "null".to_string() }).collect()
+}
+
+fn whole(fixture: (Vec<(V2Header, Vec<u8>)>, &'static str), codec: Option<Format>, lists: &[u32], read: &impl Fn(&V2Payload<'_>, NestedColumn<'_>, usize) -> (Vec<u32>, Vec<u32>, Vec<String>)) {
+    let (found, expected) = fixture;
+    let most = lists[lists.len() - 1] + 1;
+    let mut input = Vec::new();
+    for (_, bytes) in found.iter() { input.extend_from_slice(bytes); }
+    let mut reader = Reader::new(&input, 100_000, 1_000_000);
+    let mut rows = String::new();
+    let mut first = true;
+    for (header, _) in found.iter() {
+        let Ok(page) = header.check(codec) else { panic!(); };
+        let Ok(body) = reader.read_v2(page.descriptor) else { panic!(); };
+        let column = page.nested(lists, most);
+        let count = page.num_values;
+        assert!(matches!(body.nested_levels(column, count - 1), Err(NestedError::Limit)));
+        assert!(matches!(body.nested_levels(NestedColumn { num_rows: page.num_rows - 1, ..column }, count), Err(NestedError::InvalidLevels)));
+        assert!(matches!(body.nested_levels(NestedColumn { num_nulls: page.num_nulls - 1, ..column }, count), Err(NestedError::InvalidLevels)));
+        let (repetition, definition, values) = read(&body, column, count);
+        let Ok(levels) = body.nested_levels(column, count) else { panic!(); };
+        assert!(levels.repetition == repetition && levels.definition == definition && values.len() == count);
+        json(&mut rows, &mut first, &repetition, &definition, lists, most, &values);
+    }
+    assert!(reader.finish().is_ok());
+    let open = rows.chars().filter(|c| *c == '[').count() - rows.chars().filter(|c| *c == ']').count();
+    for _ in 0..open { rows.push(']'); }
+    assert!(format!("[{}]", rows) == expected);
+}
+
+fn number<T: std::fmt::Display>(value: &T) -> String { format!("{}", value) }
+fn quoted(value: &&[u8]) -> String { format!("\"{}\"", String::from_utf8_lossy(value)) }
+
+fn raw(input: &[u8], repetition_size: usize, definition_size: usize) -> V2Payload<'_> {
+    let page = pages::V2Descriptor { format: None, compressed_size: input.len(), size: input.len(), repetition_size, definition_size };
+    let Ok(body) = Reader::new(input, input.len(), input.len()).read_v2(page) else { panic!(); };
+    body
+}
+
+fn levels() {
+    // Rows [7, null], [], null, [9] with levels 0100 0 0 and 3 2 1 0 3.
+    let input = [3, 2, 3, 0b00_01_10_11, 0b11, 7, 0, 0, 0, 9, 0, 0, 0];
+    let good = NestedColumn { lists: &[2], max_definition: 3, num_rows: 4, num_values: 5, num_nulls: 3 };
+    let body = raw(&input, 2, 3);
+    let Ok(found) = body.nested_i32(good, 5) else { panic!(); };
+    assert!(found.levels.repetition == vec![0, 1, 0, 0, 0] && found.levels.definition == vec![3, 2, 1, 0, 3]);
+    assert!(found.values == vec![Some(7), None, None, None, Some(9)]);
+    assert!(matches!(body.nested_i32(good, 4), Err(NestedError::Limit)));
+    for (lists, most) in [(vec![0u32], 3u32), (vec![4], 3), (vec![2, 2], 3), (vec![3, 2], 3), (vec![1, 2, 3, 4], 3), (vec![1], 0)] {
+        assert!(matches!(body.nested_i32(NestedColumn { lists: &lists, max_definition: most, ..good }, 5), Err(NestedError::InvalidSchema)));
+    }
+    let huge = 1usize << 31;
+    for (num_rows, num_values, num_nulls) in [(6, 5, 3), (4, 5, 6), (4, huge, 3)] {
+        assert!(matches!(body.nested_i32(NestedColumn { num_rows, num_values, num_nulls, ..good }, huge), Err(NestedError::InvalidCount)));
+    }
+    for (num_rows, num_values, num_nulls) in [(3, 5, 3), (5, 5, 3), (4, 5, 2), (4, 5, 4), (4, 4, 3)] {
+        assert!(matches!(body.nested_i32(NestedColumn { num_rows, num_values, num_nulls, ..good }, 5), Err(NestedError::InvalidLevels)));
+    }
+    // Four bytes too few, too many, and eight for each value.
+    assert!(matches!(raw(&input[..9], 2, 3).nested_i32(good, 5), Err(NestedError::InvalidValues)));
+    assert!(matches!(raw(&[&input[..], &[0; 4]].concat(), 2, 3).nested_i32(good, 5), Err(NestedError::InvalidValues)));
+    assert!(matches!(body.nested_i64(good, 5), Err(NestedError::InvalidValues)));
+    println!("ok levels, limits and counts");
+
+    // The first pair can't go on with a list, and neither can one after a
+    // null or an empty list, nor one that isn't an entry itself.
+    for (starts, ends, right) in [
+        (0b0_0010u8, [3u32, 3, 3, 3, 3], true), (0b0_0001, [3, 3, 3, 3, 3], false), (0b0_0010, [0, 3, 3, 3, 3], false),
+        (0b0_0010, [1, 3, 3, 3, 3], false), (0b0_0010, [2, 3, 3, 3, 3], true), (0b0_0010, [3, 1, 3, 3, 3], false),
+        (0b0_0010, [3, 2, 0, 1, 0], true), (0b1_0000, [3, 2, 0, 3, 2], true), (0b1_0000, [3, 2, 0, 0, 2], false),
+    ] {
+        let bits = ends.iter().enumerate().fold(0u32, |sum, (i, end)| sum | end << (2 * i));
+        let page = [3, starts, 3, bits as u8, (bits >> 8) as u8];
+        let nulls = ends.iter().filter(|end| **end != 3).count();
+        let column = NestedColumn { lists: &[2], max_definition: 3, num_rows: 4, num_values: 5, num_nulls: nulls };
+        let found = raw(&page, 2, 3).nested_levels(column, 5);
+        assert!(found.is_ok() == right);
+        if !right { assert!(matches!(found, Err(NestedError::InvalidLevels))); }
+    }
+    // Required leaves of a required list, and of no list at all.
+    let list = NestedColumn { lists: &[1], max_definition: 1, num_rows: 2, num_values: 3, num_nulls: 1 };
+    let Ok(found) = raw(&[3, 0b010, 3, 0b011, 5, 0, 0, 0, 6, 0, 0, 0], 2, 2).nested_i32(list, 3) else { panic!(); };
+    assert!(found.values == vec![Some(5), Some(6), None]);
+    let plain = NestedColumn { lists: &[], max_definition: 0, num_rows: 2, num_values: 2, num_nulls: 0 };
+    let Ok(found) = raw(&[5, 0, 0, 0, 6, 0, 0, 0], 0, 0).nested_i32(plain, 3) else { panic!(); };
+    assert!(found.values == vec![Some(5), Some(6)] && found.levels.definition == vec![0, 0]);
+    let none = NestedColumn { lists: &[2], max_definition: 3, num_rows: 0, num_values: 0, num_nulls: 0 };
+    assert!(raw(&[], 0, 0).nested_i32(none, 0).is_ok());
+    println!("ok joined lists");
+
+    let ids = [3, 0b010, 3, 0b011, 2, 3, 0b0110, 0];
+    let Ok(found) = raw(&ids, 2, 2).nested_indices(list, 3, 3) else { panic!(); };
+    assert!(found.values == vec![Some(2), Some(1), None]);
+    assert!(matches!(raw(&ids, 2, 2).nested_indices(list, 2, 3), Err(NestedError::InvalidValues)));
+    assert!(matches!(raw(&ids[..4], 2, 2).nested_indices(list, 3, 3), Err(NestedError::InvalidValues)));
+    println!("ok indices");
+}
+
+fn header() {
+    let good = V2Header {
+        uncompressed_page_size: 40, compressed_page_size: 30, num_values: 9, num_nulls: 2, num_rows: 5,
+        definition_levels_byte_length: 8, repetition_levels_byte_length: 4, is_compressed: true,
+    };
+    let Ok(page) = good.check(Some(Format::Zstd)) else { panic!(); };
+    let it = page.descriptor;
+    assert!((it.size, it.compressed_size, it.repetition_size, it.definition_size) == (40, 30, 4, 8));
+    assert!(matches!(it.format, Some(Format::Zstd)) && (page.num_rows, page.num_values, page.num_nulls) == (5, 9, 2));
+    let flat = page.flat(true);
+    assert!(flat.optional && (flat.num_rows, flat.num_values, flat.num_nulls) == (5, 9, 2));
+    for wrong in [i32::MIN, -1] {
+        for header in [
+            V2Header { uncompressed_page_size: wrong, ..good }, V2Header { compressed_page_size: wrong, ..good },
+            V2Header { num_values: wrong, ..good }, V2Header { num_nulls: wrong, ..good }, V2Header { num_rows: wrong, ..good },
+            V2Header { definition_levels_byte_length: wrong, ..good }, V2Header { repetition_levels_byte_length: wrong, ..good },
+        ] { assert!(matches!(header.check(Some(Format::Zstd)), Err(HeaderError::Negative))); }
+    }
+    assert!(matches!(V2Header { num_nulls: 10, ..good }.check(None), Err(HeaderError::Counts)));
+    assert!(matches!(V2Header { num_rows: 10, ..good }.check(None), Err(HeaderError::Counts)));
+    let most = i32::MAX;
+    for header in [
+        V2Header { compressed_page_size: 11, ..good }, V2Header { uncompressed_page_size: 11, ..good },
+        V2Header { definition_levels_byte_length: most, repetition_levels_byte_length: most, uncompressed_page_size: most, compressed_page_size: most, ..good },
+    ] { assert!(matches!(header.check(Some(Format::Snappy)), Err(HeaderError::LevelSizes))); }
+    assert!(matches!(good.check(None), Err(HeaderError::PageSizes)));
+    assert!(matches!(V2Header { is_compressed: false, ..good }.check(Some(Format::Gzip)), Err(HeaderError::PageSizes)));
+    let Ok(V2Page { descriptor, .. }) = (V2Header { is_compressed: false, compressed_page_size: 40, ..good }).check(Some(Format::Gzip)) else { panic!(); };
+    assert!(descriptor.format.is_none());
+
+    // No value bytes at all under a codec, as some writers leave them.
+    for format in [Format::Gzip, Format::Snappy, Format::Lz4Block, Format::Zstd] {
+        let page = pages::V2Descriptor { format: Some(format), compressed_size: 2, size: 2, repetition_size: 0, definition_size: 2 };
+        let Ok(body) = Reader::new(&[8, 0], 9, 9).read_v2(page) else { panic!(); };
+        assert!(body.values().is_empty());
+        let more = pages::V2Descriptor { size: 3, ..page };
+        assert!(matches!(Reader::new(&[8, 0], 9, 9).read_v2(more), Err(ReadError::Decode(Error::InvalidPage(0)))));
+    }
+    println!("ok headers");
+}
+
+fn main() {
+    levels();
+    header();
+    whole(one(), None, &[2], &|body, column, limit| {
+        let Ok(it) = body.nested_i32(column, limit) else { panic!(); };
+        (it.levels.repetition.to_vec(), it.levels.definition.to_vec(), shown(&it, &number))
+    });
+    whole(two(), None, &[2, 4], &|body, column, limit| {
+        let Ok(it) = body.nested_i64(column, limit) else { panic!(); };
+        (it.levels.repetition.to_vec(), it.levels.definition.to_vec(), shown(&it, &number))
+    });
+    whole(text(), Some(Format::Zstd), &[2], &|body, column, limit| {
+        let Ok(it) = body.nested_bytes(column, limit) else { panic!(); };
+        (it.levels.repetition.to_vec(), it.levels.definition.to_vec(), shown(&it, &quoted))
+    });
+    whole(ids(), Some(Format::Snappy), &[2, 4], &|body, column, limit| {
+        let words = ["Bergen", "Quito", "Oslo", "Lima", ""];
+        assert!(matches!(body.nested_indices(column, 4, limit), Err(NestedError::InvalidValues)));
+        let Ok(it) = body.nested_indices(column, 5, limit) else { panic!(); };
+        (it.levels.repetition.to_vec(), it.levels.definition.to_vec(), shown(&it, &|id| format!("\"{}\"", words[*id as usize])))
+    });
+    whole(empty(), Some(Format::Zstd), &[2], &|body, column, limit| {
+        let Ok(it) = body.nested_i32(column, limit) else { panic!(); };
+        (it.levels.repetition.to_vec(), it.levels.definition.to_vec(), shown(&it, &number))
+    });
+    println!("ok lists from PyArrow");
+}
+
+// Pages from PyArrow 27.0.0, without their Thrift headers.
+
+fn one() -> (Vec<(V2Header, Vec<u8>)>, &'static str) {
+    let pages = vec![
+        (V2Header {
+            uncompressed_page_size: 163, compressed_page_size: 163, num_values: 55, num_nulls: 20, num_rows: 30,
+            definition_levels_byte_length: 15, repetition_levels_byte_length: 8, is_compressed: false,
+        }, vec![
+            15, 6, 60, 3, 102, 60, 107, 30, 15, 127, 84, 187, 223, 78, 227, 254, 254, 252, 255, 255, 110,
+            255, 15, 255, 255, 255, 127, 58, 0, 0, 0, 90, 0, 0, 0, 0, 0, 0, 128, 47, 0, 0, 0, 247, 255, 255,
+            255, 12, 0, 0, 0, 255, 255, 255, 127, 0, 0, 0, 128, 255, 255, 255, 127, 31, 0, 0, 0, 255, 255,
+            255, 127, 42, 0, 0, 0, 65, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 128, 0, 0, 0, 128, 28, 0, 0, 0, 2, 0,
+            0, 0, 0, 0, 0, 128, 0, 0, 0, 128, 60, 0, 0, 0, 93, 0, 0, 0, 52, 0, 0, 0, 255, 255, 255, 127, 42,
+            0, 0, 0, 0, 0, 0, 128, 9, 0, 0, 0, 98, 0, 0, 0, 0, 0, 0, 128, 0, 0, 0, 128, 255, 255, 255, 127,
+            0, 0, 0, 128, 255, 255, 255, 127, 42, 0, 0, 0,
+        ]),
+    ];
+    (pages, r#"[[2147483647, 58, 90], [], null, [], [], [], [-2147483648], [null, 47, null, -9, 12], [], [2147483647, null, -2147483648], null, [], [2147483647], null, [null], [31], [null, 2147483647, 42], [65], [null, 16, -2147483648], [-2147483648], null, [28, 2, -2147483648, -2147483648, 60], [93], [52, 2147483647, 42], [-2147483648, 9], [null, 98, null], [], [-2147483648, -2147483648, 2147483647, -2147483648, 2147483647], [42], null]"#)
+}
+
+fn two() -> (Vec<(V2Header, Vec<u8>)>, &'static str) {
+    let pages = vec![
+        (V2Header {
+            uncompressed_page_size: 195, compressed_page_size: 195, num_values: 34, num_nulls: 13, num_rows: 14,
+            definition_levels_byte_length: 16, repetition_levels_byte_length: 11, is_compressed: false,
+        }, vec![
+            11, 104, 138, 144, 166, 0, 130, 66, 164, 4, 0, 11, 101, 219, 182, 105, 217, 182, 193, 88, 176,
+            109, 39, 178, 45, 0, 0, 60, 18, 40, 222, 65, 139, 166, 214, 46, 27, 185, 128, 88, 224, 127, 220,
+            35, 95, 101, 150, 233, 28, 253, 41, 190, 12, 15, 87, 149, 57, 82, 38, 144, 81, 18, 198, 187, 94,
+            45, 192, 216, 54, 49, 204, 142, 54, 72, 219, 54, 44, 4, 212, 8, 109, 145, 232, 12, 180, 238, 250,
+            240, 73, 138, 170, 148, 94, 189, 171, 49, 113, 248, 58, 198, 242, 185, 239, 201, 6, 185, 235,
+            141, 60, 18, 7, 79, 196, 18, 178, 181, 43, 195, 159, 119, 18, 110, 38, 214, 211, 185, 120, 106,
+            140, 209, 122, 145, 216, 207, 183, 252, 244, 54, 103, 166, 147, 182, 95, 5, 255, 224, 118, 125,
+            102, 39, 77, 138, 59, 70, 152, 102, 168, 138, 209, 13, 157, 16, 161, 156, 111, 34, 40, 136, 94,
+            143, 24, 30, 167, 123, 157, 123, 170, 23, 10, 147, 33, 80, 126, 150, 99, 159, 202, 231, 244, 222,
+            218, 85, 87, 235, 105,
+        ]),
+        (V2Header {
+            uncompressed_page_size: 187, compressed_page_size: 187, num_values: 34, num_nulls: 14, num_rows: 14,
+            definition_levels_byte_length: 16, repetition_levels_byte_length: 11, is_compressed: false,
+        }, vec![
+            11, 0, 148, 20, 22, 162, 160, 69, 70, 1, 0, 11, 37, 214, 182, 83, 219, 150, 101, 155, 146, 219,
+            218, 182, 5, 0, 0, 68, 170, 93, 106, 253, 45, 9, 133, 161, 72, 106, 121, 166, 18, 43, 72, 244,
+            91, 177, 184, 4, 166, 35, 125, 255, 230, 30, 229, 140, 250, 64, 158, 144, 75, 208, 6, 206, 197,
+            222, 246, 177, 239, 171, 139, 159, 32, 241, 176, 199, 232, 88, 215, 81, 94, 174, 226, 128, 53,
+            22, 218, 18, 83, 56, 56, 81, 76, 205, 110, 248, 84, 5, 21, 94, 243, 134, 36, 95, 228, 90, 170,
+            143, 162, 211, 207, 91, 10, 110, 140, 157, 222, 66, 85, 143, 56, 252, 56, 245, 201, 151, 124, 43,
+            63, 132, 140, 221, 231, 1, 235, 12, 212, 30, 240, 184, 25, 172, 159, 182, 163, 99, 162, 232, 47,
+            76, 125, 125, 25, 85, 253, 95, 50, 99, 35, 81, 2, 130, 50, 129, 160, 120, 56, 36, 35, 100, 195,
+            51, 118, 63, 34, 58, 250, 218, 78, 147, 243, 200, 4, 31, 251, 174, 39,
+        ]),
+        (V2Header {
+            uncompressed_page_size: 81, compressed_page_size: 81, num_values: 22, num_nulls: 14, num_rows: 12,
+            definition_levels_byte_length: 10, repetition_levels_byte_length: 7, is_compressed: false,
+        }, vec![
+            7, 16, 80, 160, 69, 160, 0, 7, 89, 151, 169, 42, 185, 118, 108, 155, 0, 72, 9, 154, 185, 128,
+            107, 118, 226, 245, 51, 31, 157, 39, 48, 144, 52, 92, 151, 55, 46, 8, 35, 64, 229, 11, 115, 56,
+            89, 198, 207, 28, 128, 82, 29, 137, 25, 199, 210, 12, 177, 250, 244, 51, 60, 2, 184, 124, 136,
+            132, 167, 19, 15, 146, 10, 14, 48, 88, 27, 39, 171, 188, 174, 4, 211,
+        ]),
+    ];
+    (pages, r#"[[[-2979540988442701252, null, -2558079392601793746], [3025606314239024931, 2761332835105049790, -4598915483900423792]], [[-2645804794141133096, -1688448500603016138]], [], [[-6158028241124805620], [4249270706572713620, null, -1461129139724881210], [-5615209941677491059, 2769171125870209973, 8850009131679601622]], [], null, [[]], [[null, 7437401200901740689]], null, [[null, 8566126889804403622, -7474221066388806019]], [[-6840795151300122522]], [[1769737117461802908], []], [null, [null, null, 727237312743450398]], [[-3846246058735689325], [7632290019765318887]], [[-8860500225440241084]], [[null]], null, [[]], [[5200270700940249249], [9017233418134576116], [-7043354334161082625, -657871006881264752]], [[], null, [-5696736184031776847]], [[-2112647469591893817, 4051079205253166464], [1514710275667610705], [-6171369242071993506]], [[null, -8327707271516413297]], [[null, 4106219148516974237, -8321456755467367947]], [], [[-1144244103358060579, null, null], [], []], [[], [-6745367812112639560, -192219382329626648], [3639473996378092127]], [[-4367327100169314175], [5682129007470933555], [2859498924069680019]], null, [], [[], [-2128395573272114872]], [[]], [], [[], null, [3787580233316512757]], [null], [[-1927502122472466596, null, null], [], [-9215262286699531509]], [[-5688940476707037870], []], [[null]], [[-8611806067699747590, 3462716785928939396, -3241273706451362984]], [], []]"#)
+}
+
+fn text() -> (Vec<(V2Header, Vec<u8>)>, &'static str) {
+    let pages = vec![
+        (V2Header {
+            uncompressed_page_size: 693, compressed_page_size: 229, num_values: 128, num_nulls: 43, num_rows: 60,
+            definition_levels_byte_length: 34, repetition_levels_byte_length: 17, is_compressed: true,
+        }, vec![
+            33, 132, 193, 7, 125, 62, 242, 249, 24, 124, 124, 248, 240, 125, 131, 134, 47, 25, 124, 250, 131,
+            252, 126, 220, 251, 127, 255, 207, 219, 191, 251, 174, 183, 79, 251, 255, 253, 62, 247, 255, 247,
+            235, 20, 3, 7, 20, 255, 87, 255, 251, 3, 40, 181, 47, 253, 96, 130, 1, 69, 5, 0, 68, 3, 0, 0, 0,
+            0, 4, 0, 0, 0, 76, 105, 109, 97, 0, 0, 0, 0, 5, 0, 0, 0, 81, 117, 105, 116, 111, 79, 115, 108,
+            111, 79, 115, 108, 111, 76, 105, 109, 97, 6, 0, 0, 0, 66, 101, 114, 103, 101, 110, 0, 0, 0, 0, 0,
+            50, 32, 80, 2, 81, 234, 212, 3, 57, 74, 88, 15, 246, 30, 4, 67, 70, 2, 35, 3, 32, 123, 161, 249,
+            4, 188, 115, 128, 157, 0, 185, 97, 186, 128, 243, 30, 68, 155, 142, 55, 200, 127, 96, 2, 143, 9,
+            120, 81, 64, 39, 2, 80, 42, 32, 54, 2, 208, 28, 85, 162, 62, 129, 234, 10, 208, 111, 194, 244,
+            65, 96, 15, 130, 123, 97, 25, 38, 35, 16, 148, 65, 50, 26, 207, 8, 96, 192, 162, 101, 15, 214,
+            131, 183, 23, 104, 0, 22, 13, 3, 129, 131, 192, 129, 20, 19, 16, 45, 8, 108, 194, 244, 64, 248,
+            190, 49,
+        ]),
+    ];
+    (pages, r#"[null, ["", "Lima"], [], [null], [null], ["", "Quito", "Lima"], null, null, [null], null, ["Lima", "", "Quito", null, "Oslo", "Quito"], [], null, [""], [], ["Oslo", ""], [null, "Oslo", "Oslo", "Quito", "Quito", "Quito"], [], ["Quito", "Oslo", "Oslo", "", "Lima", "Lima"], null, [""], ["Lima", null], [], ["Lima", "", "Lima", "Bergen", null, "Oslo"], [null], ["", "Lima", null, "Bergen", null, null], ["Lima"], [], ["", null, "Lima"], ["Bergen"], null, [], ["Oslo"], [null, "Lima", "Oslo", "Oslo", "Quito", ""], ["Quito"], [], ["Oslo", "Quito", "", null, "", ""], null, ["Lima"], [], ["Bergen", "Oslo", "Oslo", "", "Quito", "Oslo"], [""], [], ["Oslo"], ["Quito", "Bergen", null, null, "", "Bergen"], ["Lima", "Bergen", "Quito", "Bergen", "Quito", "Bergen"], ["", "Quito", "Bergen"], null, [], [], null, ["Quito", ""], ["", "Lima", "Bergen"], [], [], [], ["Quito", "Quito", "Bergen", "Bergen", "Lima", null], ["Lima", ""], ["Bergen"], null]"#)
+}
+
+fn ids() -> (Vec<(V2Header, Vec<u8>)>, &'static str) {
+    let pages = vec![
+        (V2Header {
+            uncompressed_page_size: 79, compressed_page_size: 79, num_values: 93, num_nulls: 57, num_rows: 40,
+            definition_levels_byte_length: 37, repetition_levels_byte_length: 25, is_compressed: false,
+        }, vec![
+            25, 160, 21, 144, 66, 22, 168, 16, 64, 129, 90, 138, 26, 64, 106, 70, 5, 0, 21, 2, 164, 5, 81,
+            132, 0, 25, 97, 91, 18, 96, 219, 180, 157, 214, 182, 157, 132, 77, 21, 217, 142, 109, 219, 14,
+            67, 75, 182, 45, 183, 37, 89, 182, 173, 13, 210, 178, 93, 52, 105, 92, 9, 0, 3, 11, 136, 70, 41,
+            20, 72, 138, 100, 40, 106, 0, 152, 76, 91, 2, 0,
+        ]),
+    ];
+    (pages, r#"[[], [[null, "Bergen", "Quito"], ["Oslo"], [null], [null]], null, null, [[null], ["Lima", "", "Oslo"]], [], [["Oslo"], ["Quito", ""], [], null], [[]], [["Oslo", "Bergen", "", ""]], [[""]], [[], null], [null], null, [[]], [[], null, ["Oslo"]], [null], [[null, null, "", ""], [], [null, "", "Quito"]], [["", "Oslo", "", "Oslo"], []], null, [[]], null, [["Lima"], ["Bergen", null, null, "Bergen"], ["Bergen", ""], ["Quito"]], [[null], [], [], []], [], [], [], [[]], [], [[], [], [], []], [["Quito", "Lima"]], [], null, [], [["Oslo"], ["Lima", null, "Lima"], ["Quito"], []], [], [null, []], [null, null, []], [[null], []], [["Quito", null]], null]"#)
+}
+
+fn empty() -> (Vec<(V2Header, Vec<u8>)>, &'static str) {
+    let pages = vec![
+        (V2Header {
+            uncompressed_page_size: 5, compressed_page_size: 5, num_values: 6, num_nulls: 6, num_rows: 5,
+            definition_levels_byte_length: 3, repetition_levels_byte_length: 2, is_compressed: false,
+        }, vec![
+            3, 32, 3, 36, 10,
+        ]),
+    ];
+    (pages, r#"[null, [], [null], null, [null, null]]"#)
+}

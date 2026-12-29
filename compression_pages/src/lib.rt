@@ -6,6 +6,9 @@
 
 use compression_codecs::{gzip, hybrid, snappy};
 
+mod nested;
+pub use nested::{HeaderError, Nested, NestedLevels, NestedColumn, NestedError, V2Header, V2Page};
+
 ghost { from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
 ghost { from RattleGenerated.Prelude use Some, Ok, Err };
 ghost { from native.List use drop, length };
@@ -784,6 +787,8 @@ impl<'a> Reader<'a> {
                 if data.len() != expected { return Err(invalid); }
                 Values::Raw(data)
             }
+            // Some writers leave out the frame of no bytes at all.
+            Some(_) if data.is_empty() && expected == 0 => Values::Raw(data),
             Some(format) => {
                 let Some(bytes) = read(format, data, expected) else { return Err(invalid); };
                 Values::Decoded(bytes)

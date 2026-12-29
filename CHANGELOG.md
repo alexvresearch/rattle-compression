@@ -8,6 +8,9 @@
   reading the whole frame, and proved to give the same.
 - [Read LZ4 frames in pieces](API.md#lz4-in-pieces), with linked blocks and content checksums. It is as
   fast as reading the whole frame, and proved to give the same.
+- Read [Parquet columns inside lists](docs/parquet.md#columns-inside-lists) of any depth, with
+  rows, nulls and lists checked, and [check the numbers of a page header](docs/parquet.md#check-a-page-header).
+- Accept compressed Parquet V2 pages that leave out the empty frame when there are no values.
 - [Zstandard dictionaries](API.md#zstandard-dictionaries-unreleased-on-main), trained or plain content,
   for reading and writing whole frames and for reading in pieces. Every frame is proved to read back.
 - [Write Zstandard frames in pieces](API.md#zstandard-frames-in-pieces), with a flush and an optional

@@ -1,15 +1,15 @@
 from Prim.Native.Nat use log2, min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use of_little_endian
 from Rattle.core.specs.Numbers.Int use signed
-from RattleIntegers.Integer use ℤ
+from RattleIntegers.Integer use ℤ, negsuc, pos
 from RattleGenerated.Prelude use Err, Ok, Result
 from RattleOwnership.References use RefValue
 from Rattle.compression_codecs.specs use byte_in, gzip_out, hybrid_out, snappy_out
 from Rattle.compression_lz4.specs use block_read, frame_out, on_some
-from Rattle.compression_pages.types use BufferError, PageBuffer, Decoder, Descriptor, Encoder, Error, FlatColumn, Format, LevelError, Page, PlainError, ReadError, Reader, V2Descriptor, V2Payload, Values
+from Rattle.compression_pages.types use BufferError, PageBuffer, Decoder, Descriptor, Encoder, Error, FlatColumn, Format, LevelError, Page, PlainError, ReadError, Reader, V2Descriptor, V2Payload, Values, nested-HeaderError as HeaderError, nested-Nested as Nested, nested-NestedColumn as NestedColumn, nested-NestedError as NestedError, nested-NestedLevels as NestedLevels, nested-V2Header as V2Header, nested-V2Page as V2Page
 from Rattle.compression_zstd.specs use decoded
 from native.Bool use eqb, leb, ltb
-from native.List use drop, length, replicate, take
+from native.List use drop, get_or, length, replicate, take
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
@@ -90,7 +90,8 @@ values (Values.Decoded bytes) = bytes
 
 abbrev pub unpack : Option Format → List ℕ → ℕ → Option (List ℕ)
 unpack none input size = cond (eqb (length input) size) (some input) none
-unpack (some format) input size = read format input size
+-- Some writers leave out the frame of no bytes at all.
+unpack (some format) input size = cond (eqb (length input) 0 && eqb size 0) (some []) (read format input size)
 
 -- Arithmetic here is unbounded. The combined prefix must fit both totals.
 abbrev pub v2_values : V2Descriptor → List ℕ → Option (List ℕ)
@@ -308,6 +309,116 @@ flat_indices body c entries limit = cond (ltb limit c.num_rows) (Err PlainError.
         ]
       ])
     (Err PlainError.InvalidCount))
+
+-- ---- Columns inside lists
+
+-- The lists' levels rise from at least 1 to at most the maximum.
+abbrev pub rising : ℕ → List ℕ → ℕ → Bool
+rising before [] most = leb before most
+rising before (level ∷ rest) most = cond (leb level before) false (rising level rest most)
+
+abbrev pub schema_ok : NestedColumn → Bool
+schema_ok c = leb (length c.lists.now) c.max_definition && rising 0 c.lists.now c.max_definition
+
+abbrev pub nested_counts : NestedColumn → Bool
+nested_counts c = ltb c.num_values (2 ^ 31) && leb c.num_rows c.num_values && leb c.num_nulls c.num_values
+
+-- A repetition level of r goes on with list r. That list has an entry in
+-- the pair before it and in this one.
+abbrev pub goes_on : List ℕ → ℕ → ℕ → ℕ → Bool
+goes_on lists before start end = eqb start 0
+  || (leb start (length lists) && leb (get_or lists (start - 1) 0) before && leb (get_or lists (start - 1) 0) end)
+
+abbrev pub joined : List ℕ → ℕ → List ℕ → List ℕ → Bool
+joined _ _ [] _ = true
+joined _ _ (_ ∷ _) [] = true
+joined lists before (start ∷ starts) (end ∷ ends) = cond (goes_on lists before start end) (joined lists end starts ends) false
+
+abbrev pub full : ℕ → List ℕ → List ℕ
+full _ [] = []
+full most (level ∷ rest) = cond (eqb level most) 1 0 ∷ full most rest
+
+-- Repetition level zero starts a row. The highest definition level has a value.
+abbrev pub levels_ok : NestedColumn → List ℕ → List ℕ → Bool
+levels_ok c repetition definition = eqb (present repetition) (c.num_values - c.num_rows)
+  && eqb (present (full c.max_definition definition)) (c.num_values - c.num_nulls)
+  && joined c.lists.now 0 repetition definition
+
+abbrev pub Pairs : Type 0
+Pairs = NestedLevels × List ℕ
+
+abbrev pub paired : V2Payload → NestedColumn → Option Pairs
+paired body c =
+  on_some (level_stream body.repetition.now (length c.lists.now) c.num_values) (λ repetition.
+  on_some (level_stream body.definition.now c.max_definition c.num_values) (λ definition.
+  cond (levels_ok c repetition definition)
+    (some (record { repetition = repetition; definition = definition }, full c.max_definition definition)) none))
+
+abbrev pub opened : V2Payload → NestedColumn → ℕ → Result Pairs NestedError
+opened body c limit = cond (ltb limit c.num_values) (Err NestedError.Limit)
+  (cond (schema_ok c)
+    (cond (nested_counts c)
+      (elim (paired body c) [ none ↦ Err NestedError.InvalidLevels | some it ↦ Ok it ])
+      (Err NestedError.InvalidCount))
+    (Err NestedError.InvalidSchema))
+
+abbrev pub nested_levels : V2Payload → NestedColumn → ℕ → Result NestedLevels NestedError
+nested_levels body c limit = elim (opened body c limit) [ Err error ↦ Err error | Ok it ↦ Ok it.0 ]
+
+-- Whatever the values are, one place for each pair of levels.
+abbrev pub beside : {A : Type 0} → NestedLevels → Option (List (Option A)) → Result (Nested A) NestedError
+beside levels none = Err NestedError.InvalidValues
+beside levels (some values) = Ok (record { levels = levels; values = values })
+
+abbrev pub nested_int : (width : ℕ) → V2Payload → NestedColumn → ℕ → Result (Nested ℤ) NestedError
+nested_int width body c limit = elim (opened body c limit) [
+    Err error ↦ Err error
+  | Ok it ↦ beside it.0 (cond (eqb (length (values body.values)) (width * (c.num_values - c.num_nulls)))
+      (some (optional_int width it.1 (values body.values) [])) none)
+  ]
+
+abbrev pub nested_bytes : V2Payload → NestedColumn → ℕ → Result (Nested Bytes) NestedError
+nested_bytes body c limit = elim (opened body c limit) [
+    Err error ↦ Err error
+  | Ok it ↦ beside it.0 (byte_rows c.num_values it.1 (values body.values) [])
+  ]
+
+abbrev pub nested_indices : V2Payload → NestedColumn → ℕ → ℕ → Result (Nested ℕ) NestedError
+nested_indices body c entries limit = elim (opened body c limit) [
+    Err error ↦ Err error
+  | Ok it ↦ beside it.0 (on_some (index_stream (values body.values) (c.num_values - c.num_nulls))
+      (λ ids. index_rows entries c.num_values it.1 ids []))
+  ]
+
+-- ---- The header
+
+abbrev pub extent : ℤ → Option ℕ
+extent (pos n) = some n
+extent (negsuc _) = none
+
+abbrev pub header_format : V2Header → Option Format → Option Format
+header_format h codec = cond h.is_compressed codec none
+
+abbrev pub raw_differs : Option Format → ℕ → ℕ → Bool
+raw_differs none size wire = cond (eqb size wire) false true
+raw_differs (some _) _ _ = false
+
+abbrev pub page_of : Option Format → (size wire count nulls rows definition repetition : ℕ) → Result V2Page HeaderError
+page_of format size wire count nulls rows definition repetition =
+  cond (ltb count nulls || ltb count rows) (Err HeaderError.Counts)
+    (cond (ltb size (repetition + definition) || ltb wire (repetition + definition)) (Err HeaderError.LevelSizes)
+      (cond (raw_differs format size wire) (Err HeaderError.PageSizes)
+        (Ok (record {
+          descriptor = record { format = format; compressed_size = wire; size = size; repetition_size = repetition; definition_size = definition };
+          num_rows = rows; num_values = count; num_nulls = nulls }))))
+
+abbrev pub header_page : V2Header → Option Format → Result V2Page HeaderError
+header_page h codec = elim
+  (on_some (extent h.uncompressed_page_size) (λ size. on_some (extent h.compressed_page_size) (λ wire.
+   on_some (extent h.num_values) (λ count. on_some (extent h.num_nulls) (λ nulls. on_some (extent h.num_rows) (λ rows.
+   on_some (extent h.definition_levels_byte_length) (λ definition. on_some (extent h.repetition_levels_byte_length) (λ repetition.
+     some (page_of (header_format h codec) size wire count nulls rows definition repetition)))))))))
+  [ none ↦ Err HeaderError.Negative | some it ↦ it ]
 
 -- Snappy stores a 32-bit length.
 abbrev pub max_size : Format → ℕ

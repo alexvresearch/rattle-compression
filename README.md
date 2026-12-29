@@ -81,7 +81,7 @@ zstd     7202 bytes
 | [pages.rt](examples/pages.rt) | Try again after a page with a wrong size |
 | [chunk.rt](examples/chunk.rt) | Count warm hours in two pages that lie in one buffer |
 | [column.rt](examples/column.rt) | A column with missing values |
-| [parquet_v2.rt](examples/parquet_v2.rt), [parquet_binary.rt](examples/parquet_binary.rt), [parquet_lists.rt](examples/parquet_lists.rt) | Numbers, attachments and lists from Parquet pages |
+| [parquet_v2.rt](examples/parquet_v2.rt), [parquet_binary.rt](examples/parquet_binary.rt), [parquet_lists.rt](examples/parquet_lists.rt), [parquet_nested.rt](examples/parquet_nested.rt) | Numbers, attachments and lists from Parquet pages |
 
 Run one with `./run examples/pipeline.rt`.
 
