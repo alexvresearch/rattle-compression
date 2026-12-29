@@ -190,13 +190,19 @@ crc-small poly crc (byte ∷ rest) small fits valid =
     (bit_xor-lt-two-pow 32 (crc / 256) (crc_bits poly 8 (bit_xor (crc % 256) byte)) (omega fits) high)
     (λ i. valid (suc i))
 
-resume-crc : (poly previous : ℕ) (bytes prefix : List ℕ) → poly < 2 ^ 32 → ByteList prefix
+pub resume-crc : (poly previous : ℕ) (bytes prefix : List ℕ) → poly < 2 ^ 32 → ByteList prefix
   → previous ≡ 4294967295 - crc_from poly 4294967295 prefix
   → crc_update poly previous bytes ≡ 4294967295 - crc_from poly 4294967295 (prefix ++ bytes)
 resume-crc poly previous bytes prefix small valid is =
   let fits = crc-small poly 4294967295 prefix small omega valid in
   let raw : 4294967295 - previous ≡ crc_from poly 4294967295 prefix = omega only (fits, is) in
   ap (λ n. 4294967295 - n) (ap (λ n. crc_from poly n bytes) raw ∙ sym (crc-joined poly 4294967295 prefix bytes))
+
+pub crc-more : (sum : ℕ) (x y : List ℕ) → ByteList x → crc_update 3988292384 (crc_update 3988292384 sum x) y ≡ crc_update 3988292384 sum (x ++ y)
+crc-more sum x y valid =
+  let fits = crc-small 3988292384 (4294967295 - sum) x omega omega valid in
+  let raw : 4294967295 - (4294967295 - crc_from 3988292384 (4294967295 - sum) x) ≡ crc_from 3988292384 (4294967295 - sum) x = omega only fits in
+  ap (λ n. 4294967295 - n) (ap (λ n. crc_from 3988292384 n y) raw ∙ sym (crc-joined 3988292384 (4294967295 - sum) x y))
 
 pub crc-crc32-returns : needs.crc-crc32-returns-goal {𝓁}
 crc-crc32-returns known = known.crc32_update.ensures.value.0

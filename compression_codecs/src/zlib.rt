@@ -3,17 +3,19 @@
 use crate::adler::adler32;
 use crate::cursor::Cursor;
 use crate::deflate::packed;
+use crate::flow::{Flow, Progress};
 use crate::raw::{joined, room, unpack};
+use crate::sealed::Sealed;
 
-ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌, ◌%◌, ◌/◌ };
+ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌, ◌-◌, ◌%◌, ◌/◌ };
 ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from std.Bool use cond };
 ghost { from native.List use length };
-ghost { from std.List use [] };
+ghost { from std.List use List, [], ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// Four bytes, the highest first.
-fn big(cursor: &mut Cursor<'_>) -> Option<u32>
+pub(crate) fn big(cursor: &mut Cursor<'_>) -> Option<u32>
     ensures { elim result [ Some it ↦ Some (it, cursor.new.rest.now) | None ↦ None ] ≡ specs.big_in cursor.old.rest.now }
     ensures shorter { (it : _) → result ≡ Some it → length cursor.new.rest.now < length cursor.old.rest.now }
 {
@@ -140,4 +142,85 @@ pub fn encode_with(dictionary: &[u8], input: &[u8], level: u32) -> Vec<u8>
     let mut out = packed(&joined(dictionary, input), dictionary.len(), out, level);
     put(&mut out, adler32(input));
     out
+}
+
+/// What the bytes of a header say.
+#[derive(Drop)]
+enum Start {
+    /// It isn't complete.
+    Wait,
+    Bad,
+    /// Whether the stream asks for the dictionary.
+    Right(bool),
+}
+
+fn ready(dictionary: &[u8], held: &[u8]) -> Start
+    ensures { specs.IsStart result dictionary.now held.now }
+{
+    if held.len() < 2 { return Start::Wait; }
+    let asks = held[1] / 32 % 2 == 1;
+    if held[0] % 16 == 8 && held[0] < 128 && asks && held.len() < 6 { return Start::Wait; }
+    let mut cursor = Cursor { rest: held };
+    if start(dictionary, &mut cursor).is_none() { return Start::Bad; }
+    Start::Right(asks)
+}
+
+/// Reads one zlib stream in pieces, which can end anywhere.
+#[derive(Drop)]
+pub struct Reader {
+    dictionary: Vec<u8>,
+    limit: usize,
+    /// The part of the header that is here, which is at most six bytes.
+    held: Vec<u8>,
+    /// Whether the header is read.
+    begun: bool,
+    sealed: Sealed,
+}
+
+impl Reader {
+    /// The output can have at most `limit` bytes in all.
+    pub fn new(limit: usize) -> Reader
+        ensures { (more : List _) → specs.zlib_to_come result more ≡ specs.zlib_step [] limit more }
+    {
+        Reader { dictionary: Vec::new(), limit, held: Vec::new(), begun: false, sealed: Sealed::broken() }
+    }
+
+    /// The same for a stream that can ask for this dictionary.
+    pub fn with(dictionary: &[u8], limit: usize) -> Reader
+        ensures { (more : List _) → specs.zlib_to_come result more ≡ specs.zlib_pieces dictionary.now limit more }
+    {
+        Reader { dictionary: dictionary.to_vec(), limit, held: Vec::new(), begun: false, sealed: Sealed::broken() }
+    }
+
+    /// Take the next piece of input, and add at most `room` bytes to the
+    /// output. `Done` means that the checksum is right too.
+    pub fn read(&mut self, input: &[u8], output: &mut Vec<u8>, room: usize) -> Progress
+        ensures same { specs.Reads (specs.zlib_to_come self.old) (specs.zlib_to_come self.new) input.now output.old output.new room }
+        ensures tells { specs.Reports result (specs.zlib_to_come self.new) (specs.zlib_rest self.new) (length output.new - length output.old) room }
+    {
+        if self.begun { return self.sealed.read(input, output, room); }
+        self.held.extend_from_slice(input);
+        match ready(&self.dictionary, &self.held) {
+            Start::Wait => Progress::Input,
+            Start::Bad => {
+                self.begun = true;
+                self.sealed = Sealed::broken();
+                Progress::Failed
+            }
+            Start::Right(asks) => {
+                self.begun = true;
+                let from = if asks { 6 } else { 2 };
+                let dictionary: &[u8] = if asks { &self.dictionary } else { &[] };
+                self.sealed = Sealed::new(Flow::new(dictionary, self.limit), false);
+                self.sealed.read(&self.held[from..], output, room)
+            }
+        }
+    }
+
+    /// The input after the end of the stream, once `read` says `Done`.
+    pub fn rest(&self) -> &[u8]
+        ensures { result.now ≡ specs.zlib_rest self.now }
+    {
+        self.sealed.rest()
+    }
 }

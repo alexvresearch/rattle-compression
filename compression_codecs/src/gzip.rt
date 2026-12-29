@@ -2,9 +2,12 @@ use crate::bits::Bits;
 use crate::crc::crc32;
 use crate::cursor::Cursor;
 use crate::deflate::packed;
+use crate::flow::{Flow, Progress};
+use crate::heading::{Header, Next};
 use crate::inflate::inflate;
+use crate::sealed::Sealed;
 
-ghost { from Prim.Native.Nat use ◌≤◌, ◌+◌, ◌<◌ };
+ghost { from Prim.Native.Nat use ◌≤◌, ◌+◌, ◌-◌, ◌<◌ };
 ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from native.List use length };
 ghost { from std.List use List, [], ◌++◌ };
@@ -181,4 +184,54 @@ pub fn encode(input: &[u8]) -> Vec<u8>
     ensures { specs.gzip_out (length input.now) result ≡ Some input.now }
 {
     encode_at(input, 6)
+}
+
+/// Reads one GZIP member in pieces, which can end anywhere. The bytes after it
+/// can be another member.
+#[derive(Drop)]
+pub struct Reader {
+    header: Header,
+    limit: usize,
+    /// Whether the header is read.
+    begun: bool,
+    sealed: Sealed,
+}
+
+impl Reader {
+    /// The output can have at most `limit` bytes in all.
+    pub fn new(limit: usize) -> Reader
+        ensures { (more : List _) → specs.ByteList more → specs.gzip_to_come result more ≡ specs.member_step limit [] more }
+    {
+        Reader { header: Header::new(), limit, begun: false, sealed: Sealed::broken() }
+    }
+
+    /// Take the next piece of input, and add at most `room` bytes to the
+    /// output. `Done` means that the checksum and the size are right too.
+    pub fn read(&mut self, input: &[u8], output: &mut Vec<u8>, room: usize) -> Progress
+        ensures same { specs.Reads (specs.gzip_to_come self.old) (specs.gzip_to_come self.new) input.now output.old output.new room }
+        ensures tells { specs.Reports result (specs.gzip_to_come self.new) (specs.gzip_rest self.new) (length output.new - length output.old) room }
+    {
+        if self.begun { return self.sealed.read(input, output, room); }
+        let (next, rest) = self.header.read(input);
+        match next {
+            Next::More => Progress::Input,
+            Next::Bad => {
+                self.begun = true;
+                self.sealed = Sealed::broken();
+                Progress::Failed
+            }
+            Next::Go => {
+                self.begun = true;
+                self.sealed = Sealed::new(Flow::new(&[], self.limit), true);
+                self.sealed.read(rest, output, room)
+            }
+        }
+    }
+
+    /// The input after the member, once `read` says `Done`.
+    pub fn rest(&self) -> &[u8]
+        ensures { result.now ≡ specs.gzip_rest self.now }
+    {
+        self.sealed.rest()
+    }
 }

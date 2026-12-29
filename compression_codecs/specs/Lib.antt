@@ -6,6 +6,7 @@ pub mod Frames
 pub mod Hybrid
 pub mod Keys
 pub mod Flow
+pub mod Sealed
 
 pub from Rattle.compression_codecs.specs.Snappy use *
 unfoldable pub from Rattle.compression_codecs.specs.Snappy use Older
@@ -16,3 +17,4 @@ pub from Rattle.compression_codecs.specs.Frames use *
 pub from Rattle.compression_codecs.specs.Hybrid use *
 pub from Rattle.compression_codecs.specs.Keys use *
 pub from Rattle.compression_codecs.specs.Flow use *
+pub from Rattle.compression_codecs.specs.Sealed use *

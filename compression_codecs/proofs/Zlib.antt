@@ -94,6 +94,14 @@ resume-adler previous bytes prefix is =
   let b : previous / 65536 % 65521 ≡ sums.1 = omega only (packed, left, right) in
   ap (λ (it : ℕ × ℕ). it.1 * 65536 + it.0) ((λ i. adler_on (a i) (b i) bytes) ∙ sym (adler-joined 1 0 prefix bytes))
 
+pub adler-more : (sum : ℕ) (x y : List ℕ) → adler_update (adler_update sum x) y ≡ adler_update sum (x ++ y)
+adler-more sum x y =
+  let from = sum % 65536 % 65521 in let above = sum / 65536 % 65521 in let sums = adler_on from above x in
+  let (left, right) = adler-small from above x omega omega in
+  let a : (sums.1 * 65536 + sums.0) % 65536 % 65521 ≡ sums.0 = omega only left in
+  let b : (sums.1 * 65536 + sums.0) / 65536 % 65521 ≡ sums.1 = omega only (left, right) in
+  ap (λ (it : ℕ × ℕ). it.1 * 65536 + it.0) ((λ i. adler_on (a i) (b i) y) ∙ sym (adler-joined from above x y))
+
 pub adler-adler32-returns : needs.adler-adler32-returns-goal {𝓁}
 adler-adler32-returns known = known.adler32_update.ensures.value.0
 

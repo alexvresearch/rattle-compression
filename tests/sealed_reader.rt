@@ -1,0 +1,157 @@
+//! zlib and GZIP read in pieces have to give what reading them whole gives.
+
+use compression::{Progress, gzip, zlib};
+
+#[derive(Drop)]
+struct Dice { seed: u64 }
+
+impl Dice {
+    fn next(&mut self, below: usize) -> usize {
+        self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((self.seed >> 33) as usize) % below
+    }
+}
+
+/// Text with runs, noise and far repeats.
+fn text(dice: &mut Dice, size: usize) -> Vec<u8> {
+    let mut output = Vec::with_capacity(size);
+    while output.len() < size {
+        match dice.next(4) {
+            0 => { let byte = dice.next(256) as u8; for _ in 0..dice.next(300) { output.push(byte); } }
+            1 => { for _ in 0..dice.next(200) { output.push(dice.next(256) as u8); } }
+            2 => { for _ in 0..dice.next(200) { output.push(b'a' + dice.next(5) as u8); } }
+            _ => {
+                if output.len() > 0 {
+                    let far = 1 + dice.next(output.len().min(40000));
+                    for _ in 0..dice.next(400) { let byte = output[output.len() - far]; output.push(byte); }
+                }
+            }
+        }
+    }
+    output.truncate(size);
+    output
+}
+
+/// Read with pieces and rooms of random sizes. None if it fails or wants more.
+fn unzlib(dice: &mut Dice, mut reader: zlib::Reader, input: &[u8], piece: usize, room: usize) -> Option<(Vec<u8>, Vec<u8>)> {
+    let mut output = Vec::new();
+    let mut at = 0;
+    let mut progress = Progress::Input;
+    loop {
+        let size = if progress == Progress::Input {
+            if at == input.len() { return None; }
+            (1 + dice.next(piece)).min(input.len() - at)
+        } else { 0 };
+        let room = 1 + dice.next(room);
+        let before = output.len();
+        progress = reader.read(&input[at..at + size], &mut output, room);
+        assert!(output.len() - before <= room);
+        at += size;
+        if progress == Progress::Done {
+            let mut rest = reader.rest().to_vec();
+            rest.extend_from_slice(&input[at..]);
+            return Some((output, rest));
+        }
+        if progress == Progress::Failed { return None; }
+    }
+}
+
+/// Read with pieces and rooms of random sizes. None if it fails or wants more.
+fn unzip(dice: &mut Dice, mut reader: gzip::Reader, input: &[u8], piece: usize, room: usize) -> Option<(Vec<u8>, Vec<u8>)> {
+    let mut output = Vec::new();
+    let mut at = 0;
+    let mut progress = Progress::Input;
+    loop {
+        let size = if progress == Progress::Input {
+            if at == input.len() { return None; }
+            (1 + dice.next(piece)).min(input.len() - at)
+        } else { 0 };
+        let room = 1 + dice.next(room);
+        let before = output.len();
+        progress = reader.read(&input[at..at + size], &mut output, room);
+        assert!(output.len() - before <= room);
+        at += size;
+        if progress == Progress::Done {
+            let mut rest = reader.rest().to_vec();
+            rest.extend_from_slice(&input[at..]);
+            return Some((output, rest));
+        }
+        if progress == Progress::Failed { return None; }
+    }
+}
+
+/// Any header that GZIP allows, by the bits of `flags`.
+fn member(dice: &mut Dice, plain: &[u8], flags: u8) -> Vec<u8> {
+    let whole = gzip::encode_at(plain, dice.next(10) as u32);
+    let mut packed = vec![31, 139, 8, flags, 1, 2, 3, 4, 5, 6];
+    if flags & 4 != 0 {
+        let size = [0, 1, 255, 256, 700][dice.next(5)];
+        packed.extend_from_slice(&(size as u16).to_le_bytes());
+        for _ in 0..size { packed.push(dice.next(256) as u8); }
+    }
+    if flags & 8 != 0 { packed.extend_from_slice(b"a name\0"); }
+    if flags & 16 != 0 { packed.extend_from_slice(b"\0"); }
+    if flags & 2 != 0 {
+        let sum = compression::crc::crc32(&packed);
+        packed.extend_from_slice(&[sum as u8, (sum >> 8) as u8]);
+    }
+    packed.extend_from_slice(&whole[10..]);
+    packed
+}
+
+fn same(whole: Option<(Vec<u8>, &[u8])>, found: Option<(Vec<u8>, Vec<u8>)>) -> usize {
+    match (whole, found) {
+        (Some((a, rest)), Some((b, left))) => { assert!(a == b && rest == &left[..]); 1 }
+        (None, None) => 0,
+        _ => panic!("one of them fails"),
+    }
+}
+
+fn main() {
+    let mut dice = Dice { seed: 9 };
+    let sizes = [(1, 1), (1, 100000), (3, 7), (50, 50), (5000, 300), (100000, 100000)];
+    for round in 0..64usize {
+        let plain = text(&mut dice, [0, 1, 100, 3000][round % 4]);
+        let mut packed = member(&mut dice, &plain, (round / 2) as u8);
+        packed.extend_from_slice(b"more");
+        let mut other = zlib::encode_at(&plain, dice.next(10) as u32);
+        other.extend_from_slice(b"more");
+        for (piece, room) in sizes {
+            let found = unzip(&mut dice, gzip::Reader::new(plain.len()), &packed, piece, room);
+            assert_eq!(same(gzip::decode_member(&packed, plain.len()), found), 1);
+            let found = unzlib(&mut dice, zlib::Reader::new(plain.len()), &other, piece, room);
+            assert_eq!(same(zlib::decode_stream(&other, plain.len()), found), 1);
+        }
+    }
+    println!("whole streams ok");
+
+    for _ in 0..40 {
+        let dictionary = text(&mut dice, 50000);
+        let packed = zlib::encode_with(&dictionary, &dictionary[20000..45000], 6);
+        let found = unzlib(&mut dice, zlib::Reader::with(&dictionary, 25000), &packed, 500, 900);
+        assert_eq!(same(zlib::decode_stream_with(&dictionary, &packed, 25000), found), 1);
+        assert!(unzlib(&mut dice, zlib::Reader::with(b"another", 25000), &packed, 500, 900).is_none());
+        assert!(unzlib(&mut dice, zlib::Reader::new(25000), &packed, 500, 900).is_none());
+    }
+    println!("dictionaries ok");
+
+    let mut read = 0;
+    for round in 0..6000usize {
+        let size = dice.next(60);
+        let plain = text(&mut dice, size);
+        let flags = dice.next(32) as u8;
+        let mut packed = member(&mut dice, &plain, flags);
+        let mut other = zlib::encode(&plain);
+        // Damage the start and the end more often than the middle.
+        for packed in [&mut packed, &mut other] {
+            let at = match round % 3 { 0 => dice.next(packed.len().min(12)), 1 => packed.len() - 1 - dice.next(8), _ => dice.next(packed.len()) };
+            packed[at] ^= 1 << dice.next(8);
+            if round % 7 == 0 { packed.truncate(dice.next(packed.len())); }
+        }
+        let found = unzip(&mut dice, gzip::Reader::new(70), &packed, 9, 30);
+        read += same(gzip::decode_member(&packed, 70), found);
+        let found = unzlib(&mut dice, zlib::Reader::new(70), &other, 9, 30);
+        read += same(zlib::decode_stream(&other, 70), found);
+    }
+    println!("damaged streams ok, {} still readable", read);
+}

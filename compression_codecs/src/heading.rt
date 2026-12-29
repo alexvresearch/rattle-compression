@@ -1,0 +1,120 @@
+//! GZIP headers, a byte at a time, so that a long name needs no memory.
+
+use crate::crc::crc32_update;
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from std.List use List, [], ◌∷◌, ◌++◌ };
+ghost { from std.Bool use false, true };
+ghost { from std.Path use ◌≡◌ };
+
+#[derive(Drop)]
+pub(crate) enum Part { Fixed, SizeLow, SizeHigh, Extra, Name, Comment, CheckLow, CheckHigh }
+
+/// What a byte leads to.
+#[derive(Clone, Copy, Drop)]
+pub(crate) enum Next { More, Go, Bad }
+
+#[derive(Drop)]
+pub(crate) struct Header {
+    /// What the next byte belongs to.
+    part: Part,
+    /// How many of the fixed bytes are read, the lower half of the size, how
+    /// much of the extra field is left, or the upper half of the checksum.
+    at: usize,
+    flags: u8,
+    crc: u32,
+}
+
+/// The part to read once the optional ones up to `done` are read, unless
+/// nothing is left.
+fn after(flags: u8, done: u32) -> Option<Part>
+    requires { done < 4 }
+    ensures { result ≡ specs.part_after flags done }
+{
+    if done == 0 && flags / 4 % 2 == 1 { return Some(Part::SizeLow); }
+    if done <= 1 && flags / 8 % 2 == 1 { return Some(Part::Name); }
+    if done <= 2 && flags / 16 % 2 == 1 { return Some(Part::Comment); }
+    if flags / 2 % 2 == 1 { Some(Part::CheckLow) } else { None }
+}
+
+fn right(at: usize, byte: u8) -> bool
+    ensures { result ≡ specs.right_at at byte }
+{
+    match at { 0 => byte == 31, 1 => byte == 139, 2 => byte == 8, 3 => byte < 32, _ => true }
+}
+
+impl Header {
+    pub(crate) fn new() -> Header
+        ensures { specs.place result ≡ specs.first_place }
+    {
+        Header { part: Part::Fixed, at: 0, flags: 0, crc: 0 }
+    }
+
+    fn enter(&mut self, done: u32) -> Next
+        requires { done < 4 }
+        ensures { specs.led result (specs.place self.new) ≡ specs.enter_after done (specs.place self.old) }
+    {
+        match after(self.flags, done) {
+            Some(part) => { self.part = part; Next::More }
+            None => Next::Go,
+        }
+    }
+
+    fn step(&mut self, byte: u8) -> Next
+        ensures { specs.led result (specs.place self.new) ≡ specs.header_next (specs.place self.old) byte }
+    {
+        let crc = self.crc;
+        self.crc = crc32_update(crc, &[byte]);
+        match &self.part {
+            Part::Fixed => {
+                if !right(self.at, byte) { return Next::Bad; }
+                if self.at == 3 { self.flags = byte; }
+                if self.at >= 9 { return self.enter(0); }
+                self.at += 1;
+                Next::More
+            }
+            Part::SizeLow => {
+                self.at = byte as usize;
+                self.part = Part::SizeHigh;
+                Next::More
+            }
+            Part::SizeHigh => {
+                self.at = self.at % 256 + byte as usize * 256;
+                if self.at == 0 { return self.enter(1); }
+                self.part = Part::Extra;
+                Next::More
+            }
+            Part::Extra => {
+                if self.at <= 1 { return self.enter(1); }
+                self.at -= 1;
+                Next::More
+            }
+            Part::Name => if byte == 0 { self.enter(2) } else { Next::More },
+            Part::Comment => if byte == 0 { self.enter(3) } else { Next::More },
+            Part::CheckLow => {
+                if byte as u32 != crc % 256 { return Next::Bad; }
+                self.at = (crc / 256 % 256) as usize;
+                self.part = Part::CheckHigh;
+                Next::More
+            }
+            Part::CheckHigh => if byte as usize == self.at { Next::Go } else { Next::Bad },
+        }
+    }
+
+    /// Read on, and return what follows the header if it ends here.
+    pub(crate) fn read<'a>(&mut self, input: &'a [u8]) -> (Next, &'a [u8])
+        ensures { (more : List _) → specs.header_in (specs.place self.old) (input.now ++ more) ≡ specs.header_led result.0 (specs.place self.new) (result.1.now ++ more) }
+        ensures dry { specs.IsMore result.0 → result.1.now ≡ [] }
+    {
+        let mut rest = input;
+        loop {
+            let Some((byte, after)) = rest.split_first() else { return (Next::More, rest); };
+            rest = after;
+            match self.step(*byte) {
+                Next::More => {}
+                other => return (other, rest),
+            }
+        }
+    }
+}

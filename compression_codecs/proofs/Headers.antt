@@ -1,0 +1,358 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Headers {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌%◌, ◌^◌
+from Rattle.compression_codecs.crate.proofs.Dividing {𝓁} use resume-crc
+from Rattle.compression_codecs.crate.proofs.Heading {𝓁} use take-both
+from Rattle.compression_codecs.crate.proofs.Snappy {𝓁} use never
+from Rattle.compression_codecs.specs.Gzip use ByteList, after_check, after_extra, after_header, after_zero, crc32, if_on, on
+from Rattle.compression_codecs.specs.Sealed use Led, Place, crc_next, enter_after, first_place, header_in, right_at
+from Rattle.compression_codecs.specs.Snappy use little, on_some, taken
+from Rattle.compression_codecs.types use heading-Part
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_or, length, length-append, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- What is left of a header, by the format's own rules
+
+abbrev Rest : Type 0
+Rest = Option (List ℕ)
+
+abbrev K3 : (flags : ℕ) (whole text : List ℕ) → Rest
+K3 flags whole text = if_on (on flags 2) (after_check whole) text
+
+abbrev K2 : (flags : ℕ) (whole text : List ℕ) → Rest
+K2 flags whole text = on_some (if_on (on flags 16) after_zero text) (K3 flags whole)
+
+abbrev K1 : (flags : ℕ) (whole text : List ℕ) → Rest
+K1 flags whole text = on_some (if_on (on flags 8) after_zero text) (K2 flags whole)
+
+abbrev K0 : (flags : ℕ) (whole text : List ℕ) → Rest
+K0 flags whole text = on_some (if_on (on flags 4) after_extra text) (K1 flags whole)
+
+-- Go where a byte leads.
+abbrev go : Led → List ℕ → Rest
+go it text = elim it [ none ↦ none | some next ↦ elim next [ none ↦ some text | some next ↦ header_in next text ] ]
+
+crc-step : (seen : List ℕ) (byte : ℕ) → ByteList seen → crc_next (crc32 seen) byte ≡ crc32 (seen ++ (byte ∷ []))
+crc-step seen byte valid = resume-crc 3988292384 (crc32 seen) (byte ∷ []) seen omega valid refl
+
+abbrev one-more : (seen : List ℕ) (byte : ℕ) → List ℕ
+one-more seen byte = seen ++ (byte ∷ [])
+
+more-bytes : (seen : List ℕ) (byte : ℕ) → ByteList seen → byte < 256 → ByteList (one-more seen byte)
+more-bytes [] byte _ small = one
+  where
+    one : ByteList (byte ∷ [])
+    one zero it is = subst (λ n. n < 256) (grind only is) small
+    one (suc _) _ is = absurd (never is)
+more-bytes (first ∷ seen) byte valid small = both (more-bytes seen byte (λ i. valid (suc i)) small)
+  where
+    both : ByteList (one-more seen byte) → ByteList (first ∷ one-more seen byte)
+    both _ zero = valid 0
+    both later (suc i) = later i
+
+same-whole : (seen : List ℕ) (byte : ℕ) (text : List ℕ) → one-more seen byte ++ text ≡ seen ++ (byte ∷ text)
+same-whole seen byte text = append_assoc seen (byte ∷ []) text
+
+-- ---- The checksum
+
+two-halves : (a b sum : ℕ) → a < 256 → b < 256 → (x y : Bool) → eqb a (sum % 256) ≡ x → eqb b (sum / 256 % 256) ≡ y → eqb (sum % 65536) (a + 256 * (b + 256 * 0)) ≡ x && y
+two-halves a b sum one two true true x y = (let x : a ≡ sum % 256 = grind only x in let y : b ≡ sum / 256 % 256 = grind only y in let it : sum % 65536 ≡ a + 256 * (b + 256 * 0) = omega (x, y, one, two) in grind only it)
+two-halves a b sum one two true false x y = (let x : a ≡ sum % 256 = grind only x in let y : ¬ (b ≡ sum / 256 % 256) = grind only y in let it : ¬ (sum % 65536 ≡ a + 256 * (b + 256 * 0)) = (λ is. y (omega (x, is, one, two))) in grind only it)
+two-halves a b sum one two false _ x _ = (let x : ¬ (a ≡ sum % 256) = grind only x in let it : ¬ (sum % 65536 ≡ a + 256 * (b + 256 * 0)) = (λ is. x (omega (is, one, two))) in grind only it)
+
+check-in : (seen text : List ℕ) (at flags : ℕ) → ByteList text → header_in (heading-Part.CheckLow, at, flags, crc32 seen) text ≡ after_check (seen ++ text) text
+check-in _ [] _ _ _ = refl
+check-in seen (a ∷ []) _ flags _ = by (eqb a (crc32 seen % 256))
+  where
+    by : (it : Bool) → go (cond it (some (some (heading-Part.CheckHigh, crc32 seen / 256 % 256, flags, crc_next (crc32 seen) a))) none) [] ≡ none
+    by true = refl
+    by false = refl
+check-in seen (a ∷ b ∷ text) at flags valid =
+  by (eqb a (crc32 seen % 256)) (eqb b (crc32 seen / 256 % 256)) refl refl
+  where
+    whole : List ℕ
+    whole = seen ++ (a ∷ b ∷ text)
+    front : take (length whole - length (a ∷ b ∷ text)) whole ≡ seen
+    front = ap (λ n. take n whole) (let long = length-append seen (a ∷ b ∷ text) in let it : length whole - length (a ∷ b ∷ text) ≡ length seen = omega long in it) ∙ take-both seen (a ∷ b ∷ text) (length seen) omega ∙ all-of seen
+      where
+        all-of : (list : List ℕ) → take (length list) list ≡ list
+        all-of [] = refl
+        all-of (it ∷ list) = ap (λ rest. it ∷ rest) (all-of list)
+    opened : after_check whole (a ∷ b ∷ text) ≡ cond (eqb (crc32 (take (length whole - length (a ∷ b ∷ text)) whole) % 65536) (a + 256 * (b + 256 * 0))) (some text) none
+    opened = ap (λ it. on_some (on_some (Found it) Number) Checks) (let it : leb 2 (suc (suc (length text))) ≡ true = (let less : 2 ≤ suc (suc (length text)) = omega in grind only less) in it)
+      where
+        Found : Bool → Option (List ℕ × List ℕ)
+        Found it = cond it (some (a ∷ b ∷ [], text)) none
+        Number : List ℕ × List ℕ → Option (ℕ × List ℕ)
+        Number it = some (little it.0, it.1)
+        Checks : ℕ × List ℕ → Rest
+        Checks sum = cond (eqb (crc32 (take (length whole - length (a ∷ b ∷ text)) whole) % 65536) sum.0) (some sum.1) none
+    right : (x y : Bool) → eqb a (crc32 seen % 256) ≡ x → eqb b (crc32 seen / 256 % 256) ≡ y → after_check whole (a ∷ b ∷ text) ≡ cond (x && y) (some text) none
+    right x y one two = opened ∙ ap (λ seen'. cond (eqb (crc32 seen' % 65536) (a + 256 * (b + 256 * 0))) (some text) none) front ∙ ap (λ it. cond it (some text) none) (two-halves a b (crc32 seen) (valid 0 a refl) (valid 1 b refl) x y one two)
+    by : (x y : Bool) → eqb a (crc32 seen % 256) ≡ x → eqb b (crc32 seen / 256 % 256) ≡ y → header_in (heading-Part.CheckLow, at, flags, crc32 seen) (a ∷ b ∷ text) ≡ after_check whole (a ∷ b ∷ text)
+    by true true one two = ap (λ it. go (cond it (some (some (heading-Part.CheckHigh, crc32 seen / 256 % 256, flags, crc_next (crc32 seen) a))) none) (b ∷ text)) one ∙ ap (λ it. go (cond it (some none) none) text) two ∙ sym (right true true one two)
+    by true false one two = ap (λ it. go (cond it (some (some (heading-Part.CheckHigh, crc32 seen / 256 % 256, flags, crc_next (crc32 seen) a))) none) (b ∷ text)) one ∙ ap (λ it. go (cond it (some none) none) text) two ∙ sym (right true false one two)
+    by false y one two = ap (λ it. go (cond it (some (some (heading-Part.CheckHigh, crc32 seen / 256 % 256, flags, crc_next (crc32 seen) a))) none) (b ∷ text)) one ∙ sym (right false y one two)
+
+-- ---- Optional parts, from the last to the first
+
+enter3 : (part : heading-Part) (at flags : ℕ) (seen text : List ℕ) → ByteList text → go (enter_after 3 (part, at, flags, crc32 seen)) text ≡ K3 flags (seen ++ text) text
+enter3 part at flags seen text valid = by (on flags 2)
+  where
+    by : (it : Bool) → go (elim (cond it (some heading-Part.CheckLow) none) [ none ↦ some none | some part ↦ some (some (part, at, flags, crc32 seen)) ]) text ≡ if_on it (after_check (seen ++ text)) text
+    by true = check-in seen text at flags valid
+    by false = refl
+
+-- Both kinds of text end with a zero.
+name-in : (part : heading-Part) (at flags done : ℕ) (Next : (whole text : List ℕ) → Rest)
+  → ((byte crc : ℕ) (text : List ℕ) → header_in (part, at, flags, crc) (byte ∷ text) ≡ go (cond (eqb byte 0) (enter_after done (part, at, flags, crc_next crc byte)) (some (some (part, at, flags, crc_next crc byte)))) text)
+  → ((seen text : List ℕ) → ByteList seen → ByteList text → go (enter_after done (part, at, flags, crc32 seen)) text ≡ Next (seen ++ text) text)
+  → (seen text : List ℕ) → ByteList seen → ByteList text → header_in (part, at, flags, crc32 seen) text ≡ on_some (after_zero text) (Next (seen ++ text))
+name-in _ _ _ _ _ _ _ _ [] _ _ = refl
+name-in part at flags done Next opens next seen (byte ∷ text) old valid =
+  opens byte (crc32 seen) text ∙ ap (λ crc. go (cond (eqb byte 0) (enter_after done (part, at, flags, crc)) (some (some (part, at, flags, crc)))) text) (crc-step seen byte old) ∙ by (name-in part at flags done Next opens next (one-more seen byte) text) (eqb byte 0)
+  where
+    small : byte < 256
+    small = valid 0 byte refl
+    by : (ByteList (one-more seen byte) → ByteList text → header_in (part, at, flags, crc32 (one-more seen byte)) text ≡ on_some (after_zero text) (Next (one-more seen byte ++ text)))
+      → (it : Bool) → go (cond it (enter_after done (part, at, flags, crc32 (one-more seen byte))) (some (some (part, at, flags, crc32 (one-more seen byte))))) text ≡ on_some (cond it (some text) (after_zero text)) (Next (seen ++ (byte ∷ text)))
+    by _ true = next (one-more seen byte) text (more-bytes seen byte old small) (λ i. valid (suc i)) ∙ ap (λ whole. Next whole text) (same-whole seen byte text)
+    by later false = later (more-bytes seen byte old small) (λ i. valid (suc i)) ∙ ap (λ whole. on_some (after_zero text) (Next whole)) (same-whole seen byte text)
+
+comment-in : (at flags : ℕ) (seen text : List ℕ) → ByteList seen → ByteList text → header_in (heading-Part.Comment, at, flags, crc32 seen) text ≡ on_some (after_zero text) (K3 flags (seen ++ text))
+comment-in at flags = name-in heading-Part.Comment at flags 3 (K3 flags) (λ _ _ _. refl) (λ seen text _ valid. enter3 heading-Part.Comment at flags seen text valid)
+
+enter2 : (part : heading-Part) (at flags : ℕ) (seen text : List ℕ) → ByteList seen → ByteList text → go (enter_after 2 (part, at, flags, crc32 seen)) text ≡ K2 flags (seen ++ text) text
+enter2 part at flags seen text old valid = by (on flags 16)
+  where
+    by : (it : Bool) → go (elim (cond it (some heading-Part.Comment) (cond (on flags 2) (some heading-Part.CheckLow) none)) [ none ↦ some none | some part ↦ some (some (part, at, flags, crc32 seen)) ]) text ≡ on_some (if_on it after_zero text) (K3 flags (seen ++ text))
+    by true = comment-in at flags seen text old valid
+    by false = enter3 part at flags seen text valid
+
+enter1 : (part : heading-Part) (at flags : ℕ) (seen text : List ℕ) → ByteList seen → ByteList text → go (enter_after 1 (part, at, flags, crc32 seen)) text ≡ K1 flags (seen ++ text) text
+enter1 part at flags seen text old valid = by (on flags 8)
+  where
+    by : (it : Bool) → go (elim (cond it (some heading-Part.Name) (cond (on flags 16) (some heading-Part.Comment) (cond (on flags 2) (some heading-Part.CheckLow) none))) [ none ↦ some none | some part ↦ some (some (part, at, flags, crc32 seen)) ]) text
+      ≡ on_some (if_on it after_zero text) (K2 flags (seen ++ text))
+    by true = name-in heading-Part.Name at flags 2 (K2 flags) (λ _ _ _. refl) (λ seen text old valid. enter2 heading-Part.Name at flags seen text old valid) seen text old valid
+    by false = enter2 part at flags seen text old valid
+
+-- ---- The extra field
+
+abbrev Behind : (Next : List ℕ → Rest) → List ℕ × List ℕ → Rest
+Behind Next it = Next it.1
+
+taken-one : (count byte : ℕ) (text : List ℕ) (Next : List ℕ → Rest) → on_some (taken (suc count) (byte ∷ text)) (Behind Next) ≡ on_some (taken count text) (Behind Next)
+taken-one count byte text Next = ap (λ it. on_some (cond it (some (byte ∷ take count text, drop count text)) none) (Behind Next)) same ∙ by (leb count (length text))
+  where
+    same : leb (suc count) (suc (length text)) ≡ leb count (length text)
+    same = grind auto
+    by : (it : Bool) → on_some (cond it (some (byte ∷ take count text, drop count text)) none) (Behind Next) ≡ on_some (cond it (some (take count text, drop count text)) none) (Behind Next)
+    by true = refl
+    by false = refl
+
+taken-zero : (text : List ℕ) (Next : List ℕ → Rest) → Next text ≡ on_some (taken 0 text) (Behind Next)
+taken-zero text Next = sym (ap (λ it. on_some (Found it) (Behind Next)) (let it : leb 0 (length text) ≡ true = (let less : 0 ≤ length text = omega in grind only less) in it))
+  where
+    Found : Bool → Option (List ℕ × List ℕ)
+    Found it = cond it (some (take 0 text, drop 0 text)) none
+
+two-left : (left : ℕ) → leb (suc (suc left)) 1 ≡ false
+two-left left = (let less : 1 < suc (suc left) = omega in grind only less)
+
+extra-step : (left flags crc byte : ℕ) (text : List ℕ) → header_in (heading-Part.Extra, suc (suc left), flags, crc) (byte ∷ text) ≡ header_in (heading-Part.Extra, suc left, flags, crc_next crc byte) text
+extra-step left flags crc byte text =
+  ap (λ it. go (cond it (enter_after 1 (heading-Part.Extra, suc (suc left), flags, crc_next crc byte)) (some (some (heading-Part.Extra, suc (suc left) - 1, flags, crc_next crc byte)))) text) (two-left left)
+    ∙ ap (λ n. header_in (heading-Part.Extra, n, flags, crc_next crc byte) text) (let it : suc (suc left) - 1 ≡ suc left = omega in it)
+
+extra-in : (left flags : ℕ) (seen text : List ℕ) → ByteList seen → ByteList text → header_in (heading-Part.Extra, suc left, flags, crc32 seen) text ≡ on_some (taken (suc left) text) (Behind (K1 flags (seen ++ text)))
+extra-in left flags seen [] _ _ = sym (ap (λ it. on_some (cond it (some ([], [])) none) (Behind (K1 flags (seen ++ [])))) (let it : leb (suc left) 0 ≡ false = (let less : 0 < suc left = omega in grind only less) in it))
+extra-in zero flags seen (byte ∷ text) old valid =
+  ap (λ crc. go (enter_after 1 (heading-Part.Extra, 1, flags, crc)) text) (crc-step seen byte old)
+    ∙ enter1 heading-Part.Extra 1 flags (one-more seen byte) text (more-bytes seen byte old (valid 0 byte refl)) (λ i. valid (suc i)) ∙ ap (λ whole. K1 flags whole text) (same-whole seen byte text)
+    ∙ taken-zero text (K1 flags (seen ++ (byte ∷ text))) ∙ sym (taken-one 0 byte text (K1 flags (seen ++ (byte ∷ text))))
+extra-in (suc left) flags seen (byte ∷ text) old valid =
+  extra-step left flags (crc32 seen) byte text ∙
+  ap (λ crc. header_in (heading-Part.Extra, suc left, flags, crc) text) (crc-step seen byte old)
+    ∙ extra-in left flags (one-more seen byte) text (more-bytes seen byte old (valid 0 byte refl)) (λ i. valid (suc i)) ∙ ap (λ whole. on_some (taken (suc left) text) (Behind (K1 flags whole))) (same-whole seen byte text)
+    ∙ sym (taken-one (suc left) byte text (K1 flags (seen ++ (byte ∷ text))))
+
+size-in : (at flags : ℕ) (seen text : List ℕ) → ByteList seen → ByteList text → header_in (heading-Part.SizeLow, at, flags, crc32 seen) text ≡ on_some (after_extra text) (K1 flags (seen ++ text))
+size-in _ _ _ [] _ _ = refl
+size-in _ _ _ (_ ∷ []) _ _ = refl
+size-in at flags seen (a ∷ b ∷ text) old valid =
+  ap (λ crc. go (cond (eqb (a % 256 + b * 256) 0) (enter_after 1 (heading-Part.SizeHigh, a % 256 + b * 256, flags, crc)) (some (some (heading-Part.Extra, a % 256 + b * 256, flags, crc)))) text)
+      (ap (λ crc. crc_next crc b) (crc-step seen a old) ∙ crc-step (one-more seen a) b (more-bytes seen a old (valid 0 a refl)))
+    ∙ by (a % 256 + b * 256) (a + 256 * (b + 256 * 0)) (let small = valid 0 a refl in omega small)
+    ∙ ap (λ it. on_some it (K1 flags (seen ++ (a ∷ b ∷ text)))) (sym opened)
+  where
+    opened : after_extra (a ∷ b ∷ text) ≡ on_some (taken (a + 256 * (b + 256 * 0)) text) (λ it. some it.1)
+    opened = ap (λ it. on_some (on_some (Found it) Number) Sized) (let it : leb 2 (suc (suc (length text))) ≡ true = (let less : 2 ≤ suc (suc (length text)) = omega in grind only less) in it)
+      where
+        Found : Bool → Option (List ℕ × List ℕ)
+        Found it = cond it (some (a ∷ b ∷ [], text)) none
+        Number : List ℕ × List ℕ → Option (ℕ × List ℕ)
+        Number it = some (little it.0, it.1)
+        Sized : ℕ × List ℕ → Rest
+        Sized size = on_some (taken size.0 size.1) (λ it. some it.1)
+    now : List ℕ
+    now = one-more (one-more seen a) b
+    whole : now ++ text ≡ seen ++ (a ∷ b ∷ text)
+    whole = same-whole (one-more seen a) b text ∙ same-whole seen a (b ∷ text)
+    valid-now : ByteList now
+    valid-now = more-bytes (one-more seen a) b (more-bytes seen a old (valid 0 a refl)) (valid 1 b refl)
+    Beyond : List ℕ × List ℕ → Rest
+    Beyond it = some it.1
+    after : (it : Option (List ℕ × List ℕ)) → on_some (on_some it Beyond) (K1 flags (seen ++ (a ∷ b ∷ text))) ≡ on_some it (Behind (K1 flags (seen ++ (a ∷ b ∷ text))))
+    after none = refl
+    after (some _) = refl
+    by : (n m : ℕ) → n ≡ m → go (cond (eqb n 0) (enter_after 1 (heading-Part.SizeHigh, n, flags, crc32 now)) (some (some (heading-Part.Extra, n, flags, crc32 now)))) text
+      ≡ on_some (on_some (taken m text) Beyond) (K1 flags (seen ++ (a ∷ b ∷ text)))
+    by zero m is = enter1 heading-Part.SizeHigh 0 flags now text valid-now (λ i. valid (suc (suc i))) ∙ ap (λ whole. K1 flags whole text) whole ∙ taken-zero text (K1 flags (seen ++ (a ∷ b ∷ text))) ∙ sym (after (taken 0 text)) ∙ ap (λ m. on_some (on_some (taken m text) Beyond) (K1 flags (seen ++ (a ∷ b ∷ text)))) is
+    by (suc n) m is = ap (λ it. go (cond it (enter_after 1 (heading-Part.SizeHigh, suc n, flags, crc32 now)) (some (some (heading-Part.Extra, suc n, flags, crc32 now)))) text) (let it : eqb (suc n) 0 ≡ false = grind auto in it)
+      ∙ extra-in n flags now text valid-now (λ i. valid (suc (suc i))) ∙ ap (λ whole. on_some (taken (suc n) text) (Behind (K1 flags whole))) whole ∙ sym (after (taken (suc n) text))
+      ∙ ap (λ m. on_some (on_some (taken m text) Beyond) (K1 flags (seen ++ (a ∷ b ∷ text)))) is
+
+enter0 : (part : heading-Part) (at flags : ℕ) (seen text : List ℕ) → ByteList seen → ByteList text → go (enter_after 0 (part, at, flags, crc32 seen)) text ≡ K0 flags (seen ++ text) text
+enter0 part at flags seen text old valid = by (on flags 4)
+  where
+    by : (it : Bool) → go (elim (cond it (some heading-Part.SizeLow) (cond (on flags 8) (some heading-Part.Name) (cond (on flags 16) (some heading-Part.Comment) (cond (on flags 2) (some heading-Part.CheckLow) none))))
+        [ none ↦ some none | some part ↦ some (some (part, at, flags, crc32 seen)) ]) text
+      ≡ on_some (if_on it after_extra text) (K1 flags (seen ++ text))
+    by true = size-in at flags seen text old valid
+    by false = enter1 part at flags seen text old valid
+
+-- ---- The fixed bytes
+
+any-step : (at flags crc byte : ℕ) (text : List ℕ) → header_in (heading-Part.Fixed, suc (suc (suc (suc at))), flags, crc) (byte ∷ text)
+  ≡ go (cond (leb 9 (4 + at)) (enter_after 0 (heading-Part.Fixed, 4 + at, flags, crc_next crc byte)) (some (some (heading-Part.Fixed, 4 + at + 1, flags, crc_next crc byte)))) text
+any-step at flags crc byte text =
+  ap (λ it. go (cond (leb 9 here) (enter_after 0 (heading-Part.Fixed, here, cond it byte flags, crc_next crc byte)) (some (some (heading-Part.Fixed, here + 1, cond it byte flags, crc_next crc byte)))) text) no-flags
+    ∙ ap (λ n. go (cond (leb 9 n) (enter_after 0 (heading-Part.Fixed, n, flags, crc_next crc byte)) (some (some (heading-Part.Fixed, n + 1, flags, crc_next crc byte)))) text) (let it : here ≡ 4 + at = omega in it)
+  where
+    here : ℕ
+    here = suc (suc (suc (suc at)))
+    no-flags : eqb here 3 ≡ false
+    no-flags = (let it : ¬ (suc (suc (suc (suc at))) ≡ 3) = (λ is. omega is) in grind only it)
+
+-- The last six, which can be anything.
+any-in : (left at flags : ℕ) (seen text : List ℕ) → 4 ≤ at → at + suc left ≡ 10 → ByteList seen → ByteList text → header_in (heading-Part.Fixed, at, flags, crc32 seen) text ≡ on_some (taken (suc left) text) (Behind (K0 flags (seen ++ text)))
+any-in left _ flags seen [] _ _ _ _ = sym (ap (λ it. on_some (cond it (some ([], [])) none) (Behind (K0 flags (seen ++ [])))) (let it : leb (suc left) 0 ≡ false = (let less : 0 < suc left = omega in grind only less) in it))
+any-in left (suc (suc (suc (suc at)))) flags seen (byte ∷ text) _ is old valid =
+  any-step at flags (crc32 seen) byte text ∙ ap (λ crc. go (cond (leb 9 (4 + at)) (enter_after 0 (heading-Part.Fixed, 4 + at, flags, crc)) (some (some (heading-Part.Fixed, 4 + at + 1, flags, crc)))) text) (crc-step seen byte old) ∙ by (λ left. any-in left (4 + at + 1) flags (one-more seen byte) text) left (let it : 4 + at + suc left ≡ 10 = omega is in it)
+  where
+    now : List ℕ
+    now = one-more seen byte
+    valid-now : ByteList now
+    valid-now = more-bytes seen byte old (valid 0 byte refl)
+    by : ((left : ℕ) → 4 ≤ 4 + at + 1 → 4 + at + 1 + suc left ≡ 10 → ByteList now → ByteList text → header_in (heading-Part.Fixed, 4 + at + 1, flags, crc32 now) text ≡ on_some (taken (suc left) text) (Behind (K0 flags (now ++ text))))
+      → (left : ℕ) → 4 + at + suc left ≡ 10 → go (cond (leb 9 (4 + at)) (enter_after 0 (heading-Part.Fixed, 4 + at, flags, crc32 now)) (some (some (heading-Part.Fixed, 4 + at + 1, flags, crc32 now)))) text
+      ≡ on_some (taken (suc left) (byte ∷ text)) (Behind (K0 flags (seen ++ (byte ∷ text))))
+    by _ zero is = ap (λ it. go (cond it (enter_after 0 (heading-Part.Fixed, 4 + at, flags, crc32 now)) (some (some (heading-Part.Fixed, 4 + at + 1, flags, crc32 now)))) text) (let it : leb 9 (4 + at) ≡ true = (let less : 9 ≤ 4 + at = omega is in grind only less) in it)
+      ∙ enter0 heading-Part.Fixed (4 + at) flags now text valid-now (λ i. valid (suc i)) ∙ ap (λ whole. K0 flags whole text) (same-whole seen byte text) ∙ taken-zero text (K0 flags (seen ++ (byte ∷ text))) ∙ sym (taken-one 0 byte text (K0 flags (seen ++ (byte ∷ text))))
+    by later (suc left) is = ap (λ it. go (cond it (enter_after 0 (heading-Part.Fixed, 4 + at, flags, crc32 now)) (some (some (heading-Part.Fixed, 4 + at + 1, flags, crc32 now)))) text) (let it : leb 9 (4 + at) ≡ false = (let less : 4 + at < 9 = omega is in grind only less) in it)
+      ∙ later left omega (omega is) valid-now (λ i. valid (suc i)) ∙ ap (λ whole. on_some (taken (suc left) text) (Behind (K0 flags whole))) (same-whole seen byte text) ∙ sym (taken-one (suc left) byte text (K0 flags (seen ++ (byte ∷ text))))
+any-in _ zero _ _ (_ ∷ _) few _ _ _ = absurd (omega few)
+any-in _ (suc zero) _ _ (_ ∷ _) few _ _ _ = absurd (omega few)
+any-in _ (suc (suc zero)) _ _ (_ ∷ _) few _ _ _ = absurd (omega few)
+any-in _ (suc (suc (suc zero))) _ _ (_ ∷ _) few _ _ _ = absurd (omega few)
+
+shorter : (n : ℕ) (list : List ℕ) → ByteList list → ByteList (take n list)
+shorter zero _ _ _ _ is = absurd (never is)
+shorter (suc _) [] _ _ _ is = absurd (never is)
+shorter (suc n) (_ ∷ list) valid zero it is = valid zero it is
+shorter (suc n) (_ ∷ list) valid (suc i) it is = shorter n list (λ i. valid (suc i)) i it is
+
+-- Too few bytes for the fixed part.
+short-in : (at flags crc : ℕ) (text : List ℕ) → at + length text < 10 → header_in (heading-Part.Fixed, at, flags, crc) text ≡ none
+short-in _ _ _ [] _ = refl
+short-in at flags crc (byte ∷ text) few =
+  ap (λ it. go (cond (right_at at byte) (cond it (enter_after 0 (heading-Part.Fixed, at, cond (eqb at 3) byte flags, crc_next crc byte)) (some (some (heading-Part.Fixed, at + 1, cond (eqb at 3) byte flags, crc_next crc byte)))) none) text)
+      (let it : leb 9 at ≡ false = (let less : at < 9 = omega few in grind only less) in it) ∙ by (short-in (at + 1) (cond (eqb at 3) byte flags) (crc_next crc byte) text (omega few)) (right_at at byte)
+  where
+    by : header_in (heading-Part.Fixed, at + 1, cond (eqb at 3) byte flags, crc_next crc byte) text ≡ none → (it : Bool) → go (cond it (some (some (heading-Part.Fixed, at + 1, cond (eqb at 3) byte flags, crc_next crc byte))) none) text ≡ none
+    by later true = later
+    by _ false = refl
+
+no-ten : (text : List ℕ) → length text < 10 → after_header text ≡ none
+no-ten text few = ap (λ it. on_some (Found it) Fields) (let it : leb 10 (length text) ≡ false = grind only few in it)
+  where
+    Found : Bool → Option (List ℕ × List ℕ)
+    Found it = cond it (some (take 10 text, drop 10 text)) none
+    Fields : List ℕ × List ℕ → Rest
+    Fields it = cond (eqb (get_or it.0 0 0) 31 && (eqb (get_or it.0 1 0) 139 && (eqb (get_or it.0 2 0) 8 && ltb (get_or it.0 3 0) 32))) (K0 (get_or it.0 3 0) text it.1) none
+
+pub header-same : (text : List ℕ) → ByteList text → header_in first_place text ≡ after_header text
+header-same [] _ = refl
+header-same (a ∷ []) _ = short-in 0 0 0 (a ∷ []) omega ∙ sym (no-ten (a ∷ []) omega)
+header-same (a ∷ b ∷ []) _ = short-in 0 0 0 (a ∷ b ∷ []) omega ∙ sym (no-ten (a ∷ b ∷ []) omega)
+header-same (a ∷ b ∷ c ∷ []) _ = short-in 0 0 0 (a ∷ b ∷ c ∷ []) omega ∙ sym (no-ten (a ∷ b ∷ c ∷ []) omega)
+header-same (a ∷ b ∷ c ∷ d ∷ text) valid = left (eqb a 31) (eqb b 139) (eqb c 8) (ltb d 32) refl refl refl refl
+    ∙ ap (λ it. cond (eqb a 31 && (eqb b 139 && (eqb c 8 && ltb d 32))) it none) all-right ∙ sym (fields-is ∙ right (eqb a 31 && (eqb b 139 && (eqb c 8 && ltb d 32))))
+  where
+    whole : List ℕ
+    whole = a ∷ b ∷ c ∷ d ∷ text
+    seen : List ℕ
+    seen = a ∷ b ∷ c ∷ d ∷ []
+    old : ByteList seen
+    old zero = valid 0
+    old (suc zero) = valid 1
+    old (suc (suc zero)) = valid 2
+    old (suc (suc (suc zero))) = valid 3
+    old (suc (suc (suc (suc _)))) = λ _ is. absurd (never is)
+    one : ℕ
+    one = crc_next 0 a
+    two : ℕ
+    two = crc_next one b
+    three : ℕ
+    three = crc_next two c
+    four : ℕ
+    four = crc_next three d
+    crc-is : four ≡ crc32 seen
+    crc-is = ap (λ n. crc_next (crc_next (crc_next n b) c) d) (crc-step [] a (λ _ _ is. absurd (never is)))
+      ∙ ap (λ n. crc_next (crc_next n c) d) (crc-step (a ∷ []) b (part 1 omega)) ∙ ap (λ n. crc_next n d) (crc-step (a ∷ b ∷ []) c (part 2 omega)) ∙ crc-step (a ∷ b ∷ c ∷ []) d (part 3 omega)
+      where
+        part : (n : ℕ) → n ≤ 4 → ByteList (take n seen)
+        part n _ = shorter n seen old
+    ten : (it : List ℕ × List ℕ → Rest) → Rest
+    ten Next = on_some (taken 10 whole) Next
+    Fields : (w x y z : Bool) → List ℕ × List ℕ → Rest
+    Fields w x y z it = cond (w && (x && (y && z))) (K0 d whole it.1) none
+    fields-is : after_header whole ≡ ten (Fields (eqb a 31) (eqb b 139) (eqb c 8) (ltb d 32))
+    fields-is = by-size (leb 10 (length whole)) refl
+      where
+        Raw : List ℕ × List ℕ → Rest
+        Raw it = cond (eqb (get_or it.0 0 0) 31 && (eqb (get_or it.0 1 0) 139 && (eqb (get_or it.0 2 0) 8 && ltb (get_or it.0 3 0) 32))) (K0 (get_or it.0 3 0) whole it.1) none
+        Found : Bool → Option (List ℕ × List ℕ)
+        Found it = cond it (some (take 10 whole, drop 10 whole)) none
+        by-size : (it : Bool) → leb 10 (length whole) ≡ it → on_some (Found (leb 10 (length whole))) Raw ≡ on_some (Found (leb 10 (length whole))) (Fields (eqb a 31) (eqb b 139) (eqb c 8) (ltb d 32))
+        by-size true is = ap (λ it. on_some (Found it) Raw) is ∙ sym (ap (λ it. on_some (Found it) (Fields (eqb a 31) (eqb b 139) (eqb c 8) (ltb d 32))) is)
+        by-size false is = ap (λ it. on_some (Found it) Raw) is ∙ sym (ap (λ it. on_some (Found it) (Fields (eqb a 31) (eqb b 139) (eqb c 8) (ltb d 32))) is)
+    nothing : (it : Option (List ℕ × List ℕ)) → on_some {B = List ℕ} it (λ _. none) ≡ none
+    nothing none = refl
+    nothing (some _) = refl
+    all-right : header_in (heading-Part.Fixed, 4, d, four) text ≡ ten (Behind (K0 d whole))
+    all-right = ap (λ crc. header_in (heading-Part.Fixed, 4, d, crc) text) crc-is ∙ any-in 5 4 d seen text omega refl old (λ i. valid (suc (suc (suc (suc i)))))
+      ∙ sym (taken-one 9 a (b ∷ c ∷ d ∷ text) (K0 d whole) ∙ taken-one 8 b (c ∷ d ∷ text) (K0 d whole) ∙ taken-one 7 c (d ∷ text) (K0 d whole) ∙ taken-one 6 d text (K0 d whole))
+    right : (goes : Bool) → ten (λ it. cond goes (K0 d whole it.1) none) ≡ cond goes (ten (Behind (K0 d whole))) none
+    right true = refl
+    right false = nothing (taken 10 whole)
+    left : (w x y z : Bool) → eqb a 31 ≡ w → eqb b 139 ≡ x → eqb c 8 ≡ y → ltb d 32 ≡ z → header_in first_place whole ≡ cond (w && (x && (y && z))) (header_in (heading-Part.Fixed, 4, d, four) text) none
+    left false _ _ _ w _ _ _ = ap (λ it. go (cond it (some (some (heading-Part.Fixed, 1, 0, one))) none) (b ∷ c ∷ d ∷ text)) w
+    left true x y z w is-x is-y is-z = ap (λ it. go (cond it (some (some (heading-Part.Fixed, 1, 0, one))) none) (b ∷ c ∷ d ∷ text)) w ∙ second x y z is-x is-y is-z
+      where
+        fourth : (z : Bool) → ltb d 32 ≡ z → header_in (heading-Part.Fixed, 3, 0, three) (d ∷ text) ≡ cond z (header_in (heading-Part.Fixed, 4, d, four) text) none
+        fourth true z = ap (λ it. go (cond it (some (some (heading-Part.Fixed, 4, d, four))) none) text) z
+        fourth false z = ap (λ it. go (cond it (some (some (heading-Part.Fixed, 4, d, four))) none) text) z
+        third : (y z : Bool) → eqb c 8 ≡ y → ltb d 32 ≡ z → header_in (heading-Part.Fixed, 2, 0, two) (c ∷ d ∷ text) ≡ cond (y && z) (header_in (heading-Part.Fixed, 4, d, four) text) none
+        third true z y is-z = ap (λ it. go (cond it (some (some (heading-Part.Fixed, 3, 0, three))) none) (d ∷ text)) y ∙ fourth z is-z
+        third false _ y _ = ap (λ it. go (cond it (some (some (heading-Part.Fixed, 3, 0, three))) none) (d ∷ text)) y
+        second : (x y z : Bool) → eqb b 139 ≡ x → eqb c 8 ≡ y → ltb d 32 ≡ z → header_in (heading-Part.Fixed, 1, 0, one) (b ∷ c ∷ d ∷ text) ≡ cond (x && (y && z)) (header_in (heading-Part.Fixed, 4, d, four) text) none
+        second true y z x is-y is-z = ap (λ it. go (cond it (some (some (heading-Part.Fixed, 2, 0, two))) none) (c ∷ d ∷ text)) x ∙ third y z is-y is-z
+        second false _ _ x _ _ = ap (λ it. go (cond it (some (some (heading-Part.Fixed, 2, 0, two))) none) (c ∷ d ∷ text)) x

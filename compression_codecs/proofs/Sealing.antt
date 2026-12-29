@@ -1,0 +1,810 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Sealing {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_codecs.crate.needs as needs
+from RattleGenerated.Prelude use None, Some
+from RattleOwnership.References use RefValue
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌%◌, ◌^◌
+from Rattle.compression_codecs.crate.proofs.Dividing {𝓁} use crc-more
+from Rattle.compression_codecs.crate.proofs.Headers {𝓁} use header-same
+from Rattle.compression_codecs.crate.proofs.Heading {𝓁} use drop-both, take-both
+from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use joined, long-drop
+from Rattle.compression_codecs.crate.proofs.Reading {𝓁} use drop-front
+from Rattle.compression_codecs.crate.proofs.Snappy {𝓁} use never
+from Rattle.compression_codecs.crate.proofs.Streaming {𝓁} use whole-room
+from Rattle.compression_codecs.crate.proofs.Zlib {𝓁} use adler-more
+from Rattle.compression_codecs.specs.Flow use ReadOn, flow_room, reached, Tells, rest_of, to_come
+from Rattle.compression_codecs.specs.Gzip use ByteList, after_header, after_member, all_bits, blocks_from, bytes_left, crc32
+from Rattle.compression_codecs.specs.Sealed use IsStart, Place, zlib_pieces, zlib_to_come, Reads, Reports, gzip_to_come, header_in, header_led, header_next, led, place, sealed_from, sealed_in, sealed_step, sealed_to_come, size_next, sum_next, trailer_in
+from Rattle.compression_codecs.specs.Snappy use Read, little, number_in, on_some, taken
+from Rattle.compression_codecs.specs.Zlib use adler32, after_start, asks, big_in, good_start, plain_step, checked_stream, zlib_step
+from Rattle.compression_codecs.types use flow-Flow, flow-Progress, gzip-Reader, heading-Next, sealed-Sealed, sealed-Stage, zlib-Reader, zlib-Start
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from native.Bool use eqb, leb, ltb
+from native.List use drop, drop-drop, get_elem?, get_or, length, length-append, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+sum-more : (zipped : Bool) (sum : ℕ) (x y : List ℕ) → ByteList x → sum_next zipped (sum_next zipped sum x) y ≡ sum_next zipped sum (x ++ y)
+sum-more true sum x y valid = crc-more sum x y valid
+sum-more false sum x y _ = adler-more sum x y
+
+size-more : (size : ℕ) (x y : List ℕ) → size_next (size_next size x) y ≡ size_next size (x ++ y)
+size-more size x y = (let it = length-append x y in omega it)
+
+abbrev Before : List ℕ → List ℕ × List ℕ → Read
+Before added it = some (added ++ it.0, it.1)
+
+abbrev Beyond : List ℕ → List ℕ → Read
+Beyond out rest = some (out, rest)
+
+-- Output that is out already belongs to the sums.
+sealed-more : (zipped : Bool) (sum size : ℕ) (added : List ℕ) (it : Read) → ByteList added
+  → on_some (on_some it (Before added)) (sealed_from zipped sum size) ≡ on_some (on_some it (sealed_from zipped (sum_next zipped sum added) (size_next size added))) (Before added)
+sealed-more _ _ _ _ none _ = refl
+sealed-more zipped sum size added (some (out, rest)) valid =
+  ap (λ it. on_some it (Beyond (added ++ out))) (λ i. trailer_in zipped (sym (sum-more zipped sum added out valid) i) (sym (size-more size added out) i) rest)
+    ∙ out-of (trailer_in zipped (sum_next zipped (sum_next zipped sum added) out) (size_next (size_next size added) out) rest)
+  where
+    out-of : (it : Option (List ℕ)) → on_some it (Beyond (added ++ out)) ≡ on_some (on_some it (Beyond out)) (Before added)
+    out-of none = refl
+    out-of (some _) = refl
+
+pub sealed-add-returns : needs.sealed-add-returns-goal {𝓁}
+sealed-add-returns known = elim known.if-zipped.branch [
+    inl way ↦ way.value-is ∙ way.crc32_update.ensures.value.0 ∙ ap (λ it. sum_next it known.args.sum known.args.bytes.now) (sym way.if-zipped.is)
+  | inr way ↦ way.value-is ∙ way.adler32_update.ensures.value.0 ∙ ap (λ it. sum_next it known.args.sum known.args.bytes.now) (sym way.if-zipped.is)
+  ]
+
+pub sealed-add-returns-clause-whole : needs.sealed-add-returns-clause-whole-goal {𝓁}
+sealed-add-returns-clause-whole known =
+  let zipped = known.args.zipped in let sum = known.args.sum in let bytes = known.args.bytes.now in
+  let is : known.if-zipped.value ≡ sum_next zipped sum bytes = elim known.if-zipped.branch [
+      inl way ↦ way.value-is ∙ way.crc32_update.ensures.value.0 ∙ ap (λ it. sum_next it known.args.sum known.args.bytes.now) (sym way.if-zipped.is)
+    | inr way ↦ way.value-is ∙ way.adler32_update.ensures.value.0 ∙ ap (λ it. sum_next it known.args.sum known.args.bytes.now) (sym way.if-zipped.is)
+    ] in
+  ap (λ it. sum_next zipped it []) is ∙ sum-more zipped sum bytes [] known.ranges.bytes-items ∙ ap (sum_next zipped sum) (append-nil bytes) ∙ sym is
+
+right-both : (a b sum size : ℕ) → a ≡ sum → b ≡ size → eqb a sum && eqb b size ≡ true
+right-both a b sum size one two = grind only (one, two)
+
+zipped-right : (text one two : List ℕ) (a b sum size : ℕ) (zipped : Bool) → zipped ≡ true → number_in 4 text ≡ some (a, one) → number_in 4 one ≡ some (b, two) → a ≡ sum → b ≡ size → some two ≡ trailer_in zipped sum size text
+zipped-right text one two a b sum size zipped is first second right fits =
+  sym (ap (λ it. trailer_in it sum size text) is ∙ ap (λ it. on_some it Second) first ∙ ap (λ it. on_some it (Last a)) second ∙ ap (λ it. cond it (some two) none) (right-both a b sum size right fits))
+  where
+    Last : ℕ → ℕ × List ℕ → Option (List ℕ)
+    Last a b = cond (eqb a sum && eqb b.0 size) (some b.1) none
+    Second : ℕ × List ℕ → Option (List ℕ)
+    Second a = on_some (number_in 4 a.1) (Last a.0)
+
+plain-right : (text one : List ℕ) (a sum size : ℕ) (zipped : Bool) → zipped ≡ false → big_in text ≡ some (a, one) → a ≡ sum → some one ≡ trailer_in zipped sum size text
+plain-right text one a sum size zipped is first right =
+  sym (ap (λ it. trailer_in it sum size text) is ∙ ap (λ it. on_some it Last) first ∙ ap (λ it. cond it (some one) none) (let it : eqb a sum ≡ true = grind only right in it))
+  where
+    Last : ℕ × List ℕ → Option (List ℕ)
+    Last a = cond (eqb a.0 sum) (some a.1) none
+
+pub sealed-trailer-returns : needs.sealed-trailer-returns-goal {𝓁}
+sealed-trailer-returns known = elim known.if-zipped.branch [
+    inl way ↦ ap (λ it. some it.now) way.cursor-rest-is ∙ zipped-right known.args.text.now way.borrow-number.new.rest.now way.borrow-number-else-number-sum.new.rest.now way.in_ok-number.field-0 way.in_ok-number-2.field-0 known.args.sum known.args.size known.args.zipped way.if-zipped.is
+        (sym way.number.ensures.value ∙ ap (λ it. elim it [ Some it ↦ some (it, way.borrow-number.new.rest.now) | None ↦ none ]) way.in_ok-number.is)
+        (sym way.number-else-number-sum.ensures.value ∙ ap (λ it. elim it [ Some it ↦ some (it, way.borrow-number-else-number-sum.new.rest.now) | None ↦ none ]) way.in_ok-number-2.is) way.if-number-sum.is way.if-number-size.is
+  | inr way ↦ ap (λ it. some it.now) way.cursor-rest-is ∙ plain-right known.args.text.now way.borrow-big.new.rest.now way.in_ok-big.field-0 known.args.sum known.args.size known.args.zipped way.if-zipped.is
+        (sym way.big.ensures.value ∙ ap (λ it. elim it [ Some it ↦ some (it, way.borrow-big.new.rest.now) | None ↦ none ]) way.in_ok-big.is) way.if-big-sum.is
+  ]
+
+-- ---- After the blocks
+
+says-held : (sealed : sealed-Sealed) → sealed.stage ≡ sealed-Stage.Over → (more : List ℕ) → sealed_to_come sealed more ≡ some ([], sealed.held ++ more)
+says-held sealed is more = ap (λ stage. sealed_in stage sealed more) is
+
+says-broken : (sealed : sealed-Sealed) → sealed.stage ≡ sealed-Stage.Broken → (more : List ℕ) → sealed_to_come sealed more ≡ none
+says-broken sealed is more = ap (λ stage. sealed_in stage sealed more) is
+
+says-trailer : (sealed : sealed-Sealed) → sealed.stage ≡ sealed-Stage.Trailer → (more : List ℕ) → sealed_to_come sealed more ≡ on_some (trailer_in sealed.zipped sealed.sum sealed.size (sealed.held ++ more)) (Beyond [])
+says-trailer sealed is more = ap (λ stage. sealed_in stage sealed more) is
+
+-- Four bytes from the front, whatever follows.
+taken-more : (count : ℕ) (text more : List ℕ) → count ≤ length text → taken count (text ++ more) ≡ some (take count text, drop count text ++ more)
+taken-more count text more less =
+  ap (λ it. cond it (some (take count (text ++ more), drop count (text ++ more))) none) (let it : leb count (length (text ++ more)) ≡ true = (let long = length-append text more in let less : count ≤ length (text ++ more) = omega (less, long) in grind only less) in it)
+    ∙ (λ i. some (take-both text more count less i, drop-both text more count less i))
+
+-- A trailer that is here is right or wrong, whatever follows.
+number-more : (text more : List ℕ) → 4 ≤ length text → number_in 4 (text ++ more) ≡ some (little (take 4 text), drop 4 text ++ more)
+number-more text more less = ap (λ it. on_some it (λ it. some (little it.0, it.1))) (taken-more 4 text more less)
+
+big-more : (text more : List ℕ) → 4 ≤ length text → big_in (text ++ more) ≡ on_some (big_in text) (λ it. some (it.0, it.1 ++ more))
+big-more text more less =
+  ap (λ it. on_some it Big) (taken-more 4 text more less) ∙ sym (ap (λ it. on_some (on_some it Big) (λ it. some (it.0, it.1 ++ more))) (ap (taken 4) (sym (append-nil text)) ∙ taken-more 4 text [] less) ∙ ap (λ it. Big (take 4 text, it ++ more)) (append-nil (drop 4 text)))
+  where
+    Big : List ℕ × List ℕ → Option (ℕ × List ℕ)
+    Big it = some (get_or it.0 0 0 * 16777216 + get_or it.0 1 0 * 65536 + get_or it.0 2 0 * 256 + get_or it.0 3 0, it.1)
+
+trailer-more : (zipped : Bool) (sum size : ℕ) (text more : List ℕ) → cond zipped 8 4 ≤ length text → trailer_in zipped sum size (text ++ more) ≡ on_some (trailer_in zipped sum size text) (λ rest. some (rest ++ more))
+trailer-more true sum size text more long =
+  let long' = long-drop text 4 in
+  let one = number-more text more (omega long) in let two = number-more (drop 4 text) more (omega (long, long')) in
+  let one' = ap (number_in 4) (sym (append-nil text)) ∙ number-more text [] (omega long) in
+  ap (λ it. on_some it Second) one ∙ ap (λ it. on_some it (Last (little (take 4 text)))) two
+    ∙ by (eqb (little (take 4 text)) sum && eqb (little (take 4 (drop 4 text))) size)
+    ∙ sym (ap (λ it. on_some (on_some it Second) More) one' ∙ ap (λ rest. on_some (on_some (number_in 4 rest) (Last (little (take 4 text)))) More) (append-nil (drop 4 text))
+        ∙ ap (λ it. on_some (on_some it (Last (little (take 4 text)))) More) (ap (number_in 4) (sym (append-nil (drop 4 text))) ∙ number-more (drop 4 text) [] (omega (long, long')) ∙ ap (λ rest. some (little (take 4 (drop 4 text)), rest)) (append-nil (drop 4 (drop 4 text)))))
+  where
+    More : List ℕ → Option (List ℕ)
+    More rest = some (rest ++ more)
+    Last : ℕ → ℕ × List ℕ → Option (List ℕ)
+    Last a b = cond (eqb a sum && eqb b.0 size) (some b.1) none
+    Second : ℕ × List ℕ → Option (List ℕ)
+    Second a = on_some (number_in 4 a.1) (Last a.0)
+    by : (goes : Bool) → cond goes (some (drop 4 (drop 4 text) ++ more)) none ≡ on_some (cond goes (some (drop 4 (drop 4 text))) none) More
+    by true = refl
+    by false = refl
+trailer-more false sum size text more long = ap (λ it. on_some it Last) (big-more text more long) ∙ by (big_in text)
+  where
+    Last : ℕ × List ℕ → Option (List ℕ)
+    Last a = cond (eqb a.0 sum) (some a.1) none
+    over : (goes : Bool) (rest : List ℕ) → cond goes (some (rest ++ more)) none ≡ on_some (cond goes (some rest) none) (λ rest. some (rest ++ more))
+    over true _ = refl
+    over false _ = refl
+    by : (it : Option (ℕ × List ℕ)) → on_some (on_some it (λ it. some (it.0, it.1 ++ more))) Last ≡ on_some (on_some it Last) (λ rest. some (rest ++ more))
+    by none = refl
+    by (some it) = over (eqb it.0 sum) it.1
+
+pub sealed-impl-Sealed-finish-returns-clause-same : needs.sealed-impl-Sealed-finish-returns-clause-same-goal {𝓁}
+sealed-impl-Sealed-finish-returns-clause-same known more =
+  let old = known.args.self.old in let new = known.args.self.new in
+  let here : cond old.zipped 8 4 ≤ length old.held = grind auto in
+  let start = says-trailer old known.requires more ∙ ap (λ it. on_some it (Beyond [])) (trailer-more old.zipped old.sum old.size old.held more here) in
+  let checked : (rest : Option (List ℕ)) → trailer_in old.zipped old.sum old.size old.held ≡ rest → sealed_to_come old more ≡ on_some (on_some rest (λ rest. some (rest ++ more))) (Beyond []) =
+        λ rest is. start ∙ ap (λ it. on_some (on_some it (λ rest. some (rest ++ more))) (Beyond [])) is in
+  elim known.match-trailer.branch [
+    inl way ↦ (let held : new.held ≡ way.in-Some.field-0.now = grind (auto, with_exact_clones) in let stage : new.stage ≡ sealed-Stage.Over = grind auto in
+      checked (some way.in-Some.field-0.now) (grind auto) ∙ ap (λ held. some ([], held ++ more)) (sym held) ∙ sym (says-held new stage more))
+  | inr way ↦ (let stage : new.stage ≡ sealed-Stage.Broken = grind auto in checked none (grind auto) ∙ sym (says-broken new stage more))
+  ]
+
+pub sealed-impl-Sealed-finish-returns-clause-tells : needs.sealed-impl-Sealed-finish-returns-clause-tells-goal {𝓁}
+unfolding Reports
+sealed-impl-Sealed-finish-returns-clause-tells known =
+  let new = known.args.self.new in
+  elim known.match-trailer.branch [
+    inl way ↦ subst (λ it. Reports it (sealed_to_come new) new.held 0 1) (sym way.value-is) (λ more _. says-held new (grind auto) more)
+  | inr way ↦ subst (λ it. Reports it (sealed_to_come new) new.held 0 1) (sym way.value-is) (says-broken new (grind auto))
+  ]
+
+no-number : (text : List ℕ) → length text < 4 → taken 4 text ≡ none
+no-number text short = ap (λ it. Found it) (let one : leb 4 (length text) ≡ false = grind only short in one)
+  where
+    Found : Bool → Read
+    Found it = cond it (some (take 4 text, drop 4 text)) none
+
+no-trailer : (zipped : Bool) (sum size : ℕ) (text : List ℕ) → length text < cond zipped 8 4 → trailer_in zipped sum size text ≡ none
+no-trailer true sum size text short = by (leb 4 (length text)) refl
+  where
+    Number : List ℕ × List ℕ → Option (ℕ × List ℕ)
+    Number it = some (little it.0, it.1)
+    Last : ℕ → ℕ × List ℕ → Option (List ℕ)
+    Last a b = cond (eqb a sum && eqb b.0 size) (some b.1) none
+    Second : ℕ × List ℕ → Option (List ℕ)
+    Second a = on_some (number_in 4 a.1) (Last a.0)
+    Found : Bool → Read
+    Found it = cond it (some (take 4 text, drop 4 text)) none
+    by : (one : Bool) → leb 4 (length text) ≡ one → trailer_in true sum size text ≡ none
+    by false is = ap (λ it. on_some (on_some (Found it) Number) Second) is
+    by true is = ap (λ it. on_some (on_some (Found it) Number) Second) is
+      ∙ ap (λ it. on_some (on_some it Number) (Last (little (take 4 text)))) (no-number (drop 4 text) (let long = long-drop text 4 in omega (long, short)))
+no-trailer false sum size text short = ap (λ it. on_some (on_some it Big) Last) (no-number text short)
+  where
+    Big : List ℕ × List ℕ → Option (ℕ × List ℕ)
+    Big it = some (get_or it.0 0 0 * 16777216 + get_or it.0 1 0 * 65536 + get_or it.0 2 0 * 256 + get_or it.0 3 0, it.1)
+    Last : ℕ × List ℕ → Option (List ℕ)
+    Last a = cond (eqb a.0 sum) (some a.1) none
+
+pub sealed-impl-Sealed-finish-returns-then-len-clause-tells : needs.sealed-impl-Sealed-finish-returns-then-len-clause-tells-goal {𝓁}
+unfolding Reports
+sealed-impl-Sealed-finish-returns-then-len-clause-tells known =
+  let new = known.args.self.new in let same : new ≡ known.args.self.old = grind auto in
+  says-trailer new (ap (λ it. it.stage) same ∙ known.requires) [] ∙ ap (λ it. on_some it (Beyond [])) (ap (trailer_in new.zipped new.sum new.size) (append-nil new.held) ∙ no-trailer new.zipped new.sum new.size new.held (grind auto))
+
+-- ---- A piece
+
+reads-to : (was mid now : List ℕ → Read) (input before after : List ℕ) (room : ℕ) → Reads was mid input before after room → ((more : List ℕ) → ByteList more → mid more ≡ now more) → Reads was now input before after room
+unfolding Reads
+reads-to was mid now input before after room (added, is, less, same) next = (added, is, less, λ more small. same more small ∙ ap (λ it. on_some it (Before added)) (next more small))
+
+reads-none : (was now : List ℕ → Read) (input before after : List ℕ) (room : ℕ) → after ≡ before → ((more : List ℕ) → ByteList more → was (input ++ more) ≡ now more) → Reads was now input before after room
+unfolding Reads
+reads-none was now input before after room is same = ([], is ∙ sym (append-nil before), omega, λ more small. same more small ∙ sym (alone (now more)))
+  where
+    alone : (it : Read) → on_some it (Before []) ≡ it
+    alone none = refl
+    alone (some _) = refl
+
+abbrev blocks : (zipped : Bool) (sum size : ℕ) (flow : flow-Flow) → List ℕ → Read
+blocks zipped sum size flow more = on_some (to_come flow more) (sealed_from zipped sum size)
+
+blocks-on : (zipped : Bool) (sum size : ℕ) (old new : flow-Flow) (input before after : List ℕ) (room : ℕ) → ByteList (drop (length before) after) → ReadOn old new input before after room
+  → Reads (blocks zipped sum size old) (blocks zipped (sum_next zipped sum (drop (length before) after)) (size_next size (drop (length before) after)) new) input before after room
+unfolding ReadOn Reads
+blocks-on zipped sum size old new input before after room all (added, is, less, same) =
+  let part : drop (length before) after ≡ added = ap (drop (length before)) is ∙ drop-front before added (length before) refl in
+  (added, is, less, λ more small. ap (λ it. on_some it (sealed_from zipped sum size)) (same more small) ∙ sealed-more zipped sum size added (to_come new more) (subst ByteList part all)
+    ∙ (λ i. on_some (on_some (to_come new more) (sealed_from zipped (sum_next zipped sum (sym part i)) (size_next size (sym part i)))) (Before added)))
+
+says-blocks : (sealed : sealed-Sealed) → sealed.stage ≡ sealed-Stage.Blocks → (more : List ℕ) → sealed_to_come sealed more ≡ blocks sealed.zipped sealed.sum sealed.size sealed.flow more
+says-blocks sealed is more = ap (λ stage. sealed_in stage sealed more) is
+
+-- Once the blocks are over, what is left is the trailer.
+blocks-over : (zipped : Bool) (sum size : ℕ) (flow : flow-Flow) (rest : List ℕ) → sum_next zipped sum [] ≡ sum → size < 2 ^ 32 → ((more : List ℕ) → ByteList more → to_come flow more ≡ some ([], rest ++ more))
+  → (more : List ℕ) → ByteList more → blocks zipped sum size flow more ≡ on_some (trailer_in zipped sum size (rest ++ more)) (Beyond [])
+blocks-over zipped sum size flow rest whole small done more bytes =
+  ap (λ it. on_some it (sealed_from zipped sum size)) (done more bytes) ∙ (λ i. on_some (trailer_in zipped (whole i) (let it : (size + 0) % 2 ^ 32 ≡ size = omega small in it i) (rest ++ more)) (Beyond []))
+
+longer : (old new : flow-Flow) (input before after : List ℕ) (room : ℕ) → ReadOn old new input before after room → length before ≤ length after
+unfolding ReadOn
+longer _ _ _ before _ _ (added, is, _, _) = (let long = length-append before added in omega (long, ap length is))
+
+pub sealed-impl-Sealed-read-index-requires : needs.sealed-impl-Sealed-read-index-requires-goal {𝓁}
+sealed-impl-Sealed-read-index-requires known = (let it = longer known.args.self.old.flow known.borrow-read-in-Blocks.new known.args.input.now known.args.output.old known.borrow-read.new known.args.room known.read-progress.ensures.same in let there = known.len-from.ensures.value in let same = known.deref.ensures.value in grind (auto, it, there, same))
+
+pub sealed-impl-Sealed-read-overflow_sub-size : needs.sealed-impl-Sealed-read-overflow_sub-size-goal {𝓁}
+sealed-impl-Sealed-read-overflow_sub-size known = (let it = longer known.args.self.old.flow known.borrow-read-in-Blocks.new known.args.input.now known.args.output.old known.borrow-read.new known.args.room known.read-progress.ensures.same in omega (it, known.len-from.ensures.value, known.len.ensures.value))
+
+reads-head : (was was' now now' : List ℕ → Read) (input rest before after : List ℕ) (room : ℕ) → ((more : List ℕ) → ByteList more → was (input ++ more) ≡ was' (rest ++ more)) → Reads was' now rest before after room
+  → ((more : List ℕ) → ByteList more → now more ≡ now' more) → Reads was now' input before after room
+unfolding Reads
+reads-head was was' now now' input rest before after room first (added, is, less, same) last =
+  (added, is, less, λ more small. first more small ∙ same more small ∙ ap (λ it. on_some it (Before added)) (last more small))
+
+done-by : (it : flow-Progress) (flow : flow-Flow) (rest : List ℕ) (added room : ℕ) → Tells it flow added room → it ≡ flow-Progress.Done → rest ≡ rest_of flow → (more : List ℕ) → ByteList more → to_come flow more ≡ some ([], rest ++ more)
+unfolding Tells
+done-by it flow rest added room tells is same more small = subst (λ it. Tells it flow added room) is tells more small ∙ ap (λ it. some ([], it ++ more)) (sym same)
+
+-- The state after a piece of the blocks, by its parts.
+piece-on : (zipped : Bool) (sum size : ℕ) (old new : flow-Flow) (input before after : List ℕ) (room sum' size' : ℕ) (part : List ℕ) → ByteList part → ReadOn old new input before after room
+  → part ≡ drop (length before) after → sum' ≡ sum_next zipped sum part → size' ≡ (size + (length after - length before) % 2 ^ 32) % 2 ^ 32
+  → Reads (blocks zipped sum size old) (blocks zipped sum' size' new) input before after room
+piece-on zipped sum size old new input before after room sum' size' part all on cut one two =
+  let long = long-drop after (length before) in
+  let one' : sum_next zipped sum (drop (length before) after) ≡ sum' = ap (sum_next zipped sum) (sym cut) ∙ sym one in
+  let two' : size_next size (drop (length before) after) ≡ size' = omega (two, long) in
+  subst (λ n. Reads (blocks zipped sum size old) (blocks zipped sum' n new) input before after room) two'
+    (subst (λ s. Reads (blocks zipped sum size old) (blocks zipped s (size_next size (drop (length before) after)) new) input before after room) one' (blocks-on zipped sum size old new input before after room (subst ByteList cut all) on))
+
+pub sealed-impl-Sealed-read-returns-clause-same : needs.sealed-impl-Sealed-read-returns-clause-same-goal {𝓁}
+sealed-impl-Sealed-read-returns-clause-same known =
+  let old = known.args.self.old in let new = known.args.self.new in let input = known.args.input.now in let before = known.args.output.old in let after = known.args.output.new in let room = known.args.room in
+  elim known.match-stage.branch [
+    inl way ↦
+      let flow = way.borrow-read-in-Blocks.new in
+      let out : way.borrow-read.new ≡ after = grind auto in
+      let part : way.index.result.now ≡ drop (length before) after = way.index.ensures.value ∙ (λ i. drop (way.len-from.ensures.value i) (way.deref.ensures.value i)) ∙ ap (drop (length before)) out in
+      let piece : Reads (blocks old.zipped old.sum old.size old.flow) (blocks old.zipped way.add-sum.result way.wrapping_add-size.result flow) input before after room =
+            piece-on old.zipped old.sum old.size old.flow flow input before after room way.add-sum.result way.wrapping_add-size.result way.index.result.now way.index.range-items
+              (subst (λ out. ReadOn old.flow flow input before out room) out way.read-progress.ensures.same) part way.add-sum.ensures.value (way.wrapping_add-size.ensures.value ∙ ap (λ n. (old.size + n % 2 ^ 32) % 2 ^ 32) ((λ i. way.len.ensures.value i - way.len-from.ensures.value i) ∙ ap (λ out. length out - length before) out)) in
+      elim way.match-progress.branch [
+        inl more ↦ reads-head (sealed_to_come old) (blocks old.zipped old.sum old.size old.flow) (blocks old.zipped way.add-sum.result way.wrapping_add-size.result flow) (sealed_to_come new) input input before after room
+            (λ more _. says-blocks old way.in-Blocks.is (input ++ more)) piece (λ next small. blocks-over old.zipped way.add-sum.result way.wrapping_add-size.result flow more.to_vec-held.result way.add-sum.ensures.whole (way.wrapping_add-size.range) (done-by way.read-progress.result flow more.to_vec-held.result (length way.borrow-read.new - length before) room way.read-progress.ensures.tells more.in-Done.is (let same : more.to_vec-held.result ≡ more.rest.result.now = grind (auto, with_exact_clones) in same ∙ more.rest.ensures.value)) next small ∙ more.finish.ensures.same next ∙ ap (λ sealed. sealed_to_come sealed next) (let it : more.borrow-finish.new ≡ new = grind auto in it))
+      | inr more ↦ reads-head (sealed_to_come old) (blocks old.zipped old.sum old.size old.flow) (blocks old.zipped way.add-sum.result way.wrapping_add-size.result flow) (sealed_to_come new) input input before after room
+            (λ more _. says-blocks old way.in-Blocks.is (input ++ more)) piece (λ next small. (let z : old.zipped ≡ new.zipped = grind auto in let s : way.add-sum.result ≡ new.sum = grind auto in let n : way.wrapping_add-size.result ≡ new.size = grind auto in let f : flow ≡ new.flow = grind auto in
+              λ i. blocks (z i) (s i) (n i) (f i) next) ∙ sym (says-blocks new (grind auto) next))
+      ]
+  | inr way ↦ elim way [
+      inl way ↦
+        reads-none (sealed_to_come old) (sealed_to_come new) input before after room (grind auto)
+          (λ more _. says-trailer old way.in-Trailer.is (input ++ more) ∙ ap (λ text. on_some (trailer_in old.zipped old.sum old.size text) (Beyond [])) (sym (joined old.held input more) ∙ ap (λ it. it ++ more) (let it : old.held ++ input ≡ way.borrow-extend_from_slice.new = grind (auto, with_exact_clones) in it))
+            ∙ sym (says-trailer (record old { held = way.borrow-extend_from_slice.new; }) way.in-Trailer.is more) ∙ way.finish-in-Trailer.ensures.same more ∙ ap (λ sealed. sealed_to_come sealed more) (let it : way.borrow-finish-in-Trailer.new ≡ new = grind auto in it))
+    | inr way ↦ elim way [
+        inl way ↦ (let held : new.held ≡ old.held ++ input = grind (auto, with_exact_clones) in let stage : new.stage ≡ sealed-Stage.Over = grind auto in
+          reads-none (sealed_to_come old) (sealed_to_come new) input before after room (grind auto)
+            (λ more _. says-held old way.in-Over.is (input ++ more) ∙ ap (λ it. some ([], it)) (sym (joined old.held input more) ∙ ap (λ it. it ++ more) (sym held)) ∙ sym (says-held new stage more)))
+      | inr way ↦ (let same : new ≡ old = grind auto in
+          reads-none (sealed_to_come old) (sealed_to_come new) input before after room (grind auto) (λ more _. says-broken old way.in-Broken.is (input ++ more) ∙ sym (says-broken new (ap (λ it. it.stage) same ∙ way.in-Broken.is) more)))
+      ]
+    ]
+  ]
+
+reports-any : (it : flow-Progress) (now : List ℕ → Read) (rest : List ℕ) (added room : ℕ) → Reports it now rest 0 1 → Reports it now rest added room
+unfolding Reports
+reports-any flow-Progress.Input _ _ _ _ it = it
+reports-any flow-Progress.Output _ _ _ _ is = absurd (omega is)
+reports-any flow-Progress.Done _ _ _ _ it = it
+reports-any flow-Progress.Failed _ _ _ _ it = it
+
+still-blocks : (it : flow-Progress) (flow : flow-Flow) (now : List ℕ → Read) (rest : List ℕ) (added room : ℕ) (Next : List ℕ × List ℕ → Read) → (¬ (it ≡ flow-Progress.Done)) → ((more : List ℕ) → now more ≡ on_some (to_come flow more) Next)
+  → Tells it flow added room → Reports it now rest added room
+unfolding Reports Tells
+still-blocks flow-Progress.Input _ _ _ _ _ Next _ same it = same [] ∙ ap (λ it. on_some it Next) it
+still-blocks flow-Progress.Output _ _ _ _ _ _ _ _ it = it
+still-blocks flow-Progress.Done _ _ _ _ _ _ no-end _ _ = absurd (no-end refl)
+still-blocks flow-Progress.Failed _ _ _ _ _ Next _ same it = λ more. same more ∙ ap (λ it. on_some it Next) (it more)
+
+not-done : (it : flow-Progress) → (record {is : it ≡ flow-Progress.Input}) ⊎ ((record {is : it ≡ flow-Progress.Output}) ⊎ (record {is : it ≡ flow-Progress.Failed})) → ¬ (it ≡ flow-Progress.Done)
+not-done it (inl is) done = grind only (is.is, done)
+not-done it (inr (inl is)) done = grind only (is.is, done)
+not-done it (inr (inr is)) done = grind only (is.is, done)
+
+reports-over : (it : flow-Progress) (now now' : List ℕ → Read) (rest rest' : List ℕ) (added room : ℕ) → ((more : List ℕ) → now' more ≡ now more) → rest ≡ rest' → Reports it now rest added room → Reports it now' rest' added room
+unfolding Reports
+reports-over flow-Progress.Input _ _ _ _ _ _ same _ it = same [] ∙ it
+reports-over flow-Progress.Output _ _ _ _ _ _ _ _ it = it
+reports-over flow-Progress.Done _ _ _ _ _ _ same is it = λ more small. same more ∙ it more small ∙ ap (λ rest. some ([], rest ++ more)) is
+reports-over flow-Progress.Failed _ _ _ _ _ _ same _ it = λ more. same more ∙ it more
+
+pub sealed-impl-Sealed-read-returns-clause-tells : needs.sealed-impl-Sealed-read-returns-clause-tells-goal {𝓁}
+unfolding Reports
+sealed-impl-Sealed-read-returns-clause-tells known =
+  let new = known.args.self.new in let added = length known.args.output.new - length known.args.output.old in let room = known.args.room in
+  let told : (it : flow-Progress) → known.match-stage.value ≡ it → Reports it (sealed_to_come new) new.held added room → Reports known.match-stage.value (sealed_to_come new) new.held added room =
+        λ it is. subst (λ it. Reports it (sealed_to_come new) new.held added room) (sym is) in
+  elim known.match-stage.branch [
+    inl way ↦ elim way.match-progress.branch [
+        inl more ↦ (let same : more.borrow-finish.new ≡ new = grind auto in
+          told more.finish.result (way.value-is ∙ more.value-is) (reports-any more.finish.result (sealed_to_come new) new.held added room (subst (λ it. Reports more.finish.result (sealed_to_come it) it.held 0 1) same more.finish.ensures.tells)))
+      | inr more ↦
+          let flow = way.borrow-read-in-Blocks.new in
+          let out : way.borrow-read.new ≡ known.args.output.new = grind auto in
+          let z : new.flow ≡ flow = grind auto in
+          told way.read-progress.result (way.value-is ∙ more.value-is) (still-blocks way.read-progress.result flow (sealed_to_come new) new.held added room (sealed_from new.zipped new.sum new.size) (not-done way.read-progress.result more.in_default.is)
+            (λ next. says-blocks new (grind auto) next ∙ ap (λ it. blocks new.zipped new.sum new.size it next) z)
+            (subst (λ out. Tells way.read-progress.result flow (length out - length known.args.output.old) room) out way.read-progress.ensures.tells))
+      ]
+  | inr way ↦ elim way [
+      inl way ↦ (let same : way.borrow-finish-in-Trailer.new ≡ new = grind auto in
+          told way.finish-in-Trailer.result way.value-is (reports-any way.finish-in-Trailer.result (sealed_to_come new) new.held added room (subst (λ it. Reports way.finish-in-Trailer.result (sealed_to_come it) it.held 0 1) same way.finish-in-Trailer.ensures.tells)))
+    | inr way ↦ elim way [
+        inl way ↦ told flow-Progress.Done way.value-is (λ more _. says-held new (grind auto) more)
+      | inr way ↦ told flow-Progress.Failed way.value-is (says-broken new (grind auto))
+      ]
+    ]
+  ]
+
+-- ---- Headers
+
+pub heading-impl-Header-read-loop-rest-init : needs.heading-impl-Header-read-loop-rest-init-goal {𝓁}
+heading-impl-Header-read-loop-rest-init known more = refl
+
+opened-by : {A : Type 0} (list : List ℕ) (Picks : A → Type 0) (it : Option A) (field : A) → Gets (0 < length list) Picks it → it ≡ some field → Picks field
+opened-by _ Picks _ _ gets is = (subst (Gets _ Picks) is gets).1
+
+-- One byte of a header.
+stepped : (was now : Place) (next : heading-Next) (byte : ℕ) (text : List ℕ) → led next now ≡ header_next was byte → header_in was (byte ∷ text) ≡ header_led next now text
+stepped was now next byte text is = ap (λ it. elim it [ none ↦ none | some it ↦ elim it [ none ↦ some text | some it ↦ header_in it text ] ]) (sym is) ∙ by next
+  where
+    by : (next : heading-Next) → elim (led next now) [ none ↦ none | some it ↦ elim it [ none ↦ some text | some it ↦ header_in it text ] ] ≡ header_led next now text
+    by heading-Next.More = refl
+    by heading-Next.Go = refl
+    by heading-Next.Bad = refl
+
+pub heading-impl-Header-read-loop-rest-preserved : needs.heading-impl-Header-read-loop-rest-preserved-goal {𝓁}
+heading-impl-Header-read-loop-rest-preserved known more =
+  let text = known.in-Some.field-0.1.now in let byte = known.in-Some.field-0.0.now in
+  let opened : known.loop-rest.rest.now ≡ byte ∷ text = opened-by known.loop-rest.rest.now (λ it. known.loop-rest.rest.now ≡ it.0.now ∷ it.1.now) known.split_first-byte.result known.in-Some.field-0 known.split_first-byte.ensures.value known.in-Some.is in
+  known.loop-rest.invariant more ∙ ap (λ it. header_in (place known.loop-rest.self) (it ++ more)) opened
+    ∙ stepped (place known.loop-rest.self) (place known.borrow-step.new) known.step.result byte (text ++ more) known.step.ensures.value
+    ∙ ap (λ next. header_led next (place known.borrow-step.new) (text ++ more)) known.in-More.is
+
+pub heading-impl-Header-read-returns-in_default : needs.heading-impl-Header-read-returns-in_default-goal {𝓁}
+heading-impl-Header-read-returns-in_default known more =
+  let text = known.in-Some.field-0.1.now in let byte = known.in-Some.field-0.0.now in
+  let opened : known.loop-rest.rest.now ≡ byte ∷ text = opened-by known.loop-rest.rest.now (λ it. known.loop-rest.rest.now ≡ it.0.now ∷ it.1.now) known.split_first-byte.result known.in-Some.field-0 known.split_first-byte.ensures.value known.in-Some.is in
+  known.loop-rest.invariant more ∙ ap (λ it. header_in (place known.loop-rest.self) (it ++ more)) opened
+    ∙ stepped (place known.loop-rest.self) (place known.borrow-step.new) known.step.result byte (text ++ more) known.step.ensures.value ∙ ap (λ it. header_led known.step.result (place it) (text ++ more)) (sym known.end-self)
+
+pub heading-impl-Header-read-returns-else-split_first : needs.heading-impl-Header-read-returns-else-split_first-goal {𝓁}
+heading-impl-Header-read-returns-else-split_first known more = known.loop-rest.invariant more ∙ ap (λ it. header_in (place it) (known.loop-rest.rest.now ++ more)) (sym known.end-self)
+
+-- ---- The readers
+
+abbrev Checked : List ℕ × List ℕ → Read
+Checked it = after_member 0 it.0 (bytes_left it.1)
+
+abbrev Stepped : (limit : ℕ) → List ℕ → Read
+Stepped limit text = sealed_step true (plain_step [] limit text)
+
+both-steps : (limit : ℕ) (text : List ℕ) → on_some (blocks_from (length (all_bits text)) limit 0 [] (all_bits text)) (Checked) ≡ sealed_step true (plain_step [] limit text)
+unfolding plain_step
+both-steps limit text = by (blocks_from (length (all_bits text)) limit 0 [] (all_bits text)) ∙ ap (λ n. sealed_step true (on_some (blocks_from (length (all_bits text)) n 0 [] (all_bits text)) Shown)) (let it : limit ≡ 0 + limit = omega in it)
+  where
+    Shown : List ℕ × List ℕ → Read
+    Shown it = some (drop 0 it.0, bytes_left it.1)
+    by : (it : Read) → on_some it Checked ≡ sealed_step true (on_some it Shown)
+    by none = refl
+    by (some (out, bits)) = inside (number_in 4 (bytes_left bits))
+      where
+        size-is : (length out - 0) % 2 ^ 32 ≡ size_next 0 out
+        size-is = omega
+        inside : (it : Option (ℕ × List ℕ)) → on_some it (λ sum. on_some (number_in 4 sum.1) (λ size. cond (eqb sum.0 (crc32 out) && eqb size.0 ((length out - 0) % 2 ^ 32)) (some (out, size.1)) none))
+          ≡ on_some (on_some it (λ a. on_some (number_in 4 a.1) (λ b. cond (eqb a.0 (crc32 out) && eqb b.0 (size_next 0 out)) (some b.1) none))) (Beyond out)
+        inside none = refl
+        inside (some (sum, rest)) = last (number_in 4 rest)
+          where
+            pick : (goes : Bool) (rest : List ℕ) → cond goes (some (out, rest)) none ≡ on_some (cond goes (some rest) none) (Beyond out)
+            pick true _ = refl
+            pick false _ = refl
+            last : (it : Option (ℕ × List ℕ)) → on_some it (λ size. cond (eqb sum (crc32 out) && eqb size.0 ((length out - 0) % 2 ^ 32)) (some (out, size.1)) none)
+              ≡ on_some (on_some it (λ b. cond (eqb sum (crc32 out) && eqb b.0 (size_next 0 out)) (some b.1) none)) (Beyond out)
+            last none = refl
+            last (some (size, rest)) = ap (λ n. cond (eqb sum (crc32 out) && eqb size n) (some (out, rest)) none) size-is ∙ pick (eqb sum (crc32 out) && eqb size (size_next 0 out)) rest
+
+pub gzip-impl-Reader-new-returns : needs.gzip-impl-Reader-new-returns-goal {𝓁}
+gzip-impl-Reader-new-returns known more small =
+  let limit = known.args.limit in
+  ap (λ place. on_some (header_in place more) (Stepped limit)) known.new.ensures.value ∙ ap (λ it. on_some it (Stepped limit)) (header-same more small) ∙ by limit (after_header more)
+  where
+    by : (limit : ℕ) (it : Option (List ℕ)) → on_some it (Stepped limit) ≡ on_some it (λ rest. on_some (blocks_from (length (all_bits rest)) limit 0 [] (all_bits rest)) Checked)
+    by _ none = refl
+    by limit (some rest) = sym (both-steps limit rest)
+
+-- Before the header is read, and after.
+waiting : (reader : gzip-Reader) → reader.begun ≡ false → (more : List ℕ) → gzip_to_come reader more ≡ on_some (header_in (place reader.header) more) (Stepped reader.limit)
+waiting reader is more = ap (λ it. cond it (sealed_to_come reader.sealed more) (on_some (header_in (place reader.header) more) (Stepped reader.limit))) is
+
+begun-now : (reader : gzip-Reader) → reader.begun ≡ true → (more : List ℕ) → gzip_to_come reader more ≡ sealed_to_come reader.sealed more
+begun-now reader is more = ap (λ it. cond it (sealed_to_come reader.sealed more) (on_some (header_in (place reader.header) more) (Stepped reader.limit))) is
+
+pub gzip-impl-Reader-read-returns-clause-same : needs.gzip-impl-Reader-read-returns-clause-same-goal {𝓁}
+gzip-impl-Reader-read-returns-clause-same known =
+  let old = known.args.self.old in let new = known.args.self.new in let input = known.args.input.now in let before = known.args.output.old in let after = known.args.output.new in let room = known.args.room in
+  let next = known.read-next.result.0 in let rest = known.read-next.result.1.now in
+  let here : place known.borrow-read-2.new ≡ place new.header = grind auto in
+  let start : (more : List ℕ) → gzip_to_come old (input ++ more) ≡ on_some (header_led next (place new.header) (rest ++ more)) (Stepped old.limit) =
+        λ more. waiting old (grind auto) (input ++ more) ∙ ap (λ it. on_some it (Stepped old.limit)) (known.read-next.ensures.value more ∙ ap (λ it. header_led next it (rest ++ more)) here) in
+  elim known.match-next.branch [
+    inl way ↦ (let dry : rest ≡ [] = known.read-next.ensures.dry way.in-More.is in
+      reads-none (gzip_to_come old) (gzip_to_come new) input before after room way.end-output
+        (λ more _. start more ∙ ap (λ it. on_some (header_led it (place new.header) (rest ++ more)) (Stepped old.limit)) way.in-More.is ∙ ap (λ it. on_some (header_in (place new.header) (it ++ more)) (Stepped old.limit)) dry
+          ∙ ap (λ limit. on_some (header_in (place new.header) more) (Stepped limit)) (let it : old.limit ≡ new.limit = grind auto in it) ∙ sym (waiting new (grind auto) more)))
+  | inr way ↦ elim way [
+      inl way ↦ (let sealed : new.sealed ≡ way.broken-sealed.result = grind auto in
+        reads-none (gzip_to_come old) (gzip_to_come new) input before after room way.end-output
+          (λ more _. start more ∙ ap (λ it. on_some (header_led it (place new.header) (rest ++ more)) (Stepped old.limit)) way.in-Bad.is
+            ∙ sym (begun-now new (grind auto) more ∙ ap (λ it. sealed_to_come it more) sealed ∙ way.broken-sealed.ensures.value more)))
+    | inr way ↦
+        reads-head (gzip_to_come old) (sealed_to_come way.new-sealed.result) (sealed_to_come way.borrow-read-in-Go-2.new) (gzip_to_come new) input rest before after room
+          (λ more _. start more ∙ ap (λ it. on_some (header_led it (place new.header) (rest ++ more)) (Stepped old.limit)) way.in-Go.is
+            ∙ ap (λ n. sealed_step true (plain_step [] n (rest ++ more))) (sym (whole-room old.limit (omega (known.ranges.self-limit, known.wide_words.address_space))))
+            ∙ sym (way.new-sealed.ensures.value (rest ++ more) ∙ ap (sealed_step true) (way.new.ensures.value (rest ++ more))))
+          way.read-in-Go.ensures.same
+          (λ more _. ap (λ it. sealed_to_come it more) (let it : way.borrow-read-in-Go-2.new ≡ new.sealed = grind auto in it) ∙ sym (begun-now new (grind auto) more))
+    ]
+  ]
+
+pub gzip-impl-Reader-read-returns-clause-tells : needs.gzip-impl-Reader-read-returns-clause-tells-goal {𝓁}
+unfolding Reports
+gzip-impl-Reader-read-returns-clause-tells known =
+  let new = known.args.self.new in let added = length known.args.output.new - length known.args.output.old in let room = known.args.room in
+  let told : (it : flow-Progress) → known.match-next.value ≡ it → Reports it (gzip_to_come new) new.sealed.held added room → Reports known.match-next.value (gzip_to_come new) new.sealed.held added room =
+        λ it is. subst (λ it. Reports it (gzip_to_come new) new.sealed.held added room) (sym is) in
+  elim known.match-next.branch [
+    inl way ↦ told flow-Progress.Input way.value-is (waiting new (grind auto) [])
+  | inr way ↦ elim way [
+      inl way ↦ (let sealed : new.sealed ≡ way.broken-sealed.result = grind auto in
+        told flow-Progress.Failed way.value-is (λ more. begun-now new (grind auto) more ∙ ap (λ it. sealed_to_come it more) sealed ∙ way.broken-sealed.ensures.value more))
+    | inr way ↦ (let sealed : way.borrow-read-in-Go-2.new ≡ new.sealed = grind auto in told way.read-in-Go.result way.value-is (reports-over way.read-in-Go.result (sealed_to_come way.borrow-read-in-Go-2.new) (gzip_to_come new) way.borrow-read-in-Go-2.new.held new.sealed.held added room
+          (λ more. begun-now new (grind auto) more ∙ sym (ap (λ it. sealed_to_come it more) sealed)) (ap (λ it. it.held) sealed)
+          way.read-in-Go.ensures.tells))
+    ]
+  ]
+
+-- ---- The start of a zlib stream
+
+abbrev Dictionary : (dictionary : List ℕ) → ℕ × List ℕ → Read
+Dictionary dictionary sum = cond (eqb sum.0 (adler32 dictionary)) (some (dictionary, sum.1)) none
+
+abbrev Start : (dictionary : List ℕ) (a b : ℕ) (rest : List ℕ) → Read
+Start dictionary a b rest = cond (good_start a b) (cond (asks b) (on_some (big_in rest) (Dictionary dictionary)) (some ([], rest))) none
+
+abbrev Then : List ℕ → List ℕ × List ℕ → Read
+Then more it = some (it.0, it.1 ++ more)
+
+start-in : (dictionary held more : List ℕ) → 2 ≤ length held → after_start dictionary (held ++ more) ≡ Start dictionary (get_or (take 2 held) 0 0) (get_or (take 2 held) 1 0) (drop 2 held ++ more)
+unfolding after_start
+start-in dictionary held more long = ap (λ it. on_some it Go) (taken-more 2 held more long)
+  where
+    Go : List ℕ × List ℕ → Read
+    Go it = Start dictionary (get_or it.0 0 0) (get_or it.0 1 0) it.1
+
+start-more : (dictionary : List ℕ) (a b : ℕ) (rest more : List ℕ) → (good_start a b ≡ true → asks b ≡ true → 4 ≤ length rest) → Start dictionary a b (rest ++ more) ≡ on_some (Start dictionary a b rest) (Then more)
+start-more dictionary a b rest more long = by (good_start a b) (asks b) refl refl
+  where
+    picked : (goes : Bool) (left : List ℕ) → cond goes (some (dictionary, left ++ more)) none ≡ on_some (cond goes (some (dictionary, left)) none) (Then more)
+    picked true _ = refl
+    picked false _ = refl
+    over : (it : Option (ℕ × List ℕ)) → on_some (on_some it (λ it. some (it.0, it.1 ++ more))) (Dictionary dictionary) ≡ on_some (on_some it (Dictionary dictionary)) (Then more)
+    over none = refl
+    over (some it) = picked (eqb it.0 (adler32 dictionary)) it.1
+    by : (good : Bool) (ask : Bool) → good_start a b ≡ good → asks b ≡ ask
+      → cond good (cond ask (on_some (big_in (rest ++ more)) (Dictionary dictionary)) (some ([], rest ++ more))) none ≡ on_some (cond good (cond ask (on_some (big_in rest) (Dictionary dictionary)) (some ([], rest))) none) (Then more)
+    by false _ _ _ = refl
+    by true false _ _ = refl
+    by true true good ask = ap (λ it. on_some it (Dictionary dictionary)) (big-more rest more (long good ask)) ∙ over (big_in rest)
+
+no-two : (text : List ℕ) → length text < 2 → taken 2 text ≡ none
+no-two text short = ap (λ it. Found it) (let one : leb 2 (length text) ≡ false = grind only short in one)
+  where
+    Found : Bool → Read
+    Found it = cond it (some (take 2 text, drop 2 text)) none
+
+no-big : (text : List ℕ) → length text < 4 → big_in text ≡ none
+no-big text short = ap (λ it. on_some it Big) (no-number text short)
+  where
+    Big : List ℕ × List ℕ → Option (ℕ × List ℕ)
+    Big it = some (get_or it.0 0 0 * 16777216 + get_or it.0 1 0 * 65536 + get_or it.0 2 0 * 256 + get_or it.0 3 0, it.1)
+
+short-start : (dictionary : List ℕ) (a b : ℕ) (rest : List ℕ) → asks b ≡ true → length rest < 4 → Start dictionary a b rest ≡ none
+short-start dictionary a b rest ask short =
+  ap (λ it. cond (good_start a b) (cond it (on_some (big_in rest) (Dictionary dictionary)) (some ([], rest))) none) ask ∙ ap (λ it. cond (good_start a b) (on_some it (Dictionary dictionary)) none) (no-big rest short) ∙ by (good_start a b)
+  where
+    by : (it : Bool) → cond {A = Read} it none none ≡ none
+    by true = refl
+    by false = refl
+
+-- A header that is right gives the dictionary it asks for.
+right-start : (dictionary : List ℕ) (a b : ℕ) (rest : List ℕ) → (good_start a b ≡ true → asks b ≡ true → 4 ≤ length rest) → ¬ (Start dictionary a b rest ≡ none)
+  → Start dictionary a b rest ≡ some (cond (asks b) dictionary [], cond (asks b) (drop 4 rest) rest)
+right-start dictionary a b rest long there = by (good_start a b) (asks b) refl refl there
+  where
+    Said : (good ask : Bool) → Read
+    Said good ask = cond {A = Read} good (cond {A = Read} ask (on_some (big_in rest) (Dictionary dictionary)) (some ([], rest))) none
+    Four : ℕ
+    Four = get_or (take 4 rest) 0 0 * 16777216 + get_or (take 4 rest) 1 0 * 65536 + get_or (take 4 rest) 2 0 * 256 + get_or (take 4 rest) 3 0
+    four : 4 ≤ length rest → big_in rest ≡ some (Four, drop 4 rest)
+    four less = ap (λ it. on_some (Found it) Big) (let it : leb 4 (length rest) ≡ true = grind only less in it)
+      where
+        Found : Bool → Read
+        Found it = cond it (some (take 4 rest, drop 4 rest)) none
+        Big : List ℕ × List ℕ → Option (ℕ × List ℕ)
+        Big it = some (get_or it.0 0 0 * 16777216 + get_or it.0 1 0 * 65536 + get_or it.0 2 0 * 256 + get_or it.0 3 0, it.1)
+    Picked : Bool → Read
+    Picked goes = cond goes (some (dictionary, drop 4 rest)) none
+    pick : (goes : Bool) → ¬ (Picked goes ≡ none) → Picked goes ≡ some (dictionary, drop 4 rest)
+    pick true _ = refl
+    pick false no-one = absurd (no-one refl)
+    by : (good ask : Bool) → good_start a b ≡ good → asks b ≡ ask → ¬ (Said good ask ≡ none) → Said good ask ≡ some (cond ask dictionary [], cond ask (drop 4 rest) rest)
+    by false _ _ _ no-one = absurd (no-one refl)
+    by true false _ _ _ = refl
+    by true true good ask no-one = (let is = ap (λ it. on_some it (Dictionary dictionary)) (four (long good ask)) in is ∙ pick (eqb Four (adler32 dictionary)) (λ none-is. no-one (is ∙ none-is)))
+
+opens-at : (dictionary held : List ℕ) → 2 ≤ length held → after_start dictionary held ≡ Start dictionary (get_or (take 2 held) 0 0) (get_or (take 2 held) 1 0) (drop 2 held)
+opens-at dictionary held long = sym (ap (after_start dictionary) (append-nil held)) ∙ start-in dictionary held [] long ∙ ap (Start dictionary (get_or (take 2 held) 0 0) (get_or (take 2 held) 1 0)) (append-nil (drop 2 held))
+
+good-means : (a b : ℕ) → good_start a b ≡ true → (a % 16 ≡ 8) × (a < 128)
+good-means a b is = (let both : eqb (a % 16) 8 ≡ true × ltb a 128 ≡ true = grind only is in grind only both.0, let both : eqb (a % 16) 8 ≡ true × ltb a 128 ≡ true = grind only is in grind only both.1)
+
+two-of : (held : List ℕ) (a b : ℕ) → get_elem? held 0 ≡ some a → get_elem? held 1 ≡ some b → (get_or (take 2 held) 0 0 ≡ a) × (get_or (take 2 held) 1 0 ≡ b) × (2 ≤ length held)
+two-of [] _ _ is _ = absurd (never is)
+two-of (_ ∷ []) _ _ _ is = absurd (never is)
+two-of (x ∷ y ∷ _) a b one two = (grind only one, grind only two, omega)
+
+pub zlib-ready-returns-then-len-lt2 : needs.zlib-ready-returns-then-len-lt2-goal {𝓁}
+unfolding IsStart after_start
+zlib-ready-returns-then-len-lt2 known =
+  ap (λ it. on_some it Go) (no-two known.args.held.now (omega (known.if-len-lt2.is, known.len.ensures.value)))
+  where
+    Go : List ℕ × List ℕ → Read
+    Go it = Start known.args.dictionary.now (get_or it.0 0 0) (get_or it.0 1 0) it.1
+
+pub zlib-ready-returns-then-len-lt6 : needs.zlib-ready-returns-then-len-lt6-goal {𝓁}
+unfolding IsStart
+zlib-ready-returns-then-len-lt6 known =
+  let (first, second, long) = two-of known.args.held.now known.element-held-2.value known.element-held.value known.element-held-2.is known.element-held.is in
+  sym (ap (after_start known.args.dictionary.now) (append-nil known.args.held.now)) ∙ start-in known.args.dictionary.now known.args.held.now [] long
+    ∙ short-start known.args.dictionary.now (get_or (take 2 known.args.held.now) 0 0) (get_or (take 2 known.args.held.now) 1 0) (drop 2 known.args.held.now ++ [])
+        (ap asks second ∙ sym known.asks.is ∙ known.if-asks.is) (let a = length-append (drop 2 known.args.held.now) [] in let b = long-drop known.args.held.now 2 in omega (a, b, known.if-len-lt6.is, known.len-then-asks.ensures.value))
+
+yes-no : true ≡ false → ⊥
+yes-no is = grind only is
+
+abbrev Behind-it : Option (RefValue (List ℕ)) → (rest : List ℕ) → Read
+Behind-it it rest = elim it [ Some it ↦ some (it.now, rest) | None ↦ none ]
+
+nothing-there : (it : Option (RefValue (List ℕ))) (rest : List ℕ) (says : Bool) → Behind-it it rest ≡ none → says ≡ elim it [ Some _ ↦ false | None ↦ true ] → true ≡ says
+nothing-there none _ _ _ is = sym is
+nothing-there (some _) _ _ is _ = absurd (never (sym is))
+
+nothing-else : (it : Option (RefValue (List ℕ))) (rest : List ℕ) (says : Bool) → says ≡ elim it [ Some _ ↦ false | None ↦ true ] → says ≡ true → Behind-it it rest ≡ none
+nothing-else none _ _ _ _ = refl
+nothing-else (some _) _ _ is yes-it = absurd (yes-no (sym yes-it ∙ is))
+
+good-of' : (dictionary : List ℕ) (a b : ℕ) (rest : List ℕ) → ¬ (Start dictionary a b rest ≡ none) → good_start a b ≡ true
+good-of' dictionary a b rest there = by (good_start a b) refl
+  where
+    Said : Bool → Read
+    Said it = cond it (cond (asks b) (on_some (big_in rest) (Dictionary dictionary)) (some ([], rest))) none
+    by : (it : Bool) → good_start a b ≡ it → good_start a b ≡ true
+    by true is = is
+    by false is = absurd (there (ap Said is))
+
+by-ask : (asked : Bool) (long : ℕ) → 2 ≤ long → (asked ≡ true → 6 ≤ long) → cond asked 6 2 ≤ long
+by-ask true _ _ six = six refl
+by-ask false _ two _ = two
+
+six : (asked : Bool) (held : List ℕ) → cond asked (drop 4 (drop 2 held)) (drop 2 held) ≡ drop (cond asked 6 2) held
+six true held = drop-drop 4 2 held
+six false _ = refl
+
+pub zlib-ready-returns : needs.zlib-ready-returns-goal {𝓁}
+unfolding IsStart
+zlib-ready-returns known =
+  let dictionary = known.args.dictionary.now in let held = known.args.held.now in let asked = known.asks.result in
+  let a = get_or (take 2 held) 0 0 in let b = get_or (take 2 held) 1 0 in
+  let (first, second, long) = two-of held known.element-held-2.value known.element-held.value known.element-held-2.is known.element-held.is in
+  let ask : asks b ≡ asked = ap asks second ∙ sym known.asks.is in
+  let cut = long-drop held 2 in
+  let enough : good_start a b ≡ true → asks b ≡ true → 4 ≤ length (drop 2 held) = λ good on. (let (eight, few) = good-means a b good in elim known.not-then-held-eq8.branch [
+      inl way ↦ absurd (way.if-held-eq8.is (ap (λ n. n % 16) (sym first) ∙ eight))
+    | inr way ↦ elim way [
+        inl way ↦ absurd (omega (way.if-held-lt128.is, few, first))
+      | inr way ↦ elim way [
+          inl way ↦ absurd (yes-no (sym on ∙ ask ∙ way.if-asks.is))
+        | inr way ↦ omega (way.if-len-lt6.is, way.len-then-asks.ensures.value, cut)
+        ]
+      ]
+    ]) in
+  let none-is : after_start dictionary held ≡ none → true ≡ false = λ is. nothing-there known.start.result known.borrow-start.new.rest.now known.is_none.result (known.start.ensures.value ∙ is) known.is_none.ensures.value ∙ known.if-is_none.is in
+  let begins = opens-at dictionary held long in
+  let right = right-start dictionary a b (drop 2 held) enough (λ is. yes-no (none-is (begins ∙ is))) in
+  ( by-ask asked (length held) long (λ on. (let four = enough (good-of' dictionary a b (drop 2 held) (λ is. yes-no (none-is (begins ∙ is)))) (ask ∙ on) in omega (four, cut)))
+  , λ more. start-in dictionary held more long ∙ start-more dictionary a b (drop 2 held) more enough ∙ ap (λ it. on_some it (Then more)) right
+      ∙ ap (λ it. some (cond it dictionary [], cond it (drop 4 (drop 2 held)) (drop 2 held) ++ more)) ask ∙ ap (λ it. some (cond asked dictionary [], it ++ more)) (six asked held) )
+
+pub zlib-ready-returns-then-is_none : needs.zlib-ready-returns-then-is_none-goal {𝓁}
+unfolding IsStart
+zlib-ready-returns-then-is_none known more =
+  let dictionary = known.args.dictionary.now in let held = known.args.held.now in let asked = known.asks.result in
+  let a = get_or (take 2 held) 0 0 in let b = get_or (take 2 held) 1 0 in
+  let (first, second, long) = two-of held known.element-held-2.value known.element-held.value known.element-held-2.is known.element-held.is in
+  let ask : asks b ≡ asked = ap asks second ∙ sym known.asks.is in
+  let cut = long-drop held 2 in
+  let enough : good_start a b ≡ true → asks b ≡ true → 4 ≤ length (drop 2 held) = λ good on. (let (eight, few) = good-means a b good in elim known.not-then-held-eq8.branch [
+      inl way ↦ absurd (way.if-held-eq8.is (ap (λ n. n % 16) (sym first) ∙ eight))
+    | inr way ↦ elim way [
+        inl way ↦ absurd (omega (way.if-held-lt128.is, few, first))
+      | inr way ↦ elim way [
+          inl way ↦ absurd (yes-no (sym on ∙ ask ∙ way.if-asks.is))
+        | inr way ↦ omega (way.if-len-lt6.is, way.len-then-asks.ensures.value, cut)
+        ]
+      ]
+    ]) in
+  let nothing : after_start dictionary held ≡ none = sym known.start.ensures.value ∙ nothing-else known.start.result known.borrow-start.new.rest.now known.is_none.result known.is_none.ensures.value known.if-is_none.is in
+  start-in dictionary held more long ∙ start-more dictionary a b (drop 2 held) more enough ∙ ap (λ it. on_some it (Then more)) (sym (opens-at dictionary held long) ∙ nothing)
+
+-- ---- The zlib reader
+
+waiting-zlib : (reader : zlib-Reader) → reader.begun ≡ false → (more : List ℕ) → zlib_to_come reader more ≡ zlib_pieces reader.dictionary reader.limit (reader.held ++ more)
+waiting-zlib reader is more = ap (λ it. cond it (sealed_to_come reader.sealed more) (zlib_pieces reader.dictionary reader.limit (reader.held ++ more))) is
+
+begun-zlib : (reader : zlib-Reader) → reader.begun ≡ true → (more : List ℕ) → zlib_to_come reader more ≡ sealed_to_come reader.sealed more
+begun-zlib reader is more = ap (λ it. cond it (sealed_to_come reader.sealed more) (zlib_pieces reader.dictionary reader.limit (reader.held ++ more))) is
+
+abbrev Blocks : (limit : ℕ) → List ℕ × List ℕ → Read
+Blocks limit it = on_some (plain_step (reached it.0) (flow_room it.0 limit) it.1) checked_stream
+
+is-wait : (it : zlib-Start) (dictionary held : List ℕ) → IsStart it dictionary held → it ≡ zlib-Start.Wait → after_start dictionary held ≡ none
+unfolding IsStart
+is-wait it dictionary held start is = subst (λ it. IsStart it dictionary held) is start
+
+is-bad : (it : zlib-Start) (dictionary held : List ℕ) → IsStart it dictionary held → it ≡ zlib-Start.Bad → (more : List ℕ) → after_start dictionary (held ++ more) ≡ none
+unfolding IsStart
+is-bad it dictionary held start is = subst (λ it. IsStart it dictionary held) is start
+
+is-right : (it : zlib-Start) (dictionary held : List ℕ) (ask : Bool) → IsStart it dictionary held → it ≡ zlib-Start.Right ask → (cond ask 6 2 ≤ length held)
+  × ((more : List ℕ) → after_start dictionary (held ++ more) ≡ some (cond ask dictionary [], drop (cond ask 6 2) held ++ more))
+unfolding IsStart
+is-right it dictionary held ask start is = subst (λ it. IsStart it dictionary held) is start
+
+both-checked : (it : Read) → on_some it checked_stream ≡ sealed_step false it
+both-checked none = refl
+both-checked (some (out, rest)) = by (big_in rest)
+  where
+    pick : (goes : Bool) (rest : List ℕ) → cond goes (some (out, rest)) none ≡ on_some (cond goes (some rest) none) (Beyond out)
+    pick true _ = refl
+    pick false _ = refl
+    Last : ℕ × List ℕ → Option (List ℕ)
+    Last a = cond (eqb a.0 (adler32 out)) (some a.1) none
+    Whole : ℕ × List ℕ → Read
+    Whole a = cond (eqb a.0 (adler32 out)) (some (out, a.1)) none
+    by : (it : Option (ℕ × List ℕ)) → on_some it Whole ≡ on_some (on_some it Last) (Beyond out)
+    by none = refl
+    by (some (sum, rest)) = pick (eqb sum (adler32 out)) rest
+
+-- Without a dictionary, `zlib_pieces` is `zlib_step`.
+no-dictionary : (limit : ℕ) → flow_room [] limit ≡ limit → (text : List ℕ) → zlib_pieces [] limit text ≡ zlib_step [] limit text
+unfolding after_start zlib_step
+no-dictionary limit room text = by (taken 2 text)
+  where
+    Steps : List ℕ × List ℕ → Read
+    Steps it = on_some (plain_step it.0 limit it.1) checked_stream
+    alone : (rest : List ℕ) → Blocks limit ([], rest) ≡ Steps ([], rest)
+    alone rest = ap (λ n. on_some (plain_step [] n rest) checked_stream) room
+    last : (goes : Bool) (rest : List ℕ) → on_some (cond {A = Read} goes (some ([], rest)) none) (Blocks limit) ≡ on_some (cond {A = Read} goes (some ([], rest)) none) Steps
+    last true rest = alone rest
+    last false _ = refl
+    third : (it : Option (ℕ × List ℕ)) → on_some (on_some it (Dictionary [])) (Blocks limit) ≡ on_some (on_some it (Dictionary [])) Steps
+    third none = refl
+    third (some (sum, rest)) = last (eqb sum (adler32 [])) rest
+    second : (good ask : Bool) (rest : List ℕ) → on_some (cond {A = Read} good (cond {A = Read} ask (on_some (big_in rest) (Dictionary [])) (some ([], rest))) none) (Blocks limit) ≡ on_some (cond {A = Read} good (cond {A = Read} ask (on_some (big_in rest) (Dictionary [])) (some ([], rest))) none) Steps
+    second false _ _ = refl
+    second true false rest = alone rest
+    second true true rest = third (big_in rest)
+    by : (it : Read) → on_some (on_some it (λ it. Start [] (get_or it.0 0 0) (get_or it.0 1 0) it.1)) (Blocks limit) ≡ on_some (on_some it (λ it. Start [] (get_or it.0 0 0) (get_or it.0 1 0) it.1)) Steps
+    by none = refl
+    by (some (head, rest)) = second (good_start (get_or head 0 0) (get_or head 1 0)) (asks (get_or head 1 0)) rest
+
+pub zlib-impl-Reader-new-returns : needs.zlib-impl-Reader-new-returns-goal {𝓁}
+zlib-impl-Reader-new-returns known more =
+  let empty : known.new.result ≡ [] = grind auto in let empty-2 : known.new-2.result ≡ [] = grind auto in
+  (λ i. zlib_pieces (empty i) known.args.limit (empty-2 i ++ more)) ∙ no-dictionary known.args.limit (whole-room known.args.limit (omega (known.ranges.limit, known.wide_words.address_space))) more
+
+from-is : (asked : Bool) (from : ℕ) → ((asked ≡ true) × (from ≡ 6)) ⊎ ((asked ≡ false) × (from ≡ 2)) → from ≡ cond asked 6 2
+from-is asked from (inl (on, is)) = is ∙ ap (λ it. cond it 6 2) (sym on)
+from-is asked from (inr (on, is)) = is ∙ ap (λ it. cond it 6 2) (sym on)
+
+picked-is : (asked : Bool) (dictionary it empty : List ℕ) → empty ≡ [] → ((asked ≡ true) × (it ≡ dictionary)) ⊎ ((asked ≡ false) × (it ≡ empty)) → it ≡ cond asked dictionary []
+picked-is asked dictionary it empty nothing (inl (on, is)) = is ∙ ap (λ it. cond it dictionary []) (sym on)
+picked-is asked dictionary it empty nothing (inr (on, is)) = is ∙ nothing ∙ ap (λ it. cond it dictionary []) (sym on)
+
+pub zlib-impl-Reader-read-index-requires : needs.zlib-impl-Reader-read-index-requires-goal {𝓁}
+zlib-impl-Reader-read-index-requires known =
+  let held = known.borrow-extend_from_slice.new in let begins : IsStart known.ready.result known.args.self.old.dictionary held = grind auto in
+  let (long, _) = is-right known.ready.result known.args.self.old.dictionary held known.in-Right.field-0 begins known.in-Right.is in
+  let from = from-is known.in-Right.field-0 known.if-asks.from (elim known.if-asks.branch [ inl way ↦ inl (way.if-asks.is, way.from-is) | inr way ↦ inr (way.if-asks.is, way.from-is) ]) in
+  let same = known.deref-in-Right.ensures.value in grind (auto, long, from, same)
+
+pub zlib-impl-Reader-read-returns-clause-same : needs.zlib-impl-Reader-read-returns-clause-same-goal {𝓁}
+zlib-impl-Reader-read-returns-clause-same known =
+  let old = known.args.self.old in let new = known.args.self.new in let input = known.args.input.now in let before = known.args.output.old in let after = known.args.output.new in let room = known.args.room in
+  let held = known.borrow-extend_from_slice.new in
+  let grown : held ≡ old.held ++ input = grind (auto, with_exact_clones) in
+  let begins : IsStart known.ready.result old.dictionary held = grind auto in
+  let start : (more : List ℕ) → zlib_to_come old (input ++ more) ≡ zlib_pieces old.dictionary old.limit (held ++ more) =
+        λ more. waiting-zlib old (grind auto) (input ++ more) ∙ ap (zlib_pieces old.dictionary old.limit) (sym (joined old.held input more) ∙ ap (λ it. it ++ more) (sym grown)) in
+  elim known.match-ready.branch [
+    inl way ↦ (let same : new ≡ record old { held = held; } = grind auto in
+      reads-none (zlib_to_come old) (zlib_to_come new) input before after room way.end-output (λ more _. start more ∙ sym (ap (λ it. zlib_to_come it more) same ∙ waiting-zlib (record old { held = held; }) (grind auto) more)))
+  | inr way ↦ elim way [
+      inl way ↦ (let sealed : new.sealed ≡ way.broken-sealed.result = grind auto in
+        reads-none (zlib_to_come old) (zlib_to_come new) input before after room way.end-output
+          (λ more _. start more ∙ ap (λ it. on_some it (Blocks old.limit)) (is-bad known.ready.result old.dictionary held begins way.in-Bad.is more)
+            ∙ sym (begun-zlib new (grind auto) more ∙ ap (λ it. sealed_to_come it more) sealed ∙ way.broken-sealed.ensures.value more)))
+    | inr way ↦
+        let ask = way.in-Right.field-0 in let (_, right) = is-right known.ready.result old.dictionary held ask begins way.in-Right.is in
+        let text = drop (cond ask 6 2) held in let picked = cond ask old.dictionary [] in
+        let from = from-is ask way.if-asks.from (elim way.if-asks.branch [ inl it ↦ inl (it.if-asks.is, it.from-is) | inr it ↦ inr (it.if-asks.is, it.from-is) ]) in
+        let given : way.index.result.now ≡ text = way.index.ensures.value ∙ (λ i. drop (from i) (way.deref-in-Right.ensures.value i)) in
+        let used : way.if-asks-in-Right.value.now ≡ picked = elim way.if-asks-in-Right.branch [
+            inl it ↦ (let one : way.if-asks-in-Right.value.now ≡ old.dictionary = grind auto in one ∙ ap (λ it. cond it old.dictionary []) (sym it.if-asks-in-Right.is))
+          | inr it ↦ (let one : way.if-asks-in-Right.value.now ≡ [] = grind auto in one ∙ ap (λ it. cond it old.dictionary []) (sym it.if-asks-in-Right.is))
+          ] in
+        reads-head (zlib_to_come old) (sealed_to_come way.new-sealed.result) (sealed_to_come way.borrow-read-in-Right-2.new) (zlib_to_come new) input text before after room
+          (λ more _. start more ∙ ap (λ it. on_some it (Blocks old.limit)) (right more) ∙ both-checked (plain_step (reached picked) (flow_room picked old.limit) (text ++ more))
+            ∙ sym (way.new-sealed.ensures.value (text ++ more) ∙ ap (sealed_step false) (way.new.ensures.value (text ++ more) ∙ ap (λ it. plain_step (reached it) (flow_room it old.limit) (text ++ more)) used)))
+          (subst (λ text. Reads (sealed_to_come way.new-sealed.result) (sealed_to_come way.borrow-read-in-Right-2.new) text before after room) given way.read-in-Right.ensures.same)
+          (λ more _. ap (λ it. sealed_to_come it more) (let it : way.borrow-read-in-Right-2.new ≡ new.sealed = grind auto in it) ∙ sym (begun-zlib new (grind auto) more))
+    ]
+  ]
+
+pub zlib-impl-Reader-read-returns-clause-tells : needs.zlib-impl-Reader-read-returns-clause-tells-goal {𝓁}
+unfolding Reports
+zlib-impl-Reader-read-returns-clause-tells known =
+  let old = known.args.self.old in let new = known.args.self.new in let added = length known.args.output.new - length known.args.output.old in let room = known.args.room in
+  let held = known.borrow-extend_from_slice.new in let begins : IsStart known.ready.result old.dictionary held = grind auto in
+  let told : (it : flow-Progress) → known.match-ready.value ≡ it → Reports it (zlib_to_come new) new.sealed.held added room → Reports known.match-ready.value (zlib_to_come new) new.sealed.held added room =
+        λ it is. subst (λ it. Reports it (zlib_to_come new) new.sealed.held added room) (sym is) in
+  elim known.match-ready.branch [
+    inl way ↦ (let same : new ≡ record old { held = held; } = grind auto in told flow-Progress.Input way.value-is (ap (λ it. zlib_to_come it []) same ∙ waiting-zlib (record old { held = held; }) (grind auto) []
+        ∙ ap (λ it. on_some it (Blocks old.limit)) (ap (after_start old.dictionary) (append-nil held) ∙ is-wait known.ready.result old.dictionary held begins way.in-Wait.is)))
+  | inr way ↦ elim way [
+      inl way ↦ (let sealed : new.sealed ≡ way.broken-sealed.result = grind auto in
+        told flow-Progress.Failed way.value-is (λ next. begun-zlib new (grind auto) next ∙ ap (λ it. sealed_to_come it next) sealed ∙ way.broken-sealed.ensures.value next))
+    | inr way ↦ (let sealed : way.borrow-read-in-Right-2.new ≡ new.sealed = grind auto in
+        told way.read-in-Right.result way.value-is (reports-over way.read-in-Right.result (sealed_to_come way.borrow-read-in-Right-2.new) (zlib_to_come new) way.borrow-read-in-Right-2.new.held new.sealed.held added room
+          (λ next. begun-zlib new (grind auto) next ∙ sym (ap (λ it. sealed_to_come it next) sealed)) (ap (λ it. it.held) sealed) way.read-in-Right.ensures.tells))
+    ]
+  ]

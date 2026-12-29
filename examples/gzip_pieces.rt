@@ -1,0 +1,38 @@
+use compression::gzip::{encode, Reader};
+use compression::Progress;
+
+fn main() {
+    // Two members, as `cat a.gz b.gz` gives them.
+    let mut file = encode(&b"sensor,23\n".repeat(10000));
+    file.extend_from_slice(&encode(b"the end\n"));
+
+    let mut left = 1_000_000;
+    let mut reader = Reader::new(left);
+    let mut buffer = Vec::with_capacity(4096);
+    let mut at = 0;
+    let mut members = 0;
+    let mut piece = Vec::new();
+    loop {
+        let progress = reader.read(&piece, &mut buffer, 4096);
+        left -= buffer.len();
+        buffer.clear();
+        piece.clear();
+        match progress {
+            Progress::Output => {}
+            Progress::Input => {
+                assert!(at < file.len(), "the file ends too early");
+                let end = (at + 100).min(file.len());
+                piece = file[at..end].to_vec();
+                at = end;
+            }
+            Progress::Done => {
+                members += 1;
+                piece = reader.rest().to_vec();
+                if piece.is_empty() && at == file.len() { break; }
+                reader = Reader::new(left);
+            }
+            Progress::Failed => panic!("damaged, or above the limit"),
+        }
+    }
+    println!("{} bytes in {} members from {}", 1_000_000 - left, members, file.len());
+}

@@ -1,0 +1,156 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌%◌, ◌^◌
+from Rattle.compression_codecs.specs.Flow use flow_room, reached, to_come
+from Rattle.compression_codecs.specs.Gzip use ByteList, crc_update, on
+from Rattle.compression_codecs.specs.Snappy use Read, number_in, on_some
+from Rattle.compression_codecs.specs.Zlib use adler_update, after_start, big_in, checked_stream, plain_step
+from Rattle.compression_codecs.types use flow-Progress, gzip-Reader, heading-Header, heading-Next, heading-Part, sealed-Sealed, sealed-Stage, zlib-Reader, zlib-Start
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- What a reader in pieces promises
+
+-- `was` and `now` say what a reader gives for all the input that can still come, before and after this piece.
+unfoldable pub Reads : (was now : List ℕ → Read) (input before after : List ℕ) (room : ℕ) → Type 0
+Reads was now input before after room = (added : List ℕ) × (after ≡ before ++ added) × (length added ≤ room)
+  × ((more : List ℕ) → ByteList more → was (input ++ more) ≡ on_some (now more) (λ it. some (added ++ it.0, it.1)))
+
+unfoldable pub Reports : flow-Progress → (now : List ℕ → Read) (rest : List ℕ) (added room : ℕ) → Type 0
+Reports flow-Progress.Input now _ _ _ = now [] ≡ none
+Reports flow-Progress.Output _ _ added room = added ≡ room
+Reports flow-Progress.Done now rest _ _ = (more : List ℕ) → ByteList more → now more ≡ some ([], rest ++ more)
+Reports flow-Progress.Failed now _ _ _ = (more : List ℕ) → now more ≡ none
+
+-- ---- Checksums that go on
+
+abbrev pub sum_next : (zipped : Bool) → (sum : ℕ) → List ℕ → ℕ
+sum_next true sum bytes = crc_update 3988292384 sum bytes
+sum_next false sum bytes = adler_update sum bytes
+
+abbrev pub size_next : ℕ → List ℕ → ℕ
+size_next size bytes = (size + length bytes) % 2 ^ 32
+
+-- What follows a right trailer.
+abbrev pub trailer_in : (zipped : Bool) → (sum size : ℕ) → List ℕ → Option (List ℕ)
+trailer_in true sum size text = on_some (number_in 4 text) (λ a. on_some (number_in 4 a.1) (λ b. cond (eqb a.0 sum && eqb b.0 size) (some b.1) none))
+trailer_in false sum _ text = on_some (big_in text) (λ a. cond (eqb a.0 sum) (some a.1) none)
+
+-- The rest of the blocks, checked together with the output that is out already.
+abbrev pub sealed_from : (zipped : Bool) → (sum size : ℕ) → List ℕ × List ℕ → Read
+sealed_from zipped sum size it = on_some (trailer_in zipped (sum_next zipped sum it.0) (size_next size it.0) it.1) (λ rest. some (it.0, rest))
+
+abbrev pub sealed_step : (zipped : Bool) → Read → Read
+sealed_step zipped blocks = on_some blocks (sealed_from zipped (cond zipped 0 1) 0)
+
+abbrev pub sealed_in : sealed-Stage → sealed-Sealed → List ℕ → Read
+sealed_in sealed-Stage.Blocks sealed more = on_some (to_come sealed.flow more) (sealed_from sealed.zipped sealed.sum sealed.size)
+sealed_in sealed-Stage.Trailer sealed more = on_some (trailer_in sealed.zipped sealed.sum sealed.size (sealed.held ++ more)) (λ rest. some ([], rest))
+sealed_in sealed-Stage.Over sealed more = some ([], sealed.held ++ more)
+sealed_in sealed-Stage.Broken _ _ = none
+
+abbrev pub sealed_to_come : sealed-Sealed → List ℕ → Read
+sealed_to_come sealed more = sealed_in sealed.stage sealed more
+
+abbrev pub InTrailer : sealed-Sealed → Type 0
+InTrailer sealed = sealed.stage ≡ sealed-Stage.Trailer
+
+-- ---- zlib
+
+-- `zlib_step`, for a reader that keeps only the part of a dictionary that copies can reach.
+abbrev pub zlib_pieces : (dictionary : List ℕ) (limit : ℕ) (text : List ℕ) → Read
+zlib_pieces dictionary limit text = on_some (after_start dictionary text) (λ it. on_some (plain_step (reached it.0) (flow_room it.0 limit) it.1) checked_stream)
+
+abbrev pub zlib_to_come : zlib-Reader → List ℕ → Read
+zlib_to_come reader more = cond reader.begun (sealed_to_come reader.sealed more) (zlib_pieces reader.dictionary reader.limit (reader.held ++ more))
+
+abbrev pub zlib_rest : zlib-Reader → List ℕ
+zlib_rest reader = reader.sealed.held
+
+-- Whether a header is complete, and right whatever follows.
+unfoldable pub IsStart : zlib-Start → (dictionary held : List ℕ) → Type 0
+IsStart zlib-Start.Wait dictionary held = after_start dictionary held ≡ none
+IsStart zlib-Start.Bad dictionary held = (more : List ℕ) → after_start dictionary (held ++ more) ≡ none
+IsStart (zlib-Start.Right asks) dictionary held = (cond asks 6 2 ≤ length held)
+  × ((more : List ℕ) → after_start dictionary (held ++ more) ≡ some (cond asks dictionary [], drop (cond asks 6 2) held ++ more))
+
+-- ---- GZIP headers, a byte at a time
+
+abbrev pub crc_next : (crc byte : ℕ) → ℕ
+crc_next crc byte = crc_update 3988292384 crc (byte ∷ [])
+
+-- What a header still asks for once its optional fields up to one are done. `none` if that was all.
+abbrev pub part_after : (flags done : ℕ) → Option heading-Part
+part_after flags zero = cond (on flags 4) (some heading-Part.SizeLow) (cond (on flags 8) (some heading-Part.Name) (cond (on flags 16) (some heading-Part.Comment) (cond (on flags 2) (some heading-Part.CheckLow) none)))
+part_after flags (suc zero) = cond (on flags 8) (some heading-Part.Name) (cond (on flags 16) (some heading-Part.Comment) (cond (on flags 2) (some heading-Part.CheckLow) none))
+part_after flags (suc (suc zero)) = cond (on flags 16) (some heading-Part.Comment) (cond (on flags 2) (some heading-Part.CheckLow) none)
+part_after flags (suc (suc (suc _))) = cond (on flags 2) (some heading-Part.CheckLow) none
+
+abbrev pub right_at : (at byte : ℕ) → Bool
+right_at zero byte = eqb byte 31
+right_at (suc zero) byte = eqb byte 139
+right_at (suc (suc zero)) byte = eqb byte 8
+right_at (suc (suc (suc zero))) byte = ltb byte 32
+right_at (suc (suc (suc (suc _)))) _ = true
+
+-- The part that the next byte belongs to, its number, the flags and the checksum so far.
+abbrev pub Place : Type 0
+Place = heading-Part × ℕ × ℕ × ℕ
+
+abbrev pub place : heading-Header → Place
+place header = (header.part, header.at, header.flags, header.crc)
+
+abbrev pub first_place : Place
+first_place = (heading-Part.Fixed, 0, 0, 0)
+
+-- Where a byte leads: nowhere, past the header, or to another place in it.
+abbrev pub Led : Type 0
+Led = Option (Option Place)
+
+abbrev pub led : heading-Next → Place → Led
+led heading-Next.More place = some (some place)
+led heading-Next.Go _ = some none
+led heading-Next.Bad _ = none
+
+abbrev pub enter_at : Place → Option heading-Part → Led
+enter_at _ none = some none
+enter_at it (some part) = some (some (part, it.1, it.2, it.3))
+
+abbrev pub enter_after : (done : ℕ) → Place → Led
+enter_after done it = enter_at it (part_after it.2 done)
+
+abbrev pub part_next : heading-Part → (at flags crc after byte : ℕ) → Led
+part_next heading-Part.Fixed at flags _ after byte = cond (right_at at byte)
+  (cond (leb 9 at) (enter_after 0 (heading-Part.Fixed, at, cond (eqb at 3) byte flags, after)) (some (some (heading-Part.Fixed, at + 1, cond (eqb at 3) byte flags, after)))) none
+part_next heading-Part.SizeLow _ flags _ after byte = some (some (heading-Part.SizeHigh, byte, flags, after))
+part_next heading-Part.SizeHigh at flags _ after byte = cond (eqb (at % 256 + byte * 256) 0) (enter_after 1 (heading-Part.SizeHigh, at % 256 + byte * 256, flags, after)) (some (some (heading-Part.Extra, at % 256 + byte * 256, flags, after)))
+part_next heading-Part.Extra at flags _ after _ = cond (leb at 1) (enter_after 1 (heading-Part.Extra, at, flags, after)) (some (some (heading-Part.Extra, at - 1, flags, after)))
+part_next heading-Part.Name at flags _ after byte = cond (eqb byte 0) (enter_after 2 (heading-Part.Name, at, flags, after)) (some (some (heading-Part.Name, at, flags, after)))
+part_next heading-Part.Comment at flags _ after byte = cond (eqb byte 0) (enter_after 3 (heading-Part.Comment, at, flags, after)) (some (some (heading-Part.Comment, at, flags, after)))
+part_next heading-Part.CheckLow _ flags crc after byte = cond (eqb byte (crc % 256)) (some (some (heading-Part.CheckHigh, crc / 256 % 256, flags, after))) none
+part_next heading-Part.CheckHigh at _ _ _ byte = cond (eqb byte at) (some none) none
+
+abbrev pub header_next : Place → (byte : ℕ) → Led
+header_next it byte = part_next it.0 it.1 it.2 it.3 (crc_next it.3 byte) byte
+
+-- What follows the header.
+abbrev pub header_in : Place → List ℕ → Option (List ℕ)
+header_in _ [] = none
+header_in it (byte ∷ text) = elim (header_next it byte) [ none ↦ none | some next ↦ elim next [ none ↦ some text | some next ↦ header_in next text ] ]
+
+abbrev pub header_led : heading-Next → Place → List ℕ → Option (List ℕ)
+header_led heading-Next.More place text = header_in place text
+header_led heading-Next.Go _ text = some text
+header_led heading-Next.Bad _ _ = none
+
+abbrev pub IsMore : heading-Next → Type 0
+IsMore next = next ≡ heading-Next.More
+
+abbrev pub gzip_to_come : gzip-Reader → List ℕ → Read
+gzip_to_come reader more = cond reader.begun (sealed_to_come reader.sealed more)
+  (on_some (header_in (place reader.header) more) (λ text. sealed_step true (plain_step [] reader.limit text)))
+
+abbrev pub gzip_rest : gzip-Reader → List ℕ
+gzip_rest reader = reader.sealed.held

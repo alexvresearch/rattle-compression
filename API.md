@@ -35,16 +35,16 @@ except where noted below.
 - `zstd` caps explicit window descriptors at 512 MiB. For single-segment frames the window is the content size, bounded by the output limit in the aggregate readers.
 - DEFLATE copies reach the last 32 KiB of a preset dictionary. Supply the whole dictionary to zlib so its Adler-32 identifier can be checked.
 
-## Reading DEFLATE in pieces (unreleased on main)
+## Reading in pieces (unreleased on main)
 
-`raw::Reader` takes the input in pieces of any size and gives as much output as
-you have room for. It keeps the last 32 KiB of output and little else, so a
-stream can be larger than memory.
+`raw::Reader`, `zlib::Reader` and `gzip::Reader` take the input in pieces of any
+size and give as much output as you have room for. They keep the last 32 KiB of
+output and little else, so a stream can be larger than memory.
 
 | Call | What it does |
 | --- | --- |
-| `Reader::new(limit)` | A reader for one stream of at most `limit` bytes |
-| `Reader::with(dictionary, limit)` | The same for a stream written with a dictionary |
+| `Reader::new(limit)` | A reader for one stream or member of at most `limit` bytes |
+| `Reader::with(dictionary, limit)` | The same with a dictionary, for `raw` and `zlib` |
 | `read(input, output, room)` | Take a piece, and add at most `room` bytes to `output` |
 | `rest()` | The input after the end of the stream |
 
@@ -57,9 +57,17 @@ stream can be larger than memory.
 | `Done` | The stream is complete and all of it is given out |
 | `Failed` | The stream is damaged or passes the limit |
 
-The reader takes all of each piece, so don't give it the same bytes twice. It is
-proved that however you cut the input, and whatever room you give, the output is
-what `decode_within` gives for the whole. [An example with a small buffer](examples/raw_reader.rt)
+The reader takes all of each piece, so don't give it the same bytes twice.
+`Done` means that the checksum is right too. Output that you got earlier is not
+checked yet, so don't trust it before `Done`.
+
+It is proved that however you cut the input, and whatever room you give, the
+output and the rest are what `decode_stream` and `decode_member` give for the
+whole. A name, comment or extra field in a GZIP header can have any size without
+using memory. `gzip::Reader` reads one member. If `rest()` isn't empty, start
+another reader with it.
+
+[A small buffer](examples/raw_reader.rt) · [A file with two GZIP members](examples/gzip_pieces.rt)
 
 ## Reading one zlib stream (unreleased on main)
 

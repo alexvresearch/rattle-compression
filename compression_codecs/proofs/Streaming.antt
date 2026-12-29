@@ -659,9 +659,10 @@ flow-impl-Flow-read-returns-clause-tells known =
 
 -- ---- For the outside
 
+pub whole-room : (limit : ℕ) → limit < 18446744073709551616 → flow_room [] limit ≡ limit
+unfolding flow_room
+whole-room limit less = ap (λ it. cond it limit 18446744073709551615) (let it : leb limit 18446744073709551615 ≡ true = (let less : limit ≤ 18446744073709551615 = omega less in grind only less) in it)
+
 pub raw-impl-Reader-new-returns : needs.raw-impl-Reader-new-returns-goal {𝓁}
 unfolding flow_room
-raw-impl-Reader-new-returns known more = known.new.ensures.value more ∙ ap (λ limit. plain_step [] limit more) (fits known.args.limit (omega (known.ranges.limit, known.wide_words.address_space)))
-  where
-    fits : (limit : ℕ) → limit < 18446744073709551616 → flow_room [] limit ≡ limit
-    fits limit less = ap (λ it. cond it limit 18446744073709551615) (let it : leb limit 18446744073709551615 ≡ true = (let less : limit ≤ 18446744073709551615 = omega less in grind only less) in it)
+raw-impl-Reader-new-returns known more = known.new.ensures.value more ∙ ap (λ limit. plain_step [] limit more) (whole-room known.args.limit (omega (known.ranges.limit, known.wide_words.address_space)))

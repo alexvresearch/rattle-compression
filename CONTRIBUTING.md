@@ -47,7 +47,7 @@ bad indices, integer overflow, endless loops and panics.
 | Part | What is proved |
 | --- | --- |
 | Readers of [DEFLATE](compression_codecs/specs/Deflate.antt), [GZIP](compression_codecs/specs/Gzip.antt), [zlib](compression_codecs/specs/Zlib.antt), [Snappy](compression_codecs/specs/Snappy.antt), [LZ4](compression_lz4/specs/Lib.antt) and [Zstandard](compression_zstd/specs) | The result is what the format's rules give, and `None` exactly if they give nothing, the size is wrong or a limit is passed |
-| [Reading in pieces](compression_codecs/specs/Flow.antt) | Any way of cutting the input and the output gives what the whole stream gives. The reader asks for input only if it has none to go on with |
+| Reading [DEFLATE](compression_codecs/specs/Flow.antt), [zlib and GZIP](compression_codecs/specs/Sealed.antt) in pieces | Any way of cutting the input and the output gives what the whole stream gives. The reader asks for input only if it has none to go on with |
 | Writers | Decoding the result by those same rules gives the input back, for every input and level. A Snappy block needs less than 4 GiB |
 | [Matches and tables](compression_zstd/specs/Writing.antt) | A match names bytes that really are the same. Tables fit their format. Writing only adds bytes |
 | [Checksums](compression_codecs/specs) | The value, by its definition bit by bit or byte by byte |

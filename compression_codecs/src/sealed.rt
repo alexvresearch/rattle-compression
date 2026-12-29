@@ -1,0 +1,125 @@
+//! Blocks with a checksum behind them, read in pieces. zlib and GZIP differ
+//! only in what stands before the blocks and in how the trailer looks.
+
+use crate::adler::adler32_update;
+use crate::crc::crc32_update;
+use crate::cursor::Cursor;
+use crate::flow::{Flow, Progress};
+use crate::zlib::big;
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌^◌, ◌%◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.List use length };
+ghost { from std.List use List, [], ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// Where the reader is.
+#[derive(Drop)]
+pub(crate) enum Stage { Blocks, Trailer, Over, Broken }
+
+#[derive(Drop)]
+pub(crate) struct Sealed {
+    flow: Flow,
+    /// Whether the trailer is that of GZIP.
+    zipped: bool,
+    /// The checksum and the size of the output so far.
+    sum: u32,
+    size: u32,
+    /// The input after the blocks.
+    held: Vec<u8>,
+    stage: Stage,
+    ghost whole: { specs.sum_next zipped sum [] ≡ sum },
+}
+
+fn add(zipped: bool, sum: u32, bytes: &[u8]) -> u32
+    ensures value { result ≡ specs.sum_next zipped sum bytes.now }
+    ensures whole { specs.sum_next zipped result [] ≡ result }
+{
+    if zipped { crc32_update(sum, bytes) } else { adler32_update(sum, bytes) }
+}
+
+/// What follows the trailer, if it is right.
+fn trailer<'a>(zipped: bool, sum: u32, size: u32, text: &'a [u8]) -> Option<&'a [u8]>
+    ensures { elim result [ Some it ↦ Some it.now | None ↦ None ] ≡ specs.trailer_in zipped sum size text.now }
+{
+    let mut cursor = Cursor { rest: text };
+    if zipped {
+        if cursor.number(4)? != sum || cursor.number(4)? != size { return None; }
+    } else if big(&mut cursor)? != sum {
+        return None;
+    }
+    Some(cursor.rest)
+}
+
+impl Sealed {
+    pub(crate) fn new(flow: Flow, zipped: bool) -> Sealed
+        ensures { (more : List _) → specs.sealed_to_come result more ≡ specs.sealed_step zipped (specs.to_come flow more) }
+    {
+        Sealed { flow, zipped, sum: if zipped { 0 } else { 1 }, size: 0, held: Vec::new(), stage: Stage::Blocks }
+    }
+
+    /// Nothing more can come.
+    pub(crate) fn broken() -> Sealed
+        ensures { (more : List _) → specs.sealed_to_come result more ≡ None }
+    {
+        Sealed { flow: Flow::new(&[], 0), zipped: false, sum: 1, size: 0, held: Vec::new(), stage: Stage::Broken }
+    }
+
+    /// Check the trailer once it is here.
+    fn finish(&mut self) -> Progress
+        requires { specs.InTrailer self.old }
+        ensures same { (more : List _) → specs.sealed_to_come self.old more ≡ specs.sealed_to_come self.new more }
+        ensures tells { specs.Reports result (specs.sealed_to_come self.new) self.new.held 0 1 }
+    {
+        if self.held.len() < (if self.zipped { 8 } else { 4 }) { return Progress::Input; }
+        match trailer(self.zipped, self.sum, self.size, &self.held) {
+            Some(rest) => {
+                self.held = rest.to_vec();
+                self.stage = Stage::Over;
+                Progress::Done
+            }
+            None => {
+                self.stage = Stage::Broken;
+                Progress::Failed
+            }
+        }
+    }
+
+    pub(crate) fn read(&mut self, input: &[u8], output: &mut Vec<u8>, room: usize) -> Progress
+        ensures same { specs.Reads (specs.sealed_to_come self.old) (specs.sealed_to_come self.new) input.now output.old output.new room }
+        ensures tells { specs.Reports result (specs.sealed_to_come self.new) self.new.held (length output.new - length output.old) room }
+    {
+        match &self.stage {
+            Stage::Blocks => {
+                let from = output.len();
+                let progress = self.flow.read(input, output, room);
+                self.sum = add(self.zipped, self.sum, &output[from..]);
+                self.size = self.size.wrapping_add(((output.len() - from) % 0x1_0000_0000) as u32);
+                match progress {
+                    Progress::Done => {
+                        self.held = self.flow.rest().to_vec();
+                        self.stage = Stage::Trailer;
+                        self.finish()
+                    }
+                    _ => progress,
+                }
+            }
+            Stage::Trailer => {
+                self.held.extend_from_slice(input);
+                self.finish()
+            }
+            Stage::Over => {
+                self.held.extend_from_slice(input);
+                Progress::Done
+            }
+            Stage::Broken => Progress::Failed,
+        }
+    }
+
+    /// The input after the trailer, once `read` says `Done`.
+    pub(crate) fn rest(&self) -> &[u8]
+        ensures { result.now ≡ self.now.held }
+    {
+        &self.held
+    }
+}

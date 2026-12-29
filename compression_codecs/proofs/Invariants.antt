@@ -377,3 +377,9 @@ flow-run = record {
   loop-more = λ now. (now.sent ≤ length now.out.old) × specs.Goes now.most now.args.phase now.args.out.old (specs.ahead now.args.bits.old) now.phase now.out.old (specs.ahead now.bits.old);
   loop-more-measure = λ now. specs.rank now.phase (specs.ahead now.bits);
 }
+
+abbrev pub heading-impl-Header-read : goal.heading-impl-Header-read-given {0}
+heading-impl-Header-read = record {
+  loop-rest = λ now. (more : List ℕ) → specs.header_in (specs.place now.self-initial.old) (now.input.now ++ more) ≡ specs.header_in (specs.place now.self.old) (now.rest.now ++ more);
+  loop-rest-measure = λ now. length now.rest;
+}

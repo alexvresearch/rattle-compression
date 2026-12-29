@@ -29,6 +29,8 @@ pub mod Heading
 pub mod Shifting
 pub mod Flowing
 pub mod Streaming
+pub mod Headers
+pub mod Sealing
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.compression_codecs.crate.proofs.Older use older-at, older-later, older-none, older-set
