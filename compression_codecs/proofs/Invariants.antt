@@ -365,3 +365,15 @@ widths-sorted = record {
   loop-keys = λ now. specs.padded (drop now.extra now.counts.now) now.extra now.keys ≡ specs.keys_of now.round now.counts.now;
   loop-keys-measure = λ now. length now.counts - now.extra;
 }
+
+abbrev pub flow-tokens : goal.flow-tokens-given {0}
+flow-tokens = record {
+  loop-out = λ now. (now.sent ≤ length now.out.old) × specs.Tokens now.most (specs.rows_now now.literals.now) (specs.distances_now now.distances.now) specs.full now.args.out.old (specs.ahead now.args.bits.old) now.out.old (specs.ahead now.bits.old);
+  loop-out-measure = λ now. length (specs.ahead now.bits);
+}
+
+abbrev pub flow-run : goal.flow-run-given {0}
+flow-run = record {
+  loop-more = λ now. (now.sent ≤ length now.out.old) × specs.Goes now.most now.args.phase now.args.out.old (specs.ahead now.args.bits.old) now.phase now.out.old (specs.ahead now.bits.old);
+  loop-more-measure = λ now. specs.rank now.phase (specs.ahead now.bits);
+}

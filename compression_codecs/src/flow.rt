@@ -1,0 +1,306 @@
+use crate::bits::Bits;
+use crate::copies::copy;
+use crate::cursor::Cursor;
+use crate::huffman::Codes;
+use crate::inflate::{dynamic, fixed, pair};
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌*◌, ◌-◌, ◌≤◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from std.Bool use false, true };
+ghost { from std.List use List, [], ◌++◌ };
+ghost { from native.List use drop, length };
+ghost { from std.Path use ◌≡◌ };
+
+/// How far a reader of a stream in pieces has come.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Progress {
+    /// All output so far is out, and the stream goes on: give the next piece.
+    Input,
+    /// There is no room left. Read again, without input, to get more.
+    Output,
+    /// The stream is complete and all its output is out.
+    Done,
+    /// The input is damaged, or its output is larger than the limit.
+    Failed,
+}
+
+/// What a block holds.
+#[derive(Drop)]
+pub(crate) enum Step {
+    /// This many bytes as they are.
+    Stored(usize),
+    /// Symbols of these codes.
+    Coded(Codes, Option<Codes>),
+}
+
+#[derive(Drop)]
+pub(crate) enum Phase {
+    /// The next bits begin a block.
+    Between,
+    /// In a block, which can be the last.
+    Inside(bool, Step),
+    Over,
+    Broken,
+}
+
+/// Why the symbols stop.
+#[derive(Drop)]
+pub(crate) enum Stop { End, Full, Stuck }
+
+/// How far back a copy can reach.
+const REACH: usize = 32768;
+
+/// A reader of DEFLATE that gets its input in pieces.
+#[derive(Drop)]
+pub(crate) struct Flow {
+    held: Vec<u8>,
+    /// How many bytes of `held` are read, and how many bits of the next one.
+    at: usize,
+    skip: usize,
+    phase: Phase,
+    /// The output that copies can still reach, and then what isn't out yet.
+    out: Vec<u8>,
+    sent: usize,
+    /// How long `out` can get.
+    most: usize,
+    ghost inside: { 8 * at + skip ≤ 8 * length held },
+    ghost part: { skip < 8 },
+    ghost given: { sent ≤ length out },
+    ghost fits: { length out ≤ most },
+}
+
+/// One symbol with what belongs to it. Whether it ends the block.
+#[inline(always)]
+fn token(literals: &Codes, distances: &Option<Codes>, bits: &mut Bits<'_>, out: &mut Vec<u8>, most: usize) -> Option<bool>
+    requires { length out.old ≤ most }
+    ensures token { elim result [ Some ends ↦ Some ((ends, out.new), specs.ahead bits.new) | None ↦ None ] ≡ specs.token_in most (specs.rows_now literals.now) (specs.distances_now distances.now) out.old (specs.ahead bits.old) }
+    ensures same { result ≡ None → out.new ≡ out.old }
+    ensures room { (length out.old ≤ length out.new) × (length out.new ≤ most) }
+{
+    let symbol = literals.symbol(bits)?;
+    if symbol == 256 { return Some(true); }
+    if symbol < 256 {
+        if most <= out.len() { return None; }
+        out.push(symbol as u8);
+        return Some(false);
+    }
+    let (len, back) = pair(distances, symbol, bits)?;
+    if back > out.len() || len > most - out.len() { return None; }
+    copy(out, back, len);
+    Some(false)
+}
+
+/// Symbols up to the end of the block, the end of the input, or until `room`
+/// bytes aren't out yet.
+fn tokens(literals: &Codes, distances: &Option<Codes>, bits: &mut Bits<'_>, out: &mut Vec<u8>, most: usize, sent: usize, room: usize) -> Stop
+    requires { (length out.old ≤ most) × (sent ≤ length out.old) }
+    ensures tokens { specs.Tokens most (specs.rows_now literals.now) (specs.distances_now distances.now) result out.old (specs.ahead bits.old) out.new (specs.ahead bits.new) }
+    ensures full { specs.IsFull result → room ≤ length out.new - sent }
+    ensures stuck { specs.IsStuck result → specs.token_in most (specs.rows_now literals.now) (specs.distances_now distances.now) out.new (specs.ahead bits.new) ≡ None }
+    ensures less { specs.IsEnd result → length (specs.ahead bits.new) < length (specs.ahead bits.old) }
+{
+    loop {
+        if out.len() - sent >= room { return Stop::Full; }
+        let mut next = bits.again();
+        match token(literals, distances, &mut next, out, most) {
+            Some(ends) => {
+                *bits = next;
+                if ends { return Stop::End; }
+            }
+            None => { return Stop::Stuck; }
+        }
+    }
+}
+
+/// The bytes after the size of a stored block, and that size.
+fn stored(bits: &mut Bits<'_>, free: usize) -> Option<usize>
+    ensures { elim result [ Some it ↦ Some (inl it, specs.ahead bits.new) | None ↦ None ] ≡ specs.stored_head free (specs.bytes_left (specs.ahead bits.old)) }
+{
+    let mut cursor = Cursor { rest: bits.bytes() };
+    let size = cursor.number(2)?;
+    let turned = cursor.number(2)?;
+    if size as u64 + turned as u64 != 65535 || size as usize > free { return None; }
+    *bits = Bits::new(cursor.rest);
+    Some(size as usize)
+}
+
+fn body(bits: &mut Bits<'_>, kind: usize, free: usize) -> Option<Step>
+    ensures { elim result [ Some it ↦ Some (specs.step_now it, specs.ahead bits.new) | None ↦ None ] ≡ specs.body_in free kind (specs.ahead bits.old) }
+{
+    if kind == 0 {
+        let size = stored(bits, free)?;
+        return Some(Step::Stored(size));
+    }
+    let (literals, distances) = if kind == 1 { fixed()? } else if kind == 2 { dynamic(bits)? } else { return None; };
+    Some(Step::Coded(literals, distances))
+}
+
+/// The start of a block, up to its first symbol or byte.
+fn head(bits: &mut Bits<'_>, free: usize) -> Option<(bool, Step)>
+    ensures { elim result [ Some it ↦ Some ((it.0, specs.step_now it.1), specs.ahead bits.new) | None ↦ None ] ≡ specs.head_in free (specs.ahead bits.old) }
+{
+    let last = bits.number(1)?;
+    let kind = bits.number(2)?;
+    let step = body(bits, kind, free)?;
+    Some((last != 0, step))
+}
+
+/// Where the reader goes after a block.
+fn after(last: bool) -> Phase
+    ensures { result ≡ specs.after_block last }
+{
+    if last { Phase::Over } else { Phase::Between }
+}
+
+/// Go into the next block, once its start is there. No start is longer than
+/// 1024 bytes.
+fn begin(bits: &mut Bits<'_>, out: &Vec<u8>, most: usize, sent: usize, room: usize) -> (Phase, bool)
+    requires { length out.now ≤ most }
+    ensures goes { specs.Goes most specs.between out.now (specs.ahead bits.old) result.0 out.now (specs.ahead bits.new) }
+    ensures rests { result.1 ≡ false → specs.Rests most result.0 out.now sent room (specs.ahead bits.new) }
+    ensures less { result.1 ≡ true → specs.rank result.0 (specs.ahead bits.new) < specs.rank specs.between (specs.ahead bits.old) }
+{
+    let mut next = bits.again();
+    match head(&mut next, most - out.len()) {
+        Some((last, step)) => {
+            *bits = next;
+            (Phase::Inside(last, step), true)
+        }
+        None => if bits.size().0 >= 1024 { (Phase::Broken, false) } else { (Phase::Between, false) },
+    }
+}
+
+/// Go on with symbols. No symbol with its copy is longer than 48 bits.
+fn coded(last: bool, literals: Codes, distances: Option<Codes>, bits: &mut Bits<'_>, out: &mut Vec<u8>, most: usize, sent: usize, room: usize) -> (Phase, bool)
+    requires { (length out.old ≤ most) × (sent ≤ length out.old) }
+    ensures goes { specs.Goes most (specs.in_codes last «literals» «distances») out.old (specs.ahead bits.old) result.0 out.new (specs.ahead bits.new) }
+    ensures rests { result.1 ≡ false → specs.Rests most result.0 out.new sent room (specs.ahead bits.new) }
+    ensures less { result.1 ≡ true → specs.rank result.0 (specs.ahead bits.new) < 2 * length (specs.ahead bits.old) }
+{
+    match tokens(&literals, &distances, bits, out, most, sent, room) {
+        Stop::End => (after(last), true),
+        Stop::Full => (Phase::Inside(last, Step::Coded(literals, distances)), false),
+        Stop::Stuck => if bits.size().0 >= 6 { (Phase::Broken, false) } else { (Phase::Inside(last, Step::Coded(literals, distances)), false) },
+    }
+}
+
+/// Go on with bytes as they are.
+fn plain(last: bool, count: usize, bits: &mut Bits<'_>, out: &mut Vec<u8>, most: usize, sent: usize, room: usize) -> (Phase, bool)
+    requires { (length out.old ≤ most) × (sent ≤ length out.old) }
+    ensures goes { specs.Goes most (specs.in_bytes last count) out.old (specs.ahead bits.old) result.0 out.new (specs.ahead bits.new) }
+    ensures rests { result.1 ≡ false → specs.Rests most result.0 out.new sent room (specs.ahead bits.new) }
+    ensures less { result.1 ≡ true → specs.rank result.0 (specs.ahead bits.new) ≤ 2 * length (specs.ahead bits.old) }
+{
+    if count > most - out.len() { return (Phase::Broken, false); }
+    let bytes = bits.bytes();
+    let size = count.min(bytes.len()).min(room.saturating_sub(out.len() - sent));
+    let (now, rest) = bytes.split_at(size);
+    out.extend_from_slice(now);
+    *bits = Bits::new(rest);
+    if size == count { (after(last), true) } else { (Phase::Inside(last, Step::Stored(count - size)), false) }
+}
+
+/// One step. Whether there can be another.
+fn advance(phase: Phase, bits: &mut Bits<'_>, out: &mut Vec<u8>, most: usize, sent: usize, room: usize) -> (Phase, bool)
+    requires { (length out.old ≤ most) × (sent ≤ length out.old) }
+    ensures goes { specs.Goes most «phase» out.old (specs.ahead bits.old) result.0 out.new (specs.ahead bits.new) }
+    ensures rests { result.1 ≡ false → specs.Rests most result.0 out.new sent room (specs.ahead bits.new) }
+    ensures less { result.1 ≡ true → specs.rank result.0 (specs.ahead bits.new) < specs.rank «phase» (specs.ahead bits.old) }
+{
+    match phase {
+        Phase::Between => begin(bits, out, most, sent, room),
+        Phase::Inside(last, Step::Coded(literals, distances)) => coded(last, literals, distances, bits, out, most, sent, room),
+        Phase::Inside(last, Step::Stored(count)) => plain(last, count, bits, out, most, sent, room),
+        Phase::Over => (Phase::Over, false),
+        Phase::Broken => (Phase::Broken, false),
+    }
+}
+
+/// All steps that this input and this room allow.
+fn run(phase: Phase, bits: &mut Bits<'_>, out: &mut Vec<u8>, most: usize, sent: usize, room: usize) -> Phase
+    requires { (length out.old ≤ most) × (sent ≤ length out.old) }
+    ensures goes { specs.Goes most «phase» out.old (specs.ahead bits.old) result out.new (specs.ahead bits.new) }
+    ensures rests { specs.Rests most result out.new sent room (specs.ahead bits.new) }
+{
+    let mut phase = phase;
+    loop {
+        let (next, more) = advance(phase, bits, out, most, sent, room);
+        if !more { return next; }
+        phase = next;
+    }
+}
+
+impl Flow {
+    /// Copies can reach the end of the dictionary. At most `limit` bytes come
+    /// out in all.
+    pub(crate) fn new(dictionary: &[u8], limit: usize) -> Flow
+        ensures { (more : List _) → specs.to_come result more ≡ specs.plain_step (specs.reached dictionary.now) (specs.flow_room dictionary.now limit) more }
+    {
+        let out = dictionary[dictionary.len().saturating_sub(REACH)..].to_vec();
+        let sent = out.len();
+        Flow { held: Vec::new(), at: 0, skip: 0, phase: Phase::Between, sent, most: sent.saturating_add(limit), out }
+    }
+
+    /// Put input behind what isn't read yet.
+    fn take_in(&mut self, input: &[u8])
+        ensures { (more : List _) → specs.to_come self.old (input.now ++ more) ≡ specs.to_come self.new more }
+    {
+        if self.at > self.held.len() / 2 {
+            self.held = self.held[self.at..].to_vec();
+            self.at = 0;
+        }
+        self.held.extend_from_slice(input);
+    }
+
+    fn go(&mut self, room: usize)
+        ensures same { (more : List _) → specs.ByteList more → specs.to_come self.old more ≡ specs.to_come self.new more }
+        ensures rests { specs.Rests self.new.most self.new.phase self.new.out self.new.sent room (specs.ahead_of self.new) }
+        ensures sent { self.new.sent ≡ self.old.sent }
+    {
+        let mut bits = Bits::at(&self.held, self.at, self.skip);
+        let phase = std::mem::replace(&mut self.phase, Phase::Broken);
+        let phase = run(phase, &mut bits, &mut self.out, self.most, self.sent, room);
+        let (whole, part) = bits.size();
+        self.phase = phase;
+        self.at = self.held.len() - whole - (part + 7) / 8;
+        self.skip = (8 - part) % 8;
+    }
+
+    /// Give out what there is room for, and forget what no copy can reach.
+    fn hand_out(&mut self, output: &mut Vec<u8>, room: usize)
+        ensures { specs.GaveOut self.old self.new output.old output.new room }
+    {
+        let size = room.min(self.out.len() - self.sent);
+        output.extend_from_slice(&self.out[self.sent..self.sent + size]);
+        self.sent += size;
+        if self.sent > 4 * REACH {
+            let from = self.sent - REACH;
+            self.out = self.out[from..].to_vec();
+            self.sent = REACH;
+            self.most -= from;
+        }
+    }
+
+    pub(crate) fn read(&mut self, input: &[u8], output: &mut Vec<u8>, room: usize) -> Progress
+        ensures same { specs.ReadOn self.old self.new input.now output.old output.new room }
+        ensures tells { specs.Tells result self.new (length output.new - length output.old) room }
+    {
+        self.take_in(input);
+        self.go(room);
+        let full = self.out.len() - self.sent >= room;
+        self.hand_out(output, room);
+        if self.sent < self.out.len() { return Progress::Output; }
+        match &self.phase {
+            Phase::Over => Progress::Done,
+            Phase::Broken => Progress::Failed,
+            _ => if full { Progress::Output } else { Progress::Input },
+        }
+    }
+
+    /// The input after the end of the stream.
+    pub(crate) fn rest(&self) -> &[u8]
+        ensures { result.now ≡ specs.rest_of self.now }
+    {
+        &self.held[self.at + (self.skip + 7) / 8..]
+    }
+}

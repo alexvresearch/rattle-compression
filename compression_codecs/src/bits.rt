@@ -29,6 +29,29 @@ impl<'a> Bits<'a> {
         Bits { input, pos: 0, word: 0, left: 0 }
     }
 
+    /// Go on in the middle of the input, after `skip` bits of a byte.
+    pub(crate) fn at(input: &'a [u8], pos: usize, skip: usize) -> Bits<'a>
+        requires { (8 * pos + skip ≤ 8 * length input.now) × (skip < 8) }
+        ensures { specs.ahead result ≡ drop (8 * pos + skip) (specs.all_bits input.now) }
+    {
+        if skip == 0 { return Bits { input, pos, word: 0, left: 0 }; }
+        Bits { input, pos: pos + 1, word: (input[pos] as u64) >> skip, left: 8 - skip }
+    }
+
+    #[inline(always)]
+    pub(crate) fn again(&self) -> Bits<'a>
+        ensures { specs.ahead result ≡ specs.ahead self.now }
+    {
+        Bits { input: self.input, pos: self.pos, word: self.word, left: self.left }
+    }
+
+    /// How many whole bytes are ahead, and how many bits before them.
+    pub(crate) fn size(&self) -> (usize, usize)
+        ensures { (8 * result.0 + result.1 ≡ length (specs.ahead self.now)) × (result.1 < 8) }
+    {
+        (self.input.len() - self.pos + self.left / 8, self.left % 8)
+    }
+
     /// Load the last bytes one by one.
     fn load(&mut self)
         ensures same { specs.ahead self.new ≡ specs.ahead self.old }

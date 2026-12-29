@@ -37,7 +37,7 @@ fn step(steps: &[(usize, usize)], symbol: usize, bits: &mut Bits<'_>) -> Option<
 }
 
 /// The length and the distance of a copy.
-fn pair(distances: &Option<Codes>, symbol: usize, bits: &mut Bits<'_>) -> Option<(usize, usize)>
+pub(crate) fn pair(distances: &Option<Codes>, symbol: usize, bits: &mut Bits<'_>) -> Option<(usize, usize)>
     requires { 256 < symbol }
     ensures { elim result [ Some it ↦ Some (it, specs.ahead bits.new) | None ↦ None ] ≡ specs.pair_in (specs.distances_now distances.now) symbol (specs.ahead bits.old) }
 {
@@ -82,7 +82,7 @@ fn add(widths: &mut Vec<u8>, count: usize, width: u8)
     widths.resize(len, width);
 }
 
-fn fixed() -> Option<(Codes, Option<Codes>)>
+pub(crate) fn fixed() -> Option<(Codes, Option<Codes>)>
     ensures { elim result [ Some it ↦ Some (specs.pair_now it) | None ↦ None ] ≡ specs.fixed_pair }
 {
     let mut widths = Vec::with_capacity(288);
@@ -160,7 +160,7 @@ fn split(widths: &[u8], literals: usize, distances: usize) -> Option<(Codes, Opt
     Some((codes, Some(far)))
 }
 
-fn dynamic(bits: &mut Bits<'_>) -> Option<(Codes, Option<Codes>)>
+pub(crate) fn dynamic(bits: &mut Bits<'_>) -> Option<(Codes, Option<Codes>)>
     ensures { elim result [ Some it ↦ Some (specs.pair_now it, specs.ahead bits.new) | None ↦ None ] ≡ specs.dynamic_in (specs.ahead bits.old) }
 {
     let literals = bits.number(5)? + 257;

@@ -14,6 +14,7 @@ pub mod crc;
 mod crc_tables;
 mod cursor;
 mod deflate;
+mod flow;
 pub mod gzip;
 mod huffman;
 pub mod hybrid;
@@ -24,3 +25,5 @@ pub mod snappy;
 pub mod snappy_frames;
 mod widths;
 pub mod zlib;
+
+pub use flow::Progress;

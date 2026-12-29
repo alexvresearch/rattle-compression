@@ -174,7 +174,7 @@ bits-impl-Bits-a-number-returns-clause-number known =
   let value-is : known.value.result ≡ now.word % 2 ^ count = known.value.is ∙ ap (λ n. bit_and now.word (n - 1)) same ∙ bit_and-two-pow-sub-one count now.word in
   sym (ap (number_bits count) (sym known.fill.ensures.same ∙ known.skip.ensures.value) ∙ number-low count now.word (ahead known.args.self.new) ∙ ap (λ n. some (n, ahead known.args.self.new)) (sym value-is))
 
-drop-bytes : (bytes : List ℕ) (n : ℕ) → drop (8 * n) (all_bits bytes) ≡ all_bits (drop n bytes)
+pub drop-bytes : (bytes : List ℕ) (n : ℕ) → drop (8 * n) (all_bits bytes) ≡ all_bits (drop n bytes)
 drop-bytes bytes zero = refl
 drop-bytes [] (suc n) = drop_of_length-le [] {i = 8 * suc n} omega
 drop-bytes (byte ∷ bytes) (suc n) = ap (λ k. drop k (all_bits (byte ∷ bytes))) (let it : 8 * suc n ≡ 8 + 8 * n = omega in it)

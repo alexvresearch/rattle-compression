@@ -35,6 +35,32 @@ except where noted below.
 - `zstd` caps explicit window descriptors at 512 MiB. For single-segment frames the window is the content size, bounded by the output limit in the aggregate readers.
 - DEFLATE copies reach the last 32 KiB of a preset dictionary. Supply the whole dictionary to zlib so its Adler-32 identifier can be checked.
 
+## Reading DEFLATE in pieces (unreleased on main)
+
+`raw::Reader` takes the input in pieces of any size and gives as much output as
+you have room for. It keeps the last 32 KiB of output and little else, so a
+stream can be larger than memory.
+
+| Call | What it does |
+| --- | --- |
+| `Reader::new(limit)` | A reader for one stream of at most `limit` bytes |
+| `Reader::with(dictionary, limit)` | The same for a stream written with a dictionary |
+| `read(input, output, room)` | Take a piece, and add at most `room` bytes to `output` |
+| `rest()` | The input after the end of the stream |
+
+`read` returns a `Progress`:
+
+| Progress | What to do next |
+| --- | --- |
+| `Input` | Give the next piece. If there is none, the stream was cut off |
+| `Output` | All `room` was used. Call again, with an empty piece if you like |
+| `Done` | The stream is complete and all of it is given out |
+| `Failed` | The stream is damaged or passes the limit |
+
+The reader takes all of each piece, so don't give it the same bytes twice. It is
+proved that however you cut the input, and whatever room you give, the output is
+what `decode_within` gives for the whole. [An example with a small buffer](examples/raw_reader.rt)
+
 ## Reading one zlib stream (unreleased on main)
 
 `zlib::decode_stream(input, limit)` and

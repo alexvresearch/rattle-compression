@@ -1,0 +1,267 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Flowing {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.compression_codecs.crate.proofs.Blocks {𝓁} use symbol_step-left
+from Rattle.compression_codecs.crate.proofs.Cutting {𝓁} use bits-later, far_rows, token-cut
+from Rattle.compression_codecs.crate.proofs.Heading {𝓁} use all-both, drop-both, head-cut, left-both, left-of, left-suffix, take-both
+from Rattle.compression_codecs.crate.proofs.Huffman {𝓁} use symbol-less
+from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use joined, long-drop, long-take, no-more, take-all, take-on
+from Rattle.compression_codecs.crate.proofs.Reading {𝓁} use Bytes, bits-less, drop-front, eight-each
+from Rattle.compression_codecs.crate.proofs.Shifting {𝓁} use Grown, coming-after, coming-moved, drop-small, grown-long, head-split, left-all, left-small, on-after, on-same, suffix-bits, token-split
+from Rattle.compression_codecs.crate.proofs.Snappy {𝓁} use held, never
+from Rattle.compression_codecs.crate.proofs.Telling {𝓁} use are-all, are-both
+from Rattle.compression_codecs.specs.Deflate use are_bits
+from Rattle.compression_codecs.specs.Flow use Body, Goes, Suffix, Tokens, after_block, body_in, coming, go_on, head_in, in_bytes, in_codes, inside, step_now, token_in
+from Rattle.compression_codecs.specs.Gzip use Pair, Rows, all_bits, blocks_from, bytes_left, distances_now, number_bits, rows_now, symbol_in, symbol_step, symbols_from
+from Rattle.compression_codecs.specs.Snappy use Read, on_some, taken
+from Rattle.compression_codecs.types use flow-Phase, flow-Step, flow-Stop, huffman-Codes
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Bool use eqb, leb, ltb
+from native.List use drop, drop-drop, length, length-append, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Steps after steps
+
+pub stays : (limit : ℕ) (p : flow-Phase) (a x : List ℕ) → length a ≤ limit → Goes limit p a x p a x
+unfolding Goes
+stays _ _ _ _ fits = ((λ _ _. refl), (0, refl), omega, fits)
+
+pub suffix-on : (a b c : List ℕ) → Suffix a b → Suffix b c → Suffix a c
+suffix-on a b c (x, one) (y, two) = (x + y, two ∙ ap (drop y) one ∙ drop-drop y x a)
+
+pub suffix-less : (a b : List ℕ) → Suffix a b → length b ≤ length a
+suffix-less a b (count, same) = let long = long-drop a count in omega (long, ap length same)
+
+pub goes-on : (limit : ℕ) (p : flow-Phase) (a x : List ℕ) (q : flow-Phase) (b y : List ℕ) (r : flow-Phase) (c z : List ℕ) → Goes limit p a x q b y → Goes limit q b y r c z → Goes limit p a x r c z
+unfolding Goes
+goes-on _ _ _ x _ _ y _ _ z (one, two, three, four) (one', two', three', four') = ((λ more small. one more small ∙ one' more small), suffix-on x y z two two', omega (three, three'), four')
+
+-- ---- The start of a block
+
+pub begun : (limit : ℕ) (a x : List ℕ) (last : Bool) (step : flow-Step) (y : List ℕ) → length a ≤ limit → are_bits x ≡ true → head_in (limit - length a) x ≡ some ((last, step_now step), y)
+  → Goes limit flow-Phase.Between a x (flow-Phase.Inside last step) a y
+unfolding Goes
+begun limit a x last step y fits good is =
+  ( (λ more small. head-split limit a (x ++ all_bits more) (are-both x (all_bits more) good (are-all more))
+      ∙ ap (λ it. on_some it (λ it. inside limit it.0.0 it.0.1 a it.1)) ((head-cut (limit - length a)).0 x more ((last, step_now step), y) good small is))
+  , (head-cut (limit - length a)).3 x ((last, step_now step), y) good is, omega, fits )
+
+pub begun-less : (free : ℕ) (x : List ℕ) (it : (Bool × Body) × List ℕ) → are_bits x ≡ true → head_in free x ≡ some it → length it.1 < length x
+begun-less free x it good is =
+  let (last, one, is) = held (number_bits 1 x) Last is in let (kind, two, is) = held (number_bits 2 last.1) (Kind last.0) is in
+  let a = bits-less 1 x last one in let b = bits-less 2 last.1 kind two in
+  let good-last = suffix-bits x last.1 good ((Rattle.compression_codecs.crate.proofs.Cutting.number-cut {𝓁} 1).3 x last good one) in
+  let good-kind = suffix-bits last.1 kind.1 good-last ((Rattle.compression_codecs.crate.proofs.Cutting.number-cut {𝓁} 2).3 last.1 kind good-last two) in
+  let (body, three, same) = held (body_in free kind.0 kind.1) (λ it. some ((cond (eqb last.0 0) false true, it.0), it.1)) is in
+  let c = suffix-less kind.1 body.1 ((Rattle.compression_codecs.crate.proofs.Heading.body-cut {𝓁} free kind.0).3 kind.1 body good-kind three) in
+  let same : body.1 ≡ it.1 = grind only same in omega (a, b, c, ap length same)
+  where
+    Kind : (last : ℕ) → ℕ × List ℕ → Option ((Bool × Body) × List ℕ)
+    Kind last kind = on_some (body_in free kind.0 kind.1) (λ it. some ((cond (eqb last 0) false true, it.0), it.1))
+    Last : ℕ × List ℕ → Option ((Bool × Body) × List ℕ)
+    Last last = on_some (number_bits 2 last.1) (Kind last.0)
+
+pub no-start : (limit : ℕ) (a x : List ℕ) → are_bits x ≡ true → head_in (limit - length a) x ≡ none → coming limit flow-Phase.Between a x ≡ none
+no-start limit a x good is = head-split limit a x good ∙ ap (λ it. on_some it (λ it. inside limit it.0.0 it.0.1 a it.1)) is
+
+pub never-starts : (limit : ℕ) (a x : List ℕ) → length a ≤ limit → are_bits x ≡ true → 8192 ≤ length x → head_in (limit - length a) x ≡ none → Goes limit flow-Phase.Between a x flow-Phase.Broken a x
+unfolding Goes
+never-starts limit a x fits good long is =
+  ((λ more small. no-start limit a (x ++ all_bits more) (are-both x (all_bits more) good (are-all more)) ((head-cut (limit - length a)).1 x more good small long is)), (0, refl), omega, fits)
+
+-- ---- Symbols
+
+Codes : Type 0
+Codes = huffman-Codes
+
+pub coded-on : (limit : ℕ) (last : Bool) (literals : huffman-Codes) (distances : Option huffman-Codes) (stop : flow-Stop) (a x b y : List ℕ) → (stop ≡ flow-Stop.End → (let n : ℕ = 0 in n ≡ 1))
+  → Tokens limit (rows_now literals) (distances_now distances) stop a x b y → Goes limit (in_codes last literals distances) a x (in_codes last literals distances) b y
+unfolding Goes Tokens
+coded-on limit last literals distances flow-Stop.End a x b y other _ = absurd (let it = other refl in omega it)
+coded-on limit last literals distances flow-Stop.Full a x b y _ (same, suffix, grows, fits) = ((λ more small. ap (λ it. on_some it (go_on limit last)) (same more small)), suffix, grows, fits)
+coded-on limit last literals distances flow-Stop.Stuck a x b y _ (same, suffix, grows, fits) = ((λ more small. ap (λ it. on_some it (go_on limit last)) (same more small)), suffix, grows, fits)
+
+pub next-goes : (limit : ℕ) (last : Bool) (out bits : List ℕ) → go_on limit last (out, bits) ≡ coming limit (after_block last) out bits
+next-goes _ true _ _ = refl
+next-goes _ false _ _ = refl
+
+pub coded-ends : (limit : ℕ) (last : Bool) (literals : huffman-Codes) (distances : Option huffman-Codes) (a x b y : List ℕ)
+  → Tokens limit (rows_now literals) (distances_now distances) flow-Stop.End a x b y → Goes limit (in_codes last literals distances) a x (after_block last) b y
+unfolding Goes Tokens
+coded-ends limit last literals distances a x b y (same, suffix, grows, fits) = ((λ more small. ap (λ it. on_some it (go_on limit last)) (same more small) ∙ next-goes limit last b (y ++ all_bits more)), suffix, grows, fits)
+
+pub no-token : (limit : ℕ) (last : Bool) (literals : huffman-Codes) (distances : Option huffman-Codes) (b y : List ℕ) → token_in limit (rows_now literals) (distances_now distances) b y ≡ none
+  → coming limit (in_codes last literals distances) b y ≡ none
+no-token limit last literals distances b y is = ap (λ it. on_some it (go_on limit last)) (token-split limit (rows_now literals) (distances_now distances) b y
+  ∙ ap (λ it. on_some it (λ it. cond it.0.0 (some (it.0.1, it.1)) (symbols_from (length it.1) limit 0 (rows_now literals) (distances_now distances) it.0.1 it.1))) is)
+
+pub never-goes : (limit : ℕ) (last : Bool) (literals : huffman-Codes) (distances : Option huffman-Codes) (b y : List ℕ) → length b ≤ limit → are_bits y ≡ true → 48 ≤ length y
+  → length (rows_now literals) ≤ 15 → far_rows (distances_now distances) ≤ 15 → token_in limit (rows_now literals) (distances_now distances) b y ≡ none → Goes limit (in_codes last literals distances) b y flow-Phase.Broken b y
+unfolding Goes
+never-goes limit last literals distances b y fits good long few far is =
+  ((λ more small. no-token limit last literals distances b (y ++ all_bits more) ((token-cut limit (rows_now literals) (distances_now distances) b few far).1 y more good small long is)), (0, refl), omega, fits)
+
+-- One token more.
+pub token-goes : (limit : ℕ) (literals : Rows) (distances : Option Rows) (stop : flow-Stop) (ends : Bool) (a x b y c z : List ℕ) → length literals ≤ 15 → far_rows distances ≤ 15 → are_bits y ≡ true
+  → (stop ≡ cond ends flow-Stop.End flow-Stop.Full) → length b ≤ length c → length c ≤ limit → token_in limit literals distances b y ≡ some ((ends, c), z)
+  → Tokens limit literals distances flow-Stop.Full a x b y → Tokens limit literals distances stop a x c z
+unfolding Tokens
+token-goes limit literals distances stop ends a x b y c z few far good which grows fits is (same, suffix, long, _) = subst (λ stop. Tokens' stop) (sym which)
+  ((λ more small. same more small ∙ token-split limit literals distances b (y ++ all_bits more) ∙ ap (λ it. on_some it After) ((token-cut limit literals distances b few far).0 y more ((ends, c), z) good small is) ∙ by ends (z ++ all_bits more))
+  , suffix-on x y z suffix ((token-cut limit literals distances b few far).3 y ((ends, c), z) good is), omega (grows, long), fits)
+  where
+    After : (Bool × List ℕ) × List ℕ → Read
+    After it = cond it.0.0 (some (it.0.1, it.1)) (symbols_from (length it.1) limit 0 literals distances it.0.1 it.1)
+    Got : flow-Stop → List ℕ → Read
+    Got stop rest = elim stop [ flow-Stop.End ↦ some (c, rest) | _ ↦ symbols_from (length rest) limit 0 literals distances c rest ]
+    Tokens' : flow-Stop → Type 0
+    Tokens' stop = ((more : List ℕ) → Bytes more → symbols_from (length (x ++ all_bits more)) limit 0 literals distances a (x ++ all_bits more) ≡ Got stop (z ++ all_bits more)) × Suffix x z × (length a ≤ length c) × (length c ≤ limit)
+    by : (ends : Bool) (rest : List ℕ) → cond ends (some (c, rest)) (symbols_from (length rest) limit 0 literals distances c rest) ≡ Got (cond ends flow-Stop.End flow-Stop.Full) rest
+    by true _ = refl
+    by false _ = refl
+
+pub no-tokens : (limit : ℕ) (literals : Rows) (distances : Option Rows) (stop : flow-Stop) (a x : List ℕ) → (stop ≡ flow-Stop.End → (let n : ℕ = 0 in n ≡ 1)) → length a ≤ limit → Tokens limit literals distances stop a x a x
+unfolding Tokens
+no-tokens _ _ _ flow-Stop.End _ _ other _ = absurd (let it = other refl in omega it)
+no-tokens _ _ _ flow-Stop.Full _ _ _ fits = ((λ _ _. refl), (0, refl), omega, fits)
+no-tokens _ _ _ flow-Stop.Stuck _ _ _ fits = ((λ _ _. refl), (0, refl), omega, fits)
+
+pub tokens-stuck : (limit : ℕ) (literals : Rows) (distances : Option Rows) (a x b y : List ℕ) → Tokens limit literals distances flow-Stop.Full a x b y → Tokens limit literals distances flow-Stop.Stuck a x b y
+unfolding Tokens
+tokens-stuck _ _ _ _ _ _ _ it = it
+
+pub token-less : (limit : ℕ) (literals : Rows) (distances : Option Rows) (b y : List ℕ) (it : (Bool × List ℕ) × List ℕ) → token_in limit literals distances b y ≡ some it → length it.1 < length y
+token-less limit literals distances b y it is =
+  let (symbol, one, rest) = held (symbol_in literals y) After is in let a = symbol-less literals 0 y symbol one in let c = by symbol (eqb symbol.0 256) rest in omega (a, c)
+  where
+    Stepped : ℕ × List ℕ → Option ((Bool × List ℕ) × List ℕ)
+    Stepped symbol = on_some (symbol_step limit 0 distances b symbol.0 symbol.1) (λ it. some ((false, it.0), it.1))
+    After : ℕ × List ℕ → Option ((Bool × List ℕ) × List ℕ)
+    After symbol = cond (eqb symbol.0 256) (some ((true, b), symbol.1)) (Stepped symbol)
+    by : (symbol : ℕ × List ℕ) (ends : Bool) → cond ends (some ((true, b), symbol.1)) (Stepped symbol) ≡ some it → length it.1 ≤ length symbol.1
+    by symbol true is = (let same : symbol.1 ≡ it.1 = grind only is in omega (ap length same))
+    by symbol false is = (let (next, one, same) = held (symbol_step limit 0 distances b symbol.0 symbol.1) (λ it. some ((false, it.0), it.1)) is in let last : next.1 ≡ it.1 = grind only same in
+      let less = symbol_step-left limit 0 distances b symbol.0 symbol.1 next one in omega (less, ap length last))
+
+-- ---- Bytes as they are
+
+-- A part first, and then what is missing.
+part-first : (count size : ℕ) (text a : List ℕ) (F : List ℕ → List ℕ → Read) → size ≤ count → size ≤ length text
+  → on_some (taken count text) (λ it. F (a ++ it.0) it.1) ≡ on_some (taken (count - size) (drop size text)) (λ it. F ((a ++ take size text) ++ it.0) it.1)
+part-first count size text a F less inside-it = by (leb count (length text)) refl
+  where
+    long : length (drop size text) ≡ length text - size
+    long = long-drop text size
+    Found : (fits : Bool) (made rest : List ℕ) → Option (List ℕ × List ℕ)
+    Found fits made rest = cond fits (some (made, rest)) none
+    New : Bool → Read
+    New fits = on_some (Found fits (take (count - size) (drop size text)) (drop (count - size) (drop size text))) (λ it. F ((a ++ take size text) ++ it.0) it.1)
+    Old : Bool → Read
+    Old fits = on_some (Found fits (take count text) (drop count text)) (λ it. F (a ++ it.0) it.1)
+    whole : size + (count - size) ≡ count
+    whole = omega less
+    by : (fits : Bool) → leb count (length text) ≡ fits → Old fits ≡ New (leb (count - size) (length (drop size text)))
+    by true is =
+      let same : leb (count - size) (length (drop size text)) ≡ true = (let fits : count ≤ length text = grind only is in let it : count - size ≤ length (drop size text) = omega (fits, long) in grind only it) in
+      (λ i. F (a ++ (sym (take-on text size (count - size) ∙ ap (λ n. take n text) whole)) i) ((sym (drop-drop (count - size) size text ∙ ap (λ n. drop n text) whole)) i))
+        ∙ ap (λ made. F made (drop (count - size) (drop size text))) (sym (joined a (take size text) (take (count - size) (drop size text)))) ∙ ap New (sym same)
+    by false is =
+      let same : leb (count - size) (length (drop size text)) ≡ false = (let over : length text < count = grind only is in let it : length (drop size text) < count - size = omega (over, long, inside-it) in grind only it) in ap New (sym same)
+
+-- What a stored block gives once its size fits.
+abbrev Kept : (limit : ℕ) (last : Bool) (count : ℕ) (out text : List ℕ) → Read
+Kept limit last count out text = on_some (taken count text) (λ it. go_on limit last (out ++ it.0, all_bits it.1))
+
+fits-now : (limit : ℕ) (last : Bool) (count : ℕ) (out bits : List ℕ) → count ≤ limit - length out → inside limit last (inl count) out bits ≡ Kept limit last count out (bytes_left bits)
+fits-now limit last count out bits less = ap (λ it. on_some (cond it (taken count (bytes_left bits)) none) (λ it. go_on limit last (out ++ it.0, all_bits it.1))) (let it : leb count (limit - length out) ≡ true = grind only less in it)
+
+pub too-much : (limit : ℕ) (last : Bool) (count : ℕ) (a x : List ℕ) → length a ≤ limit → limit - length a < count → Goes limit (in_bytes last count) a x flow-Phase.Broken a x
+unfolding Goes
+too-much limit last count a x fits over = ((λ more _. ap (λ it. on_some (cond it (taken count (bytes_left (x ++ all_bits more))) none) (λ it. go_on limit last (a ++ it.0, all_bits it.1))) (let it : leb count (limit - length a) ≡ false = grind only over in it))
+  , (0, refl), omega, fits)
+
+-- The text that is still there after some of it, with more behind it.
+rest-text : (x more : List ℕ) (size : ℕ) → are_bits x ≡ true → Bytes more → size ≤ length (bytes_left x) → bytes_left (all_bits (drop size (bytes_left x)) ++ all_bits more) ≡ drop size (bytes_left (x ++ all_bits more))
+rest-text x more size good small less = left-both (all_bits (drop size (bytes_left x))) more small ∙ ap (λ it. it ++ more) (left-all (drop size (bytes_left x)) (drop-small (bytes_left x) size (left-small x good)))
+  ∙ sym (drop-both (bytes_left x) more size less) ∙ ap (drop size) (sym (left-both x more small))
+
+parted : (limit : ℕ) (last : Bool) (count size : ℕ) (a x more : List ℕ) → are_bits x ≡ true → Bytes more → count ≤ limit - length a → size ≤ count → size ≤ length (bytes_left x)
+  → inside limit last (inl count) a (x ++ all_bits more) ≡ Kept limit last (count - size) (a ++ take size (bytes_left x)) (drop size (bytes_left (x ++ all_bits more)))
+parted limit last count size a x more good small fits less has =
+  let long = length-append (bytes_left x) more in let whole = left-both x more small in
+  fits-now limit last count a (x ++ all_bits more) fits ∙ part-first count size (bytes_left (x ++ all_bits more)) a (λ made rest. go_on limit last (made, all_bits rest)) less (omega (has, long, ap length whole))
+    ∙ ap (λ it. Kept limit last (count - size) (a ++ it) (drop size (bytes_left (x ++ all_bits more)))) (ap (take size) whole ∙ take-both (bytes_left x) more size has)
+
+pub some-bytes : (limit : ℕ) (last : Bool) (count size : ℕ) (a x : List ℕ) → are_bits x ≡ true → length a ≤ limit → count ≤ limit - length a → size ≤ count → size ≤ length (bytes_left x)
+  → Goes limit (in_bytes last count) a x (in_bytes last (count - size)) (a ++ take size (bytes_left x)) (all_bits (drop size (bytes_left x)))
+unfolding Goes
+some-bytes limit last count size a x good inside-it fits less has =
+  let long = length-append a (take size (bytes_left x)) in let part = long-take (bytes_left x) size has in
+  ( (λ more small. parted limit last count size a x more good small fits less has ∙ ap (Kept limit last (count - size) (a ++ take size (bytes_left x))) (sym (rest-text x more size good small has))
+      ∙ sym (fits-now limit last (count - size) (a ++ take size (bytes_left x)) (all_bits (drop size (bytes_left x)) ++ all_bits more) (omega (fits, long, part))))
+  , left-suffix x size good, omega long, omega (long, part, fits, less, inside-it) )
+
+pub all-bytes : (limit : ℕ) (last : Bool) (count : ℕ) (a x : List ℕ) → are_bits x ≡ true → length a ≤ limit → count ≤ limit - length a → count ≤ length (bytes_left x)
+  → Goes limit (in_bytes last count) a x (after_block last) (a ++ take count (bytes_left x)) (all_bits (drop count (bytes_left x)))
+unfolding Goes
+all-bytes limit last count a x good inside-it fits has =
+  let made = a ++ take count (bytes_left x) in
+  let long = length-append a (take count (bytes_left x)) in let part = long-take (bytes_left x) count has in
+  ( (λ more small. parted limit last count count a x more good small fits omega has ∙ no-rest made (drop count (bytes_left (x ++ all_bits more))) (count - count) omega
+      ∙ ap (λ text. go_on limit last (made, all_bits (drop count text))) (left-both x more small) ∙ ap (λ it. go_on limit last (made, all_bits it)) (drop-both (bytes_left x) more count has)
+      ∙ ap (λ it. go_on limit last (made, it)) (all-both (drop count (bytes_left x)) more) ∙ next-goes limit last made (all_bits (drop count (bytes_left x)) ++ all_bits more))
+  , left-suffix x count good, omega long, omega (long, part, fits, inside-it) )
+  where
+    Found : (fits : Bool) (made rest : List ℕ) → Option (List ℕ × List ℕ)
+    Found fits made rest = cond fits (some (made, rest)) none
+    whole : (made text : List ℕ) → made ++ [] ≡ made → Kept limit last 0 made text ≡ go_on limit last (made, all_bits text)
+    whole made text is = ap (λ it. on_some (Found it (take 0 text) (drop 0 text)) (λ it. go_on limit last (made ++ it.0, all_bits it.1))) (let it : leb 0 (length text) ≡ true = (let less : 0 ≤ length text = omega in grind only less) in it)
+      ∙ ap (λ it. go_on limit last (it, all_bits text)) is
+    no-rest : (made text : List ℕ) (n : ℕ) → n ≡ 0 → Kept limit last n made text ≡ go_on limit last (made, all_bits text)
+    no-rest made text zero _ = whole made text (no-more made)
+    no-rest _ _ (suc _) is = absurd (omega is)
+
+pub too-few : (limit : ℕ) (last : Bool) (count : ℕ) (a x : List ℕ) → length (bytes_left x) < count → coming limit (in_bytes last count) a x ≡ none
+too-few limit last count a x less = by (leb count (limit - length a))
+  where
+    Go : List ℕ × List ℕ → Read
+    Go it = go_on limit last (a ++ it.0, all_bits it.1)
+    by : (fits : Bool) → on_some (cond fits (taken count (bytes_left x)) none) Go ≡ none
+    by true = ap (λ it. on_some (cond it (some (take count (bytes_left x), drop count (bytes_left x))) none) Go) (let it : leb count (length (bytes_left x)) ≡ false = grind only less in it)
+    by false = refl
+
+-- ---- Giving out what is there
+
+abbrev pub Out : (sent : ℕ) → List ℕ × List ℕ → Read
+Out sent it = some (drop sent it.0, bytes_left it.1)
+
+given-part : (out more : List ℕ) (sent size : ℕ) → sent + size ≤ length out → drop sent (out ++ more) ≡ take size (drop sent out) ++ drop (sent + size) (out ++ more)
+given-part out more sent size less =
+  let has = long-drop out sent in
+  sym (take-all (drop sent (out ++ more)) size) ∙ (λ i. (ap (take size) (drop-both out more sent (omega less)) ∙ take-both (drop sent out) more size (omega (less, has))) i ++ drop-drop size sent (out ++ more) i)
+
+pub gives : (limit : ℕ) (phase : flow-Phase) (out bits : List ℕ) (sent size : ℕ) → are_bits bits ≡ true → sent + size ≤ length out
+  → on_some (coming limit phase out bits) (Out sent)
+    ≡ on_some (on_some (coming limit phase out bits) (Out (sent + size))) (λ it. some (take size (drop sent out) ++ it.0, it.1))
+gives limit phase out bits sent size good less =
+  on-same (coming limit phase out bits) (Out sent) (λ it. some (take size (drop sent out) ++ drop (sent + size) it.0, bytes_left it.1)) (λ it is.
+      let ((more, same), _) = coming-after limit phase out bits it good is in
+      ap (λ made. some (made, bytes_left it.1)) (ap (drop sent) same ∙ given-part out more sent size less ∙ ap (λ it. take size (drop sent out) ++ drop (sent + size) it) (sym same)))
+    ∙ sym (on-after (coming limit phase out bits) (Out (sent + size)) (λ it. some (take size (drop sent out) ++ it.0, it.1)))
+
+pub forgets : (limit : ℕ) (phase : flow-Phase) (out bits : List ℕ) (sent : ℕ) → are_bits bits ≡ true → 32768 ≤ sent → sent ≤ length out → length out ≤ limit
+  → on_some (coming limit phase out bits) (Out sent)
+    ≡ on_some (coming (limit - (sent - 32768)) phase (drop (sent - 32768) out) bits) (Out 32768)
+forgets limit phase out bits sent good far inside-it fits =
+  let from = sent - 32768 in let before = take from out in let after = drop from out in
+  let long = long-take out from (omega inside-it) in let left = long-drop out from in
+  (λ i. on_some (coming ((let it : limit ≡ length before + (limit - from) = omega (long, inside-it, fits) in it) i) phase (sym (take-all out from) i) bits) (Out sent))
+    ∙ ap (λ it. on_some it (Out sent)) (coming-moved (limit - from) before phase after bits (omega (left, inside-it, far)) good)
+    ∙ on-after (coming (limit - from) phase after bits) (λ it. some (before ++ it.0, it.1)) (Out sent)
+    ∙ on-same (coming (limit - from) phase after bits) (λ it. Out sent (before ++ it.0, it.1)) (Out 32768)
+        (λ it _. ap (λ made. some (made, bytes_left it.1)) (ap (λ n. drop n (before ++ it.0)) (let it : sent ≡ from + 32768 = omega far in it) ∙ sym (drop-drop 32768 from (before ++ it.0)) ∙ ap (drop 32768) (drop-front before it.0 from long)))

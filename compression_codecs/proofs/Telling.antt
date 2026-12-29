@@ -153,7 +153,7 @@ restored a b len (more, is) long = (λ i. take (long i) (is i)) ∙ take-front a
 
 -- ---- Bytes as they are
 
-bits-packed : (bits : List ℕ) → are_bits bits ≡ true → length bits % 8 ≡ 0 → all_bits (packed bits) ≡ bits
+pub bits-packed : (bits : List ℕ) → are_bits bits ≡ true → length bits % 8 ≡ 0 → all_bits (packed bits) ≡ bits
 unfolding are_bits
 bits-packed [] _ _ = refl
 bits-packed (_ ∷ []) _ long = absurd (omega long)

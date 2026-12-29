@@ -1,0 +1,667 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Streaming {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_codecs.crate.needs as needs
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.compression_codecs.crate.proofs.Cutting {𝓁} use bits-later, far_rows, token-cut
+from Rattle.compression_codecs.crate.proofs.Flowing {𝓁} use all-bytes, begun, begun-less, coded-ends, coded-on, forgets, gives, goes-on, never-goes, never-starts, no-start, no-token, no-tokens, some-bytes, stays, suffix-less, suffix-on, token-goes, token-less, tokens-stuck, too-few, too-much
+from Rattle.compression_codecs.crate.proofs.Heading {𝓁} use all-both, drop-both, left-both, left-of, take-both
+from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use joined, long-drop, long-take, no-more
+from Rattle.compression_codecs.crate.proofs.Loading {𝓁} use bits-split, drop-bytes
+from Rattle.compression_codecs.crate.proofs.Reading {𝓁} use Bytes, drop-front, eight-each, many-bits
+from Rattle.compression_codecs.crate.proofs.Shifting {𝓁} use left-all, left-small, on-after
+from Rattle.compression_codecs.crate.proofs.Snappy {𝓁} use held, never
+from Rattle.compression_codecs.crate.proofs.Telling {𝓁} use are-all, are-both
+from Rattle.compression_codecs.specs.Deflate use are_bits
+from Rattle.compression_codecs.specs.Flow use GaveOut, Goes, ReadOn, Rests, Suffix, Tells, Tokens, after_block, ahead_of, coming, flow_room, head_in, in_bytes, in_codes, rank, reached, rest_of, step_now, to_come, token_in
+from Rattle.compression_codecs.specs.Gzip use Rows, ahead, all_bits, bits_in, blocks_from, bytes_left, packed, distances_now, rows_now, rows_with
+from Rattle.compression_codecs.specs.Snappy use Read, on_some
+from Rattle.compression_codecs.specs.Zlib use plain_step
+from Rattle.compression_codecs.types use bits-Bits, flow-Flow, flow-Phase, flow-Progress, flow-Step, flow-Stop, huffman-Codes
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb, leb, ltb
+from native.List use drop, drop-drop, get_elem?, length, length-append, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+good-of : (x bytes : List ℕ) (n : ℕ) → x ≡ drop n (all_bits bytes) → are_bits x ≡ true
+good-of x bytes n is = ap are_bits is ∙ bits-later (all_bits bytes) n (are-all bytes)
+
+-- ---- Bits from the middle
+
+pub bits-impl-Bits-a-size-returns : needs.bits-impl-Bits-a-size-returns-goal {𝓁}
+bits-impl-Bits-a-size-returns known =
+  let bits = known.args.self.now in let is = known.ranges.self-invariant in let rest = drop bits.pos bits.input.now in
+  let a = length-append (bits_in bits.left bits.word) (all_bits rest) in let b = many-bits bits.left bits.word in let c = eight-each rest in let d = long-drop bits.input.now bits.pos in
+  (omega (a, b, c, d, is.inside, known.len.ensures.value), omega)
+
+at-byte : (input : List ℕ) (pos : ℕ) → drop (8 * pos) (all_bits input) ≡ all_bits (drop pos input)
+at-byte input pos = drop-bytes input pos
+
+at-bits : (input : List ℕ) (pos skip byte : ℕ) → skip < 8 → get_elem? input pos ≡ some byte → bits_in (8 - skip) (byte / 2 ^ skip) ++ all_bits (drop (pos + 1) input) ≡ drop (8 * pos + skip) (all_bits input)
+at-bits input pos skip byte less there =
+  let rest = all_bits (drop (pos + 1) input) in
+  sym (sym (drop-drop skip (8 * pos) (all_bits input)) ∙ ap (drop skip) (at-byte input pos ∙ ap all_bits (Rattle.compression_codecs.crate.proofs.Lists.opens {𝓁} input pos there) ∙ ap (λ n. bits_in 8 byte ++ all_bits (drop n input)) (let it : suc pos ≡ pos + 1 = omega in it))
+    ∙ ap (λ it. drop skip (it ++ rest)) (ap (λ n. bits_in n byte) (let it : 8 ≡ skip + (8 - skip) = omega less in it) ∙ bits-split skip (8 - skip) byte)
+    ∙ ap (drop skip) (joined (bits_in skip byte) (bits_in (8 - skip) (byte / 2 ^ skip)) rest) ∙ drop-front (bits_in skip byte) (bits_in (8 - skip) (byte / 2 ^ skip) ++ rest) skip (many-bits skip byte))
+
+pub bits-impl-Bits-a-at-returns : needs.bits-impl-Bits-a-at-returns-goal {𝓁}
+bits-impl-Bits-a-at-returns known = at-bits known.args.input.now known.args.pos known.args.skip known.element-input.value known.requires.1 known.element-input.is
+
+pub bits-impl-Bits-a-at-returns-then-skip-eq0 : needs.bits-impl-Bits-a-at-returns-then-skip-eq0-goal {𝓁}
+bits-impl-Bits-a-at-returns-then-skip-eq0 known = sym (ap (λ n. drop n (all_bits known.args.input.now)) (let it : 8 * known.args.pos + known.args.skip ≡ 8 * known.args.pos = omega known.if-skip-eq0.is in it) ∙ at-byte known.args.input.now known.args.pos)
+
+pub bits-impl-Bits-a-at-invariant_of-result : needs.bits-impl-Bits-a-at-invariant_of-result-goal {𝓁}
+bits-impl-Bits-a-at-invariant_of-result known = record {
+  inside = omega (known.requires.0, known.if-skip-eq0.is);
+  few = omega;
+  loaded = omega;
+  low = omega;
+  same = sym (ap (λ n. drop n (all_bits known.args.input.now)) (let it : 8 * known.args.pos - 0 ≡ 8 * known.args.pos = omega in it) ∙ at-byte known.args.input.now known.args.pos);
+}
+
+low-part : (byte skip : ℕ) → byte < 256 → skip < 8 → byte / 2 ^ skip < 2 ^ (8 - skip)
+low-part _ zero small _ = omega small
+low-part byte (suc zero) small _ = omega small
+low-part byte (suc (suc zero)) small _ = omega small
+low-part byte (suc (suc (suc zero))) small _ = omega small
+low-part byte (suc (suc (suc (suc zero)))) small _ = omega small
+low-part byte (suc (suc (suc (suc (suc zero))))) small _ = omega small
+low-part byte (suc (suc (suc (suc (suc (suc zero)))))) small _ = omega small
+low-part byte (suc (suc (suc (suc (suc (suc (suc zero))))))) small _ = omega small
+low-part _ (suc (suc (suc (suc (suc (suc (suc (suc _)))))))) _ less = absurd (omega less)
+
+there-less : (list : List ℕ) (i : ℕ) (it : ℕ) → get_elem? list i ≡ some it → i < length list
+there-less [] _ _ is = absurd (never is)
+there-less (_ ∷ _) zero _ _ = omega
+there-less (_ ∷ list) (suc i) it is = let less = there-less list i it is in omega less
+
+pub bits-impl-Bits-a-at-invariant_of-result-2 : needs.bits-impl-Bits-a-at-invariant_of-result-2-goal {𝓁}
+bits-impl-Bits-a-at-invariant_of-result-2 known =
+  let input = known.args.input.now in let pos = known.args.pos in let skip = known.args.skip in let byte = known.element-input.value in let less = known.requires.1 in
+  record {
+    inside = (let it = there-less input pos byte known.element-input.is in omega it);
+    few = omega;
+    loaded = omega;
+    low = low-part byte skip (known.ranges.input-items pos byte known.element-input.is) less;
+    same = at-bits input pos skip byte less known.element-input.is ∙ ap (λ n. drop n (all_bits input)) (let it : 8 * pos + skip ≡ 8 * (pos + 1) - (8 - skip) = omega less in it);
+  }
+
+-- ---- Symbols
+
+pub flow-token-returns-clause-room : needs.flow-token-returns-clause-room-goal {𝓁}
+flow-token-returns-clause-room known =
+  let long = Rattle.compression_codecs.crate.proofs.Copies.copied-long {𝓁} known.in_ok-len.field-0.1 known.in_ok-len.field-0.0 known.args.out.old in let same = ap length known.copy.ensures.value in
+  (omega (long, same), omega (long, same, known.if-len-most.is, known.len-else-back-len.ensures.value, known.requires))
+
+rows-long : (counts symbols : List ℕ) → length (rows_with counts symbols) ≡ length counts
+rows-long [] _ = refl
+rows-long (count ∷ counts) symbols = let it = rows-long counts (drop count symbols) in omega it
+
+rows-few : (codes : huffman-Codes) → length codes.counts ≡ 15 → length (rows_now codes) ≤ 15
+rows-few codes is = let it = rows-long codes.counts codes.symbols in omega (it, is)
+
+far-few : (distances : Option huffman-Codes) → ((codes : huffman-Codes) → distances ≡ some codes → length codes.counts ≡ 15) → far_rows (distances_now distances) ≤ 15
+far-few none _ = omega
+far-few (some codes) is = rows-few codes (is codes refl)
+
+not-end : flow-Stop.Full ≡ flow-Stop.End → (let n : ℕ = 0 in n ≡ 1)
+not-end is = absurd (grind only is)
+
+not-end-too : flow-Stop.Stuck ≡ flow-Stop.End → (let n : ℕ = 0 in n ≡ 1)
+not-end-too is = absurd (grind only is)
+
+pub flow-tokens-loop-out-init : needs.flow-tokens-loop-out-init-goal {𝓁}
+flow-tokens-loop-out-init known = (known.requires.1, no-tokens known.args.most (rows_now known.args.literals.now) (distances_now known.args.distances.now) flow-Stop.Full known.args.out.old (ahead known.args.bits.old) not-end known.requires.0)
+
+within : (limit : ℕ) (literals : Rows) (distances : Option Rows) (stop : flow-Stop) (a x b y : List ℕ) → Tokens limit literals distances stop a x b y → length b ≤ limit
+unfolding Tokens
+within _ _ _ _ _ _ _ _ it = it.3
+
+pub flow-tokens-token-requires : needs.flow-tokens-token-requires-goal {𝓁}
+flow-tokens-token-requires known = within known.args.most (rows_now known.args.literals.now) (distances_now known.args.distances.now) flow-Stop.Full known.args.out.old (ahead known.args.bits.old) known.loop-out.out (ahead known.loop-out.bits) known.loop-out.invariant.1
+
+pub flow-tokens-loop-out-preserved : needs.flow-tokens-loop-out-preserved-goal {𝓁}
+flow-tokens-loop-out-preserved known =
+  let y = ahead known.loop-out.bits in let was = known.ranges-loop-out.bits-invariant in let room = known.token.ensures.room in
+  let is : token_in known.args.most (rows_now known.args.literals.now) (distances_now known.args.distances.now) known.loop-out.out y ≡ some ((false, known.borrow-token-2.new), ahead known.borrow-token.new) = grind auto in
+  ( omega (known.loop-out.invariant.0, room.0)
+  , token-goes known.args.most (rows_now known.args.literals.now) (distances_now known.args.distances.now) flow-Stop.Full false known.args.out.old (ahead known.args.bits.old) known.loop-out.out y known.borrow-token-2.new (ahead known.borrow-token.new)
+      (rows-few known.args.literals.now known.ranges.literals-counts-length) (far-few known.args.distances.now (λ codes is. (known.ranges.distances-variants.Some codes is).0)) (good-of y known.loop-out.bits.input.now (8 * known.loop-out.bits.pos - known.loop-out.bits.left) was.same)
+      refl room.0 room.1 is known.loop-out.invariant.1 )
+
+pub flow-tokens-returns-then-ends-clause-tokens : needs.flow-tokens-returns-then-ends-clause-tokens-goal {𝓁}
+flow-tokens-returns-then-ends-clause-tokens known =
+  let y = ahead known.loop-out.bits in let was = known.ranges-loop-out.bits-invariant in let room = known.token.ensures.room in
+  let is : token_in known.args.most (rows_now known.args.literals.now) (distances_now known.args.distances.now) known.loop-out.out y ≡ some ((true, known.args.out.new), ahead known.args.bits.new) = grind auto in
+  token-goes known.args.most (rows_now known.args.literals.now) (distances_now known.args.distances.now) flow-Stop.End true known.args.out.old (ahead known.args.bits.old) known.loop-out.out y known.args.out.new (ahead known.args.bits.new)
+      (rows-few known.args.literals.now known.ranges.literals-counts-length) (far-few known.args.distances.now (λ codes is. (known.ranges.distances-variants.Some codes is).0)) (good-of y known.loop-out.bits.input.now (8 * known.loop-out.bits.pos - known.loop-out.bits.left) was.same)
+      refl (subst (λ out. length known.loop-out.out ≤ length out) (sym known.end-out) room.0) (subst (λ out. length out ≤ known.args.most) (sym known.end-out) room.1) is known.loop-out.invariant.1
+
+-- ---- Steps
+
+to-this : (limit : ℕ) (p : flow-Phase) (a x : List ℕ) (q r : flow-Phase) (b y : List ℕ) → r ≡ q → Goes limit p a x q b y → Goes limit p a x r b y
+to-this limit p a x q r b y is = subst (λ q. Goes limit p a x q b y) (sym is)
+
+rank-of : (q : flow-Phase) (y : List ℕ) → rank q y ≤ 2 * length y + 1
+rank-of flow-Phase.Between _ = omega
+rank-of (flow-Phase.Inside _ (flow-Step.Stored _)) _ = omega
+rank-of (flow-Phase.Inside _ (flow-Step.Coded _ _)) _ = omega
+rank-of flow-Phase.Over _ = omega
+rank-of flow-Phase.Broken _ = omega
+
+rank-after : (last : Bool) (y : List ℕ) → rank (after_block last) y ≡ 2 * length y
+rank-after true _ = refl
+rank-after false _ = refl
+
+not-both : false ≡ true → ⊥
+not-both is = grind only is
+
+pub flow-begin-returns-clause-goes : needs.flow-begin-returns-clause-goes-goal {𝓁}
+flow-begin-returns-clause-goes known =
+  let x = ahead known.args.bits.old in let a = known.args.out.now in let most = known.args.most in let was = known.ranges.bits-invariant in
+  let good = good-of x known.args.bits.old.input.now (8 * known.args.bits.old.pos - known.args.bits.old.left) was.same in
+  let start : ahead known.again-next.result ≡ x = known.again-next.ensures.value in
+  elim known.match-head.branch [
+    inl way ↦
+      let is : head_in (most - length a) x ≡ some ((way.in-Some.field-0.0, step_now way.in-Some.field-0.1), ahead known.args.bits.new) = grind auto in
+      to-this most flow-Phase.Between a x (flow-Phase.Inside way.in-Some.field-0.0 way.in-Some.field-0.1) known.match-head.value-2.0 a (ahead known.args.bits.new) (ap (λ it. it.0) way.value-2-is)
+        (begun most a x way.in-Some.field-0.0 way.in-Some.field-0.1 (ahead known.args.bits.new) known.requires good is)
+  | inr way ↦
+      let same : ahead known.args.bits.new ≡ x = grind auto in
+      let is : head_in (most - length a) x ≡ none = grind auto in
+      subst (λ y. Goes most flow-Phase.Between a x known.match-head.value-2.0 a y) (sym same) (elim way.if-size-ge1024.branch [
+        inl more ↦ to-this most flow-Phase.Between a x flow-Phase.Broken known.match-head.value-2.0 a x (ap (λ it. it.0) (way.value-2-is ∙ more.value-is))
+          (never-starts most a x known.requires good (omega (more.if-size-ge1024.is, way.size.ensures.value.0)) is)
+      | inr more ↦ to-this most flow-Phase.Between a x flow-Phase.Between known.match-head.value-2.0 a x (ap (λ it. it.0) (way.value-2-is ∙ more.value-is)) (stays most flow-Phase.Between a x known.requires)
+      ])
+  ]
+
+pub flow-begin-returns-clause-less : needs.flow-begin-returns-clause-less-goal {𝓁}
+flow-begin-returns-clause-less known more =
+  let x = ahead known.args.bits.old in let a = known.args.out.now in let most = known.args.most in let was = known.ranges.bits-invariant in
+  let good = good-of x known.args.bits.old.input.now (8 * known.args.bits.old.pos - known.args.bits.old.left) was.same in
+  elim known.match-head.branch [
+    inl way ↦
+      let is : head_in (most - length a) x ≡ some ((way.in-Some.field-0.0, step_now way.in-Some.field-0.1), ahead known.args.bits.new) = grind auto in
+      let less = begun-less (most - length a) x ((way.in-Some.field-0.0, step_now way.in-Some.field-0.1), ahead known.args.bits.new) good is in
+      let most-of = rank-of (flow-Phase.Inside way.in-Some.field-0.0 way.in-Some.field-0.1) (ahead known.args.bits.new) in
+      subst (λ q. rank q (ahead known.args.bits.new) < 2 * length x) (sym (ap (λ it. it.0) way.value-2-is)) (omega (less, most-of))
+  | inr way ↦ absurd (elim way.if-size-ge1024.branch [
+      inl other ↦ not-both (sym (ap (λ it. it.1) (way.value-2-is ∙ other.value-is)) ∙ more)
+    | inr other ↦ not-both (sym (ap (λ it. it.1) (way.value-2-is ∙ other.value-is)) ∙ more)
+    ])
+  ]
+
+pub flow-tokens-loop-out-smaller : needs.flow-tokens-loop-out-smaller-goal {𝓁}
+flow-tokens-loop-out-smaller known =
+  let y = ahead known.loop-out.bits in
+  let is : token_in known.args.most (rows_now known.args.literals.now) (distances_now known.args.distances.now) known.loop-out.out y ≡ some ((known.in-Some.field-0, known.borrow-token-2.new), ahead known.borrow-token.new) = grind auto in
+  token-less known.args.most (rows_now known.args.literals.now) (distances_now known.args.distances.now) known.loop-out.out y ((known.in-Some.field-0, known.borrow-token-2.new), ahead known.borrow-token.new) is
+
+goes-less : (limit : ℕ) (literals : Rows) (distances : Option Rows) (stop : flow-Stop) (a x b y : List ℕ) → Tokens limit literals distances stop a x b y → length y ≤ length x
+unfolding Tokens
+goes-less _ _ _ _ _ x _ y it = suffix-less x y it.1
+
+pub flow-tokens-returns-then-ends-clause-less : needs.flow-tokens-returns-then-ends-clause-less-goal {𝓁}
+flow-tokens-returns-then-ends-clause-less known _ =
+  let y = ahead known.loop-out.bits in
+  let is : token_in known.args.most (rows_now known.args.literals.now) (distances_now known.args.distances.now) known.loop-out.out y ≡ some ((true, known.args.out.new), ahead known.args.bits.new) = grind auto in
+  let less = token-less known.args.most (rows_now known.args.literals.now) (distances_now known.args.distances.now) known.loop-out.out y ((true, known.args.out.new), ahead known.args.bits.new) is in
+  let more = goes-less known.args.most (rows_now known.args.literals.now) (distances_now known.args.distances.now) flow-Stop.Full known.args.out.old (ahead known.args.bits.old) known.loop-out.out y known.loop-out.invariant.1 in omega (less, more)
+
+pub flow-tokens-returns-in-None-clause-tokens : needs.flow-tokens-returns-in-None-clause-tokens-goal {𝓁}
+flow-tokens-returns-in-None-clause-tokens known =
+  let same : known.args.out.new ≡ known.loop-out.out = grind auto in let rest : ahead known.args.bits.new ≡ ahead known.loop-out.bits = grind auto in
+  let literals = rows_now known.args.literals.now in let distances = distances_now known.args.distances.now in let x = ahead known.args.bits.old in
+  subst (λ b. Tokens known.args.most literals distances flow-Stop.Stuck known.args.out.old x b (ahead known.args.bits.new)) (sym same)
+    (subst (λ y. Tokens known.args.most literals distances flow-Stop.Stuck known.args.out.old x known.loop-out.out y) (sym rest)
+      (tokens-stuck known.args.most literals distances known.args.out.old x known.loop-out.out (ahead known.loop-out.bits) known.loop-out.invariant.1))
+
+pub flow-coded-returns-clause-goes : needs.flow-coded-returns-clause-goes-goal {𝓁}
+flow-coded-returns-clause-goes known =
+  let x = ahead known.args.bits.old in let y = ahead known.args.bits.new in let a = known.args.out.old in let b = known.args.out.new in let most = known.args.most in let last = known.args.last in
+  let literals = known.args.literals in let distances = known.args.distances in
+  let old = in_codes last literals distances in let same : ahead known.borrow-tokens-2.new ≡ y = grind auto in
+  let tokens = subst (λ y. Tokens most (rows_now literals) (distances_now distances) known.tokens.result a x b y) same known.tokens.ensures.tokens in
+  let fits = within most (rows_now literals) (distances_now distances) known.tokens.result a x b y tokens in
+  elim known.match-tokens.branch [
+    inl way ↦ to-this most old a x (after_block last) known.match-tokens.value.0 b y (ap (λ it. it.0) way.value-is ∙ way.after.ensures.value)
+        (coded-ends most last literals distances a x b y (subst (λ stop. Tokens most (rows_now literals) (distances_now distances) stop a x b y) way.in-End.is tokens))
+  | inr way ↦ elim way [
+      inl way ↦ to-this most old a x old known.match-tokens.value.0 b y (ap (λ it. it.0) way.value-is)
+        (coded-on most last literals distances flow-Stop.Full a x b y not-end (subst (λ stop. Tokens most (rows_now literals) (distances_now distances) stop a x b y) way.in-Full.is tokens))
+    | inr way ↦
+        let stays-in = coded-on most last literals distances flow-Stop.Stuck a x b y not-end-too (subst (λ stop. Tokens most (rows_now literals) (distances_now distances) stop a x b y) way.in-Stuck.is tokens) in
+        let is : token_in most (rows_now literals) (distances_now distances) b y ≡ none = ap (token_in most (rows_now literals) (distances_now distances) b) (sym same) ∙ known.tokens.ensures.stuck way.in-Stuck.is in
+        elim way.if-size-ge6.branch [
+          inl more ↦ to-this most old a x flow-Phase.Broken known.match-tokens.value.0 b y (ap (λ it. it.0) (way.value-is ∙ more.value-is)) (goes-on most old a x old b y flow-Phase.Broken b y stays-in
+            (never-goes most last literals distances b y fits (ap are_bits (sym same) ∙ good-of (ahead known.borrow-tokens-2.new) known.borrow-tokens-2.new.input.now (8 * known.borrow-tokens-2.new.pos - known.borrow-tokens-2.new.left) known.ranges-returned-bits.bits-invariant.same)
+              (omega (more.if-size-ge6.is, way.size.ensures.value.0, ap length same)) (rows-few literals known.ranges.literals-counts-length) (far-few distances (λ codes is. (known.ranges.distances-variants.Some codes is).0)) is))
+        | inr more ↦ to-this most old a x old known.match-tokens.value.0 b y (ap (λ it. it.0) (way.value-is ∙ more.value-is)) stays-in
+        ]
+    ]
+  ]
+
+pub flow-coded-returns-clause-rests : needs.flow-coded-returns-clause-rests-goal {𝓁}
+flow-coded-returns-clause-rests known stops =
+  let y = ahead known.args.bits.new in let b = known.args.out.new in let most = known.args.most in let last = known.args.last in let literals = known.args.literals in let distances = known.args.distances in
+  let same : ahead known.borrow-tokens-2.new ≡ y = grind auto in
+  elim known.match-tokens.branch [
+    inl way ↦ absurd (not-both (sym stops ∙ ap (λ it. it.1) way.value-is))
+  | inr way ↦ elim way [
+      inl way ↦ inl (known.tokens.ensures.full way.in-Full.is)
+    | inr way ↦
+        let is : token_in most (rows_now literals) (distances_now distances) b y ≡ none = ap (token_in most (rows_now literals) (distances_now distances) b) (sym same) ∙ known.tokens.ensures.stuck way.in-Stuck.is in
+        elim way.if-size-ge6.branch [
+          inl more ↦ inr (inr (ap (λ q. coming most q b y) (ap (λ it. it.0) (way.value-is ∙ more.value-is))))
+        | inr more ↦ inr (inr (ap (λ q. coming most q b y) (ap (λ it. it.0) (way.value-is ∙ more.value-is)) ∙ no-token most last literals distances b y is))
+        ]
+    ]
+  ]
+
+pub flow-plain-returns-then-count-most-clause-goes : needs.flow-plain-returns-then-count-most-clause-goes-goal {𝓁}
+flow-plain-returns-then-count-most-clause-goes known =
+  let limit = known.args.most in let was = in_bytes known.args.last known.args.count in let a = known.args.out.old in let x = ahead known.args.bits.old in
+  let out : known.args.out.new ≡ a = grind auto in let bits : ahead known.args.bits.new ≡ x = grind auto in
+  subst (λ b. Goes limit was a x flow-Phase.Broken b (ahead known.args.bits.new)) (sym out) (subst (λ y. Goes limit was a x flow-Phase.Broken a y) (sym bits)
+    (too-much limit known.args.last known.args.count a x known.requires.0 (omega (known.if-count-most.is, known.len.ensures.value))))
+
+pub flow-plain-returns-clause-goes : needs.flow-plain-returns-clause-goes-goal {𝓁}
+flow-plain-returns-clause-goes known =
+  let bits = known.args.bits.old in let x = ahead bits in let a = known.args.out.old in let most = known.args.most in let last = known.args.last in let count = known.args.count in let size = known.min-size.result in
+  let good = good-of x bits.input.now (8 * bits.pos - bits.left) known.ranges.bits-invariant.same in
+  let has : size ≤ length (bytes_left x) = grind auto in let less : size ≤ count = grind auto in let fits : count ≤ most - length a = omega (known.if-count-most.is, known.len.ensures.value) in
+  let made : known.args.out.new ≡ a ++ take size (bytes_left x) = grind auto in let rest : ahead known.args.bits.new ≡ all_bits (drop size (bytes_left x)) = grind auto in
+  elim known.if-size-count.branch [
+    inl way ↦ subst (λ out. Goes most (in_bytes last count) a x known.if-size-count.value.0 out (ahead known.args.bits.new)) (sym made) (subst (λ y. Goes most (in_bytes last count) a x known.if-size-count.value.0 (a ++ take size (bytes_left x)) y) (sym rest)
+      (to-this most (in_bytes last count) a x (after_block last) known.if-size-count.value.0 (a ++ take size (bytes_left x)) (all_bits (drop size (bytes_left x))) (ap (λ it. it.0) way.value-is ∙ way.after.ensures.value)
+        (subst (λ n. Goes most (in_bytes last count) a x (after_block last) (a ++ take n (bytes_left x)) (all_bits (drop n (bytes_left x)))) (sym way.if-size-count.is) (all-bytes most last count a x good known.requires.0 fits (subst (λ n. n ≤ length (bytes_left x)) way.if-size-count.is has)))))
+  | inr way ↦ subst (λ out. Goes most (in_bytes last count) a x known.if-size-count.value.0 out (ahead known.args.bits.new)) (sym made) (subst (λ y. Goes most (in_bytes last count) a x known.if-size-count.value.0 (a ++ take size (bytes_left x)) y) (sym rest)
+      (to-this most (in_bytes last count) a x (in_bytes last (count - size)) known.if-size-count.value.0 (a ++ take size (bytes_left x)) (all_bits (drop size (bytes_left x))) (ap (λ it. it.0) way.value-is)
+        (some-bytes most last count size a x good known.requires.0 fits less has)))
+  ]
+
+pub flow-plain-returns-clause-less : needs.flow-plain-returns-clause-less-goal {𝓁}
+flow-plain-returns-clause-less known more =
+  let x = ahead known.args.bits.old in let size = known.min-size.result in
+  let rest : ahead known.args.bits.new ≡ all_bits (drop size (bytes_left x)) = grind auto in
+  let a = eight-each (drop size (bytes_left x)) in let b = long-drop (bytes_left x) size in let c = left-of x in let d = ap length rest in
+  elim known.if-size-count.branch [
+    inl way ↦ subst (λ q. rank q (ahead known.args.bits.new) ≤ 2 * length x) (sym (ap (λ it. it.0) way.value-is ∙ way.after.ensures.value)) (let it = rank-after known.args.last (ahead known.args.bits.new) in omega (it, a, b, c, d))
+  | inr way ↦ absurd (not-both (sym (ap (λ it. it.1) way.value-is) ∙ more))
+  ]
+
+pub flow-advance-returns-clause-goes : needs.flow-advance-returns-clause-goes-goal {𝓁}
+flow-advance-returns-clause-goes known =
+  let x = ahead known.args.bits.old in let y = ahead known.args.bits.new in let a = known.args.out.old in let b = known.args.out.new in let most = known.args.most in
+  let out-same : (q : flow-Phase) → Goes most known.args.phase a x q a y → a ≡ b → known.match-phase.value.0 ≡ q → Goes most known.args.phase a x known.match-phase.value.0 b y =
+        λ q goes out value. subst (λ b. Goes most known.args.phase a x known.match-phase.value.0 b y) out (to-this most known.args.phase a x q known.match-phase.value.0 a y value goes) in
+  elim known.match-phase.branch [
+    inl way ↦ out-same way.begin.result.0 (subst (λ p. Goes most p a x way.begin.result.0 a y) (sym way.in-Between.is) way.begin.ensures.goes) (sym way.end-out) (ap (λ it. it.0) way.value-is)
+  | inr way ↦ elim way [
+      inl way ↦
+        let was : known.args.phase ≡ flow-Phase.Inside way.in-Inside.field-0 way.in-Inside.field-1 = way.in-Inside.is in
+        elim way.match-phase-in-Inside.branch [
+          inl more ↦ to-this most known.args.phase a x more.coded.result.0 known.match-phase.value.0 b y (ap (λ it. it.0) (way.value-is ∙ more.value-is))
+            (subst (λ p. Goes most p a x more.coded.result.0 b y) (sym (was ∙ ap (flow-Phase.Inside way.in-Inside.field-0) more.in-Coded.is)) more.coded.ensures.goes)
+        | inr more ↦ to-this most known.args.phase a x more.plain.result.0 known.match-phase.value.0 b y (ap (λ it. it.0) (way.value-is ∙ more.value-is))
+            (subst (λ p. Goes most p a x more.plain.result.0 b y) (sym (was ∙ ap (flow-Phase.Inside way.in-Inside.field-0) more.in-Stored.is)) more.plain.ensures.goes)
+        ]
+    | inr way ↦ elim way [
+        inl way ↦ (let same : ahead known.args.bits.new ≡ x = grind auto in subst (λ y. Goes most known.args.phase a x known.match-phase.value.0 b y) (sym same)
+          (subst (λ b. Goes most known.args.phase a x known.match-phase.value.0 b x) (sym way.end-out) (to-this most known.args.phase a x known.args.phase known.match-phase.value.0 a x (ap (λ it. it.0) way.value-is ∙ sym way.in-Over.is) (stays most known.args.phase a x known.requires.0))))
+      | inr way ↦ (let same : ahead known.args.bits.new ≡ x = grind auto in subst (λ y. Goes most known.args.phase a x known.match-phase.value.0 b y) (sym same)
+          (subst (λ b. Goes most known.args.phase a x known.match-phase.value.0 b x) (sym way.end-out) (to-this most known.args.phase a x known.args.phase known.match-phase.value.0 a x (ap (λ it. it.0) way.value-is ∙ sym way.in-Broken.is) (stays most known.args.phase a x known.requires.0))))
+      ]
+    ]
+  ]
+
+-- ---- All steps
+
+pub flow-run-loop-more-init : needs.flow-run-loop-more-init-goal {𝓁}
+flow-run-loop-more-init known = (known.requires.1, stays known.args.most known.args.phase known.args.out.old (ahead known.args.bits.old) known.requires.0)
+
+ends-within : (limit : ℕ) (p : flow-Phase) (a x : List ℕ) (q : flow-Phase) (b y : List ℕ) → Goes limit p a x q b y → (length a ≤ length b) × (length b ≤ limit)
+unfolding Goes
+ends-within _ _ _ _ _ _ _ it = (it.2, it.3)
+
+pub flow-run-advance-next-requires : needs.flow-run-advance-next-requires-goal {𝓁}
+flow-run-advance-next-requires known = ((ends-within known.args.most known.args.phase known.args.out.old (ahead known.args.bits.old) known.loop-more.phase known.loop-more.out (ahead known.loop-more.bits) known.loop-more.invariant.1).1, known.loop-more.invariant.0)
+
+pub flow-run-loop-more-preserved : needs.flow-run-loop-more-preserved-goal {𝓁}
+flow-run-loop-more-preserved known =
+  let next = known.advance-next.ensures.goes in
+  let long = (ends-within known.args.most known.loop-more.phase known.loop-more.out (ahead known.loop-more.bits) known.advance-next.result.0 known.borrow-advance.new (ahead known.borrow-advance-2.new) next).0 in
+  (omega (long, known.loop-more.invariant.0), goes-on known.args.most known.args.phase known.args.out.old (ahead known.args.bits.old) known.loop-more.phase known.loop-more.out (ahead known.loop-more.bits)
+    known.advance-next.result.0 known.borrow-advance.new (ahead known.borrow-advance-2.new) known.loop-more.invariant.1 next)
+
+pub flow-run-returns-then-not-more-clause-goes : needs.flow-run-returns-then-not-more-clause-goes-goal {𝓁}
+flow-run-returns-then-not-more-clause-goes known =
+  let limit = known.args.most in let p = known.args.phase in let a = known.args.out.old in let x = ahead known.args.bits.old in let q = known.advance-next.result.0 in
+  let out : known.args.out.new ≡ known.borrow-advance.new = grind auto in let bits : ahead known.args.bits.new ≡ ahead known.borrow-advance-2.new = grind auto in
+  subst (λ b. Goes limit p a x q b (ahead known.args.bits.new)) (sym out) (subst (λ y. Goes limit p a x q known.borrow-advance.new y) (sym bits)
+    (goes-on limit p a x known.loop-more.phase known.loop-more.out (ahead known.loop-more.bits) q known.borrow-advance.new (ahead known.borrow-advance-2.new) known.loop-more.invariant.1 known.advance-next.ensures.goes))
+
+-- ---- The whole reader
+
+come-is : (flow : flow-Flow) (more : List ℕ) → to_come flow more ≡ on_some (coming flow.most flow.phase flow.out (ahead_of flow ++ all_bits more)) (λ it. some (drop flow.sent it.0, bytes_left it.1))
+unfolding to_come
+come-is _ _ = refl
+
+capped-is : (long limit sum : ℕ) → sum ≡ min (long + limit) 18446744073709551615 → long ≤ 18446744073709551615 → sum ≡ long + cond (leb limit (18446744073709551615 - long)) limit (18446744073709551615 - long)
+capped-is long limit sum is less = by (leb limit (18446744073709551615 - long)) refl
+  where
+    by : (fits : Bool) → leb limit (18446744073709551615 - long) ≡ fits → sum ≡ long + cond fits limit (18446744073709551615 - long)
+    by true fits = (let fits : limit ≤ 18446744073709551615 - long = grind only fits in omega (is, less, fits))
+    by false over = (let over : 18446744073709551615 - long < limit = grind only over in omega (is, less, over))
+
+pub flow-impl-Flow-new-returns : needs.flow-impl-Flow-new-returns-goal {𝓁}
+unfolding plain_step flow_room
+flow-impl-Flow-new-returns known more =
+  let out = known.to_vec-out.result in let part = reached known.args.dictionary.now in
+  let same : out ≡ part = grind auto in let sent : known.len-sent.result ≡ length part = grind auto in
+  let most : known.saturating_add.result ≡ length part + flow_room known.args.dictionary.now known.args.limit =
+        capped-is (length part) known.args.limit known.saturating_add.result (let it : known.saturating_add.result ≡ min (length part + known.args.limit) 18446744073709551615 = grind (auto, known.target-width) in it) (let it = known.len-sent.range in let w = known.target-width in grind (auto, w)) in
+  come-is (record { held = known.new.result; at = 0; skip = 0; phase = flow-Phase.Between; out = out; sent = known.len-sent.result; most = known.saturating_add.result; }) more
+    ∙ ap (λ held. on_some (coming known.saturating_add.result flow-Phase.Between out (drop (8 * 0 + 0) (all_bits held) ++ all_bits more)) (λ it. some (drop known.len-sent.result it.0, bytes_left it.1))) (let it : known.new.result ≡ [] = grind auto in it) ∙ (λ i. on_some (blocks_from (length (all_bits more)) (most i) 0 (same i) (all_bits more)) (λ it. some (drop (sent i) it.0, bytes_left it.1)))
+
+come-same : (old new : flow-Flow) (p q : List ℕ) → old.phase ≡ new.phase → old.out ≡ new.out → old.sent ≡ new.sent → old.most ≡ new.most → ahead_of old ++ all_bits p ≡ ahead_of new ++ all_bits q → to_come old p ≡ to_come new q
+unfolding to_come
+come-same old new p q phase out sent most bits = (λ i. on_some (coming (most i) (phase i) (out i) (bits i)) (λ it. some (drop (sent i) it.0, bytes_left it.1)))
+
+kept-ahead : (held input : List ℕ) (n : ℕ) → n ≤ 8 * length held → drop n (all_bits (held ++ input)) ≡ drop n (all_bits held) ++ all_bits input
+kept-ahead held input n less = ap (drop n) (all-both held input) ∙ drop-both (all_bits held) (all_bits input) n (let it = eight-each held in omega (it, less))
+
+moved-ahead : (held input : List ℕ) (at skip : ℕ) → 8 * at + skip ≤ 8 * length held → drop (8 * 0 + skip) (all_bits (drop at held ++ input)) ≡ drop (8 * at + skip) (all_bits held) ++ all_bits input
+moved-ahead held input at skip less =
+  kept-ahead (drop at held) input (8 * 0 + skip) (let it = long-drop held at in omega (it, less)) ∙ ap (λ it. it ++ all_bits input) (ap (λ n. drop n (all_bits (drop at held))) (let it : 8 * 0 + skip ≡ skip = omega in it) ∙ ap (drop skip) (sym (at-byte held at)) ∙ drop-drop skip (8 * at) (all_bits held))
+
+pub flow-impl-Flow-take_in-returns : needs.flow-impl-Flow-take_in-returns-goal {𝓁}
+flow-impl-Flow-take_in-returns known more =
+  let old = known.args.self.old in let new = known.args.self.new in let input = known.args.input.now in let is = known.ranges.self-invariant in
+  let phase : old.phase ≡ new.phase = grind auto in let out : old.out ≡ new.out = grind auto in let sent : old.sent ≡ new.sent = grind auto in let most : old.most ≡ new.most = grind auto in
+  let skip : new.skip ≡ old.skip = grind auto in
+  let whole : ahead_of new ≡ ahead_of old ++ all_bits input = elim known.if-at-len.branch [
+      inl way ↦ (let at : new.at ≡ 0 = grind auto in let held : new.held ≡ drop old.at old.held ++ input = grind auto in (λ i. drop (8 * at i + skip i) (all_bits (held i))) ∙ moved-ahead old.held input old.at old.skip is.inside)
+    | inr way ↦ (let at : new.at ≡ old.at = grind auto in let held : new.held ≡ old.held ++ input = grind auto in (λ i. drop (8 * at i + skip i) (all_bits (held i))) ∙ kept-ahead old.held input (8 * old.at + old.skip) is.inside)
+    ] in
+  come-same old new (input ++ more) more phase out sent most (ap (λ it. ahead_of old ++ it) (all-both input more) ∙ sym (joined (ahead_of old) (all_bits input) (all_bits more)) ∙ ap (λ it. it ++ all_bits more) (sym whole))
+
+-- What is left of a list, counted from its end.
+from-end : (all y : List ℕ) (k : ℕ) → y ≡ drop k all → drop (length all - length y) all ≡ y
+from-end all y k is = by (leb k (length all)) refl
+  where
+    long : length y ≡ length all - k
+    long = ap length is ∙ long-drop all k
+    by : (inside : Bool) → leb k (length all) ≡ inside → drop (length all - length y) all ≡ y
+    by true less = (let less : k ≤ length all = grind only less in ap (λ n. drop n all) (let it : length all - length y ≡ k = omega (long, less) in it) ∙ sym is)
+    by false over = (let over : length all < k = grind only over in none-left (drop (length all - length y) all) (let it = long-drop all (length all - length y) in omega (it, long, over)) ∙ sym (none-left y (omega (long, over))))
+      where
+        none-left : (list : List ℕ) → length list ≡ 0 → list ≡ []
+        none-left [] _ = refl
+        none-left (_ ∷ _) is = absurd (omega is)
+
+settled : (held y : List ℕ) (k whole part at skip : ℕ) → y ≡ drop k (all_bits held) → 8 * whole + part ≡ length y → part < 8 → at ≡ length held - whole - (part + 7) / 8 → skip ≡ (8 - part) % 8 → drop (8 * at + skip) (all_bits held) ≡ y
+settled held y k whole part at skip is size small one two =
+  let long = eight-each held in let less = ap length is ∙ long-drop (all_bits held) k in
+  ap (λ n. drop n (all_bits held)) (let it : 8 * at + skip ≡ length (all_bits held) - length y = omega (one, two, size, small, long, less) in it) ∙ from-end (all_bits held) y k is
+
+-- What `go` starts with and ends with.
+short-of : (held x : List ℕ) (k whole part : ℕ) → x ≡ drop k (all_bits held) → 8 * whole + part ≡ length x → whole + (part + 7) / 8 ≤ length held
+short-of held x k whole part is size = let long = eight-each held in let less = ap length is ∙ long-drop (all_bits held) k in omega (long, less, size)
+
+suffix-goes : (limit : ℕ) (p : flow-Phase) (a x : List ℕ) (q : flow-Phase) (b y : List ℕ) → Goes limit p a x q b y → Suffix x y
+unfolding Goes
+suffix-goes _ _ _ _ _ _ _ it = it.1
+
+later-suffix : (held x y : List ℕ) (k : ℕ) → x ≡ drop k (all_bits held) → Suffix x y → (n : ℕ) × (y ≡ drop n (all_bits held))
+later-suffix held x y k is (count, same) = (k + count, same ∙ ap (drop count) is ∙ drop-drop count k (all_bits held))
+
+come-with : (old new : flow-Flow) (more : List ℕ) (mid : Read) → coming old.most old.phase old.out (ahead_of old ++ all_bits more) ≡ mid → mid ≡ coming new.most new.phase new.out (ahead_of new ++ all_bits more) → old.sent ≡ new.sent → to_come old more ≡ to_come new more
+unfolding to_come
+come-with old new more mid one two sent = (λ i. on_some ((one ∙ two) i) (λ it. some (drop (sent i) it.0, bytes_left it.1)))
+
+settles : (old : flow-Flow) (first last : bits-Bits) (phase : flow-Phase) (out : List ℕ) (whole part : ℕ) → ahead first ≡ ahead_of old → Goes old.most old.phase old.out (ahead first) phase out (ahead last) → 8 * whole + part ≡ length (ahead last) → part < 8
+  → (whole + (part + 7) / 8 ≤ length old.held) × (drop (8 * (length old.held - whole - (part + 7) / 8) + (8 - part) % 8) (all_bits old.held) ≡ ahead last) × (length (ahead last) ≤ 8 * length old.held)
+settles old first last phase out whole part start goes size small =
+  let (n, is) = later-suffix old.held (ahead first) (ahead last) (8 * old.at + old.skip) start (suffix-goes old.most old.phase old.out (ahead first) phase out (ahead last) goes) in
+  let long = eight-each old.held in let less = ap length is ∙ long-drop (all_bits old.held) n in
+  (short-of old.held (ahead last) n whole part is size, settled old.held (ahead last) n whole part (length old.held - whole - (part + 7) / 8) ((8 - part) % 8) is size small refl refl, omega (long, less))
+
+pub flow-impl-Flow-go-overflow_sub-at : needs.flow-impl-Flow-go-overflow_sub-at-goal {𝓁}
+flow-impl-Flow-go-overflow_sub-at known =
+  let old = known.args.self.old in let start : ahead known.at-bits.result ≡ ahead_of old = grind auto in
+  let (n, is) = later-suffix old.held (ahead known.at-bits.result) (ahead known.borrow-run.new) (8 * old.at + old.skip) start (suffix-goes old.most old.phase old.out (ahead known.at-bits.result) known.run-phase.result known.borrow-run-2.new (ahead known.borrow-run.new) (grind auto)) in
+  let it = short-of old.held (ahead known.borrow-run.new) n known.size-whole.result.0 known.size-whole.result.1 is known.size-whole.ensures.value.0 in omega (it, known.len.ensures.value)
+
+pub flow-impl-Flow-go-overflow_sub-at-2 : needs.flow-impl-Flow-go-overflow_sub-at-2-goal {𝓁}
+flow-impl-Flow-go-overflow_sub-at-2 known = let (it, _, _) = settles known.args.self.old known.at-bits.result known.borrow-run.new known.run-phase.result known.borrow-run-2.new known.size-whole.result.0 known.size-whole.result.1 (grind auto) (grind auto) known.size-whole.ensures.value.0 known.size-whole.ensures.value.1 in
+  omega (it, known.len.ensures.value)
+
+pub flow-impl-Flow-go-invariant_of-self : needs.flow-impl-Flow-go-invariant_of-self-goal {𝓁}
+flow-impl-Flow-go-invariant_of-self known =
+  let old = known.args.self.old in let is = known.ranges.self-invariant in
+  let (it, _, _) = settles old known.at-bits.result known.borrow-run.new known.run-phase.result known.borrow-run-2.new known.size-whole.result.0 known.size-whole.result.1 (grind auto) (grind auto) known.size-whole.ensures.value.0 known.size-whole.ensures.value.1 in
+  let (longer, fits) = ends-within old.most old.phase old.out (ahead known.at-bits.result) known.run-phase.result known.borrow-run-2.new (ahead known.borrow-run.new) (grind auto) in
+  record {
+    inside = omega (it, known.len.ensures.value, known.size-whole.ensures.value.1);
+    part = omega;
+    given = omega (longer, is.given);
+    fits = fits;
+  }
+
+rests-too : (limit : ℕ) (phase : flow-Phase) (out : List ℕ) (sent room : ℕ) (bits bits' : List ℕ) → bits ≡ bits' → Rests limit phase out sent room bits → Rests limit phase out sent room bits'
+rests-too limit phase out sent room _ _ is = subst (λ bits. Rests limit phase out sent room bits) is
+
+pub flow-impl-Flow-go-returns-clause-rests : needs.flow-impl-Flow-go-returns-clause-rests-goal {𝓁}
+flow-impl-Flow-go-returns-clause-rests known =
+  let old = known.args.self.old in let new = known.args.self.new in
+  let start : ahead known.at-bits.result ≡ ahead_of old = grind auto in
+  let goes : Goes old.most old.phase old.out (ahead known.at-bits.result) known.run-phase.result known.borrow-run-2.new (ahead known.borrow-run.new) = grind auto in
+  let (_, bits, _) = settles old known.at-bits.result known.borrow-run.new known.run-phase.result known.borrow-run-2.new known.size-whole.result.0 known.size-whole.result.1 start goes known.size-whole.ensures.value.0 known.size-whole.ensures.value.1 in
+  let ends : ahead_of new ≡ ahead known.borrow-run.new = ap ahead_of known.end-self ∙ (ap (λ n. drop (8 * (n - known.size-whole.result.0 - (known.size-whole.result.1 + 7) / 8) + (8 - known.size-whole.result.1) % 8) (all_bits old.held)) known.len.ensures.value) ∙ bits in
+  subst (λ flow. Rests flow.most flow.phase flow.out flow.sent known.args.room (ahead_of new)) (sym known.end-self)
+    (rests-too old.most known.run-phase.result known.borrow-run-2.new old.sent known.args.room (ahead known.borrow-run.new) (ahead_of new) (sym ends) known.run-phase.ensures.rests)
+
+pub flow-impl-Flow-go-returns-clause-same : needs.flow-impl-Flow-go-returns-clause-same-goal {𝓁}
+unfolding Goes
+flow-impl-Flow-go-returns-clause-same known more small =
+  let old = known.args.self.old in let new = known.args.self.new in
+  let start : ahead known.at-bits.result ≡ ahead_of old = grind auto in
+  let goes : Goes old.most old.phase old.out (ahead known.at-bits.result) known.run-phase.result known.borrow-run-2.new (ahead known.borrow-run.new) = grind auto in
+  let (_, bits, _) = settles old known.at-bits.result known.borrow-run.new known.run-phase.result known.borrow-run-2.new known.size-whole.result.0 known.size-whole.result.1 start goes known.size-whole.ensures.value.0 known.size-whole.ensures.value.1 in
+  let ends : ahead_of new ≡ ahead known.borrow-run.new = ap ahead_of known.end-self ∙ (ap (λ n. drop (8 * (n - known.size-whole.result.0 - (known.size-whole.result.1 + 7) / 8) + (8 - known.size-whole.result.1) % 8) (all_bits old.held)) known.len.ensures.value) ∙ bits in
+  let phase : new.phase ≡ known.run-phase.result = grind auto in let out : new.out ≡ known.borrow-run-2.new = grind auto in let sent : new.sent ≡ old.sent = grind auto in let most : new.most ≡ old.most = grind auto in
+  come-with old new more (coming old.most known.run-phase.result known.borrow-run-2.new (ahead known.borrow-run.new ++ all_bits more))
+    (ap (λ it. coming old.most old.phase old.out (it ++ all_bits more)) (sym start) ∙ goes.0 more small)
+    (λ i. coming (sym most i) (sym phase i) (sym out i) (sym ends i ++ all_bits more)) (sym sent)
+
+pub flow-impl-Flow-rest-returns : needs.flow-impl-Flow-rest-returns-goal {𝓁}
+flow-impl-Flow-rest-returns known =
+  let flow = known.args.self.now in let from = flow.at + (flow.skip + 7) / 8 in let is = known.ranges.self-invariant in
+  let part : known.index.result.now ≡ drop from flow.held = grind auto in let long = eight-each flow.held in let n = 8 * flow.at + flow.skip in let left = long-drop (all_bits flow.held) n in
+  let front : n + length (ahead_of flow) % 8 ≡ 8 * from = omega (long, left, is.inside, is.part) in
+  part ∙ sym (ap packed (drop-drop (length (ahead_of flow) % 8) n (all_bits flow.held) ∙ ap (λ n. drop n (all_bits flow.held)) front ∙ at-byte flow.held from)
+    ∙ Rattle.compression_codecs.crate.proofs.Reading.packs {𝓁} (drop from flow.held) (subst Bytes part known.index.range-items))
+
+-- ---- Giving out
+
+take-min : (list : List ℕ) (room : ℕ) → take (min room (length list)) list ≡ take room list
+take-min [] room = Rattle.compression_codecs.crate.proofs.Lists.take-none {𝓁} (min room 0) ∙ sym (Rattle.compression_codecs.crate.proofs.Lists.take-none {𝓁} room)
+take-min (it ∷ list) zero = ap (λ n. take n (it ∷ list)) (let is : min 0 (suc (length list)) ≡ 0 = omega in is)
+take-min (it ∷ list) (suc room) = ap (λ n. take n (it ∷ list)) (let is : min (suc room) (suc (length list)) ≡ suc (min room (length list)) = omega in is) ∙ ap (λ rest. it ∷ rest) (take-min list room)
+
+ahead-good : (flow : flow-Flow) (more : List ℕ) → are_bits (ahead_of flow ++ all_bits more) ≡ true
+ahead-good flow more = are-both (ahead_of flow) (all_bits more) (bits-later (all_bits flow.held) (8 * flow.at + flow.skip) (are-all flow.held)) (are-all more)
+
+window : (from size : ℕ) (list all : List ℕ) → all ≡ list → drop from (take (from + size) all) ≡ take size (drop from list)
+window from size list all is = ap (λ it. drop from (take (from + size) it)) is ∙ cut from size list
+  where
+    cut : (from size : ℕ) (list : List ℕ) → drop from (take (from + size) list) ≡ take size (drop from list)
+    cut zero size list = ap (λ n. take n list) (let it : 0 + size ≡ size = omega in it)
+    cut (suc from) size [] = ap (drop (suc from)) (Rattle.compression_codecs.crate.proofs.Lists.take-none {𝓁} (suc from + size)) ∙ sym (Rattle.compression_codecs.crate.proofs.Lists.take-none {𝓁} size)
+    cut (suc from) size (it ∷ list) = ap (λ n. drop (suc from) (take n (it ∷ list))) (let is : suc from + size ≡ suc (from + size) = omega in is) ∙ cut from size list
+
+gone-in : (before after list : List ℕ) (size room : ℕ) → after ≡ before ++ take size list → take size list ≡ take room list → after ≡ before ++ take room list
+gone-in before _ _ _ _ is same = is ∙ ap (λ it. before ++ it) same
+
+abbrev Before : List ℕ → List ℕ × List ℕ → Read
+Before part it = some (part ++ it.0, it.1)
+
+abbrev Behind : ℕ → List ℕ × List ℕ → Read
+Behind sent it = some (drop sent it.0, bytes_left it.1)
+
+pub flow-impl-Flow-hand_out-returns : needs.flow-impl-Flow-hand_out-returns-goal {𝓁}
+unfolding GaveOut to_come
+flow-impl-Flow-hand_out-returns known =
+  let old = known.args.self.old in let new = known.args.self.new in let is = known.ranges.self-invariant in let room = known.args.room in let size = known.min-size.result in
+  let long = long-drop old.out old.sent in
+  let least : size ≡ min room (length (drop old.sent old.out)) = (let a = known.min-size.ensures.value in let b = known.len.ensures.value in omega (a, b, long)) in
+  let part : take size (drop old.sent old.out) ≡ take room (drop old.sent old.out) = ap (λ n. take n (drop old.sent old.out)) least ∙ take-min (drop old.sent old.out) room in
+  let inside-it : old.sent + size ≤ length old.out = omega (least, long, is.given) in
+  let phase : new.phase ≡ old.phase = grind auto in let bits : ahead_of new ≡ ahead_of old = grind auto in
+  let given : known.args.output.new ≡ known.args.output.old ++ take room (drop old.sent old.out) =
+        gone-in known.args.output.old known.args.output.new (drop old.sent old.out) size room
+          (let part : known.index.result.now ≡ take size (drop old.sent old.out) = known.index.ensures.value ∙ window known.args.self.old.sent size old.out _ known.deref.ensures.value in
+            let it : known.args.output.new ≡ known.args.output.old ++ known.index.result.now = grind only (with_exact_clones, known.extend_from_slice.ensures.value) in it ∙ ap (λ it. known.args.output.old ++ it) part) part in
+  let step : (more : List ℕ) → to_come old more ≡ on_some (on_some (coming old.most old.phase old.out (ahead_of old ++ all_bits more)) (Behind (old.sent + size))) (Before (take room (drop old.sent old.out))) =
+        λ more. gives old.most old.phase old.out (ahead_of old ++ all_bits more) old.sent size (ahead-good old more) inside-it
+          ∙ ap (λ part. on_some (on_some (coming old.most old.phase old.out (ahead_of old ++ all_bits more)) (Behind (old.sent + size))) (Before part)) part in
+  elim known.if-sent.branch [
+    inl way ↦
+      let from = old.sent + size - 32768 in let far : 32768 ≤ old.sent + size = omega way.if-sent.is in
+      let out : new.out ≡ drop from old.out = grind auto in let sent : new.sent ≡ 32768 = grind auto in let most : new.most ≡ old.most - from = grind auto in let cut-long = long-drop old.out from in
+      ( given, phase, (let out = ap length out in omega (out, sent, cut-long, far, least, long, is.given)), bits
+      , λ more. step more ∙ ap (λ it. on_some it (Before (take room (drop old.sent old.out))))
+          (forgets old.most old.phase old.out (ahead_of old ++ all_bits more) (old.sent + size) (ahead-good old more) far inside-it is.fits
+            ∙ (λ i. on_some (coming (sym most i) (sym phase i) (sym out i) (sym bits i ++ all_bits more)) (Behind (sym sent i)))) )
+  | inr way ↦
+      let out : new.out ≡ old.out = grind auto in let sent : new.sent ≡ old.sent + size = grind auto in let most : new.most ≡ old.most = grind auto in
+      ( given, phase, (let out = ap length out in omega (out, sent, least, long, is.given)), bits
+      , λ more. step more ∙ ap (λ it. on_some it (Before (take room (drop old.sent old.out))))
+          (λ i. on_some (coming (sym most i) (sym phase i) (sym out i) (sym bits i ++ all_bits more)) (Behind (sym sent i))) )
+  ]
+
+-- ---- Reading
+
+read-on : (old a b new : flow-Flow) (input before after : List ℕ) (room : ℕ) → ((more : List ℕ) → to_come old (input ++ more) ≡ to_come a more) → ((more : List ℕ) → Bytes more → to_come a more ≡ to_come b more)
+  → GaveOut b new before after room → ReadOn old new input before after room
+unfolding GaveOut ReadOn
+read-on old a b new input before after room one two (given, _, _, _, same) =
+  (take room (drop b.sent b.out), given, take-most (drop b.sent b.out) room, λ more small. one more ∙ two more small ∙ same more)
+  where
+    take-most : (list : List ℕ) (room : ℕ) → length (take room list) ≤ room
+    take-most _ zero = omega
+    take-most [] (suc _) = omega
+    take-most (_ ∷ list) (suc room) = (let it = take-most list room in omega it)
+
+pub flow-impl-Flow-read-returns-then-sent-len-clause-same : needs.flow-impl-Flow-read-returns-then-sent-len-clause-same-goal {𝓁}
+flow-impl-Flow-read-returns-then-sent-len-clause-same known =
+  read-on known.args.self.old known.borrow-take_in.new known.borrow-go.new known.args.self.new known.args.input.now known.args.output.old known.args.output.new known.args.room
+    known.take_in.ensures.value known.go.ensures.same (grind auto)
+
+pub flow-impl-Flow-read-returns-clause-same : needs.flow-impl-Flow-read-returns-clause-same-goal {𝓁}
+flow-impl-Flow-read-returns-clause-same known =
+  read-on known.args.self.old known.borrow-take_in.new known.borrow-go.new known.args.self.new known.args.input.now known.args.output.old known.args.output.new known.args.room
+    known.take_in.ensures.value known.go.ensures.same (grind auto)
+
+-- How much came out.
+gave-long : (b new : flow-Flow) (before after : List ℕ) (room : ℕ) → GaveOut b new before after room → (length after - length before ≡ length (take room (drop b.sent b.out))) × (length new.out - new.sent ≡ length b.out - b.sent - room)
+unfolding GaveOut
+gave-long b new before after room (given, _, left, _, _) = (let long = length-append before (take room (drop b.sent b.out)) in omega (long, ap length given), left)
+
+all-room : (b new : flow-Flow) (before after : List ℕ) (room : ℕ) → GaveOut b new before after room → room ≤ length b.out - b.sent → length after - length before ≡ room
+all-room b new before after room gave less = let (one, _) = gave-long b new before after room gave in let long = long-drop b.out b.sent in let it = long-take (drop b.sent b.out) room (omega (long, less)) in omega (one, it)
+
+pub flow-impl-Flow-read-returns-then-sent-len-clause-tells : needs.flow-impl-Flow-read-returns-then-sent-len-clause-tells-goal {𝓁}
+unfolding Tells
+flow-impl-Flow-read-returns-then-sent-len-clause-tells known =
+  let gave : GaveOut known.borrow-go.new known.args.self.new known.args.output.old known.args.output.new known.args.room = grind auto in
+  let (_, left) = gave-long known.borrow-go.new known.args.self.new known.args.output.old known.args.output.new known.args.room gave in
+  let more : 0 < length known.args.self.new.out - known.args.self.new.sent = grind auto in
+  all-room known.borrow-go.new known.args.self.new known.args.output.old known.args.output.new known.args.room gave (omega (left, more))
+
+nothing-left : (list : List ℕ) (n : ℕ) → length list ≤ n → drop n list ≡ []
+nothing-left [] zero _ = refl
+nothing-left [] (suc _) _ = refl
+nothing-left (_ ∷ _) zero less = absurd (omega less)
+nothing-left (_ ∷ list) (suc n) less = nothing-left list n (omega less)
+
+says-done : (new : flow-Flow) → new.phase ≡ flow-Phase.Over → length new.out ≤ new.sent → (more : List ℕ) → Bytes more → to_come new more ≡ some ([], rest_of new ++ more)
+unfolding to_come
+says-done new over out more small = ap (λ q. on_some (coming new.most q new.out (ahead_of new ++ all_bits more)) (λ it. some (drop new.sent it.0, bytes_left it.1))) over
+  ∙ (λ i. some (nothing-left new.out new.sent out i, left-both (ahead_of new) more small i))
+
+says-failed : (new : flow-Flow) → new.phase ≡ flow-Phase.Broken → (more : List ℕ) → to_come new more ≡ none
+unfolding to_come
+says-failed new broken more = ap (λ q. on_some (coming new.most q new.out (ahead_of new ++ all_bits more)) (λ it. some (drop new.sent it.0, bytes_left it.1))) broken
+
+no-end : (b new : flow-Flow) (before after : List ℕ) (room : ℕ) → GaveOut b new before after room → coming b.most b.phase b.out (ahead_of b) ≡ none → to_come new [] ≡ none
+unfolding GaveOut to_come
+no-end b new before after room (_, _, _, _, same) is = by (to_come new []) (sym (same []) ∙ ap (λ bits. on_some (coming b.most b.phase b.out bits) (λ it. some (drop b.sent it.0, bytes_left it.1))) (no-more (ahead_of b))
+    ∙ ap (λ it. on_some it (λ it. some (drop b.sent it.0, bytes_left it.1))) is)
+  where
+    Back : Read → Read
+    Back it = on_some it (λ it. some (take room (drop b.sent b.out) ++ it.0, it.1))
+    by : (it : Read) → Back it ≡ none → it ≡ none
+    by none _ = refl
+    by (some _) is = absurd (never (sym is))
+
+enough-is : (full : Bool) (room there : ℕ) → full ≡ true → full ≡ leb room there → room ≤ there
+enough-is full room there yes-it is = (let it : leb room there ≡ true = sym is ∙ yes-it in grind only it)
+
+few-is : (full : Bool) (room there : ℕ) → full ≡ false → full ≡ leb room there → there < room
+few-is full room there not-it is = (let it : leb room there ≡ false = sym is ∙ not-it in grind only it)
+
+not-over-between : flow-Phase.Between ≡ flow-Phase.Over → ⊥
+not-over-between is = grind only is
+
+not-over-inside : (last : Bool) (step : flow-Step) → flow-Phase.Inside last step ≡ flow-Phase.Over → ⊥
+not-over-inside _ _ is = grind only is
+
+pub flow-impl-Flow-read-returns-clause-tells : needs.flow-impl-Flow-read-returns-clause-tells-goal {𝓁}
+unfolding Tells GaveOut
+flow-impl-Flow-read-returns-clause-tells known =
+  let b = known.borrow-go.new in let new = known.args.self.new in let before = known.args.output.old in let after = known.args.output.new in let room = known.args.room in
+  let gave : GaveOut b new before after room = grind auto in
+  let same : known.borrow-hand_out-2.new ≡ new = grind auto in
+  let out : length new.out ≤ new.sent = grind auto in
+  let told : (q : flow-Progress) → known.match-phase.value ≡ q → Tells q new (length after - length before) room → Tells known.match-phase.value new (length after - length before) room =
+        λ q is tells. subst (λ q. Tells q new (length after - length before) room) (sym is) tells in
+  elim known.match-phase.branch [
+    inl way ↦ told flow-Progress.Done way.value-is (says-done new (ap (λ flow. flow.phase) (sym same) ∙ way.in-Over.is) out)
+  | inr way ↦ elim way [
+      inl way ↦ told flow-Progress.Failed way.value-is (says-failed new (ap (λ flow. flow.phase) (sym same) ∙ way.in-Broken.is))
+    | inr way ↦ elim way.if-full.branch [
+        inl more ↦ told flow-Progress.Output (way.value-is ∙ more.value-is) (all-room b new before after room gave
+          (enough-is known.full.result room (length known.borrow-go.new.out - known.borrow-go.new.sent) more.if-full.is (known.full.is ∙ ap (λ n. leb room (n - known.borrow-go.new.sent)) known.len.ensures.value)))
+      | inr more ↦ told flow-Progress.Input (way.value-is ∙ more.value-is) (
+          let few : length b.out - b.sent < room = few-is known.full.result room (length b.out - b.sent) more.if-full.is (known.full.is ∙ ap (λ n. leb room (n - known.borrow-go.new.sent)) known.len.ensures.value) in
+          let kept : b.phase ≡ known.borrow-hand_out-2.new.phase = grind auto in
+          no-end b new before after room gave (elim known.go.ensures.rests [
+            inl enough ↦ absurd (omega (enough, few))
+          | inr other ↦ elim other [
+              inl over ↦ absurd (elim way.in_default.is [
+                inl it ↦ not-over-between (sym (kept ∙ it.is) ∙ over)
+              | inr it ↦ not-over-inside it.field-0 it.field-1 (sym (kept ∙ it.is) ∙ over)
+              ])
+            | inr none-yet ↦ none-yet
+            ]
+          ]))
+      ]
+    ]
+  ]
+
+-- ---- For the outside
+
+pub raw-impl-Reader-new-returns : needs.raw-impl-Reader-new-returns-goal {𝓁}
+unfolding flow_room
+raw-impl-Reader-new-returns known more = known.new.ensures.value more ∙ ap (λ limit. plain_step [] limit more) (fits known.args.limit (omega (known.ranges.limit, known.wide_words.address_space)))
+  where
+    fits : (limit : ℕ) → limit < 18446744073709551616 → flow_room [] limit ≡ limit
+    fits limit less = ap (λ it. cond it limit 18446744073709551615) (let it : leb limit 18446744073709551615 ≡ true = (let less : limit ≤ 18446744073709551615 = omega less in grind only less) in it)

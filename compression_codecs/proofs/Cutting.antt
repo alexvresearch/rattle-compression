@@ -1,0 +1,220 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Cutting {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.compression_codecs.crate.proofs.Blocks {𝓁} use Wider, run-left
+from Rattle.compression_codecs.crate.proofs.Huffman {𝓁} use symbol-less
+from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use joined, long-drop, no-more
+from Rattle.compression_codecs.crate.proofs.Reading {𝓁} use Bytes, eight-each, packs
+from Rattle.compression_codecs.crate.proofs.Running {𝓁} use both-true
+from Rattle.compression_codecs.crate.proofs.Snappy {𝓁} use held, never
+from Rattle.compression_codecs.specs.Deflate use are_bits
+from Rattle.compression_codecs.specs.Flow use Body, Suffix, body_in, head_in, stored_head, token_in
+from Rattle.compression_codecs.specs.Gzip use Pair, Rows, Steps, all_bits, bit_in, bytes_left, code_of, distance_steps, dynamic_in, dynamic_with, fixed_pair, length_steps, number_bits, packed, pair_in, pair_of, repeat_step, rows_from, small_widths, step_in, symbol_from, symbol_in, symbol_step, width_order, width_run, widths_from
+from Rattle.compression_codecs.specs.Snappy use copied, number_in, on_some, taken
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Bool use eqb, leb, ltb
+from native.List use drop, drop-drop, get_elem?, length, length-append, replicate, set, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Readers of bits that can be cut anywhere
+
+pub bits-later : (bits : List ℕ) (count : ℕ) → are_bits bits ≡ true → are_bits (drop count bits) ≡ true
+unfolding are_bits
+bits-later bits zero good = good
+bits-later [] (suc _) good = good
+bits-later (bit ∷ bits) (suc count) good = bits-later bits count (both-true (ltb bit 2) (are_bits bits) good).1
+
+abbrev pub Reader : Type 0 → Type 0
+Reader A = List ℕ → Option (A × List ℕ)
+
+-- More input changes nothing about a result. If there is none in `most` bits, there never is. A result takes at most that many.
+abbrev pub Cut : {A : Type 0} (most : ℕ) (f : Reader A) → Type 0
+Cut {A = A} most f =
+    ((bits more : List ℕ) (it : A × List ℕ) → are_bits bits ≡ true → Bytes more → f bits ≡ some it → f (bits ++ all_bits more) ≡ some (it.0, it.1 ++ all_bits more))
+  × ((bits more : List ℕ) → are_bits bits ≡ true → Bytes more → most ≤ length bits → f bits ≡ none → f (bits ++ all_bits more) ≡ none)
+  × ((bits : List ℕ) (it : A × List ℕ) → are_bits bits ≡ true → f bits ≡ some it → length bits ≤ length it.1 + most)
+  × ((bits : List ℕ) (it : A × List ℕ) → are_bits bits ≡ true → f bits ≡ some it → Suffix bits it.1)
+
+pub done : {A : Type 0} (it : A) → Cut 0 (λ bits. some (it, bits))
+done {A = A} it = (longer, settles, near, last)
+  where
+    Here : Reader A
+    Here bits = some (it, bits)
+    settles : (bits more : List ℕ) → are_bits bits ≡ true → Bytes more → 0 ≤ length bits → Here bits ≡ none → Here (bits ++ all_bits more) ≡ none
+    settles bits more _ _ _ is = absurd (never (sym is))
+    longer : (bits more : List ℕ) (out : A × List ℕ) → are_bits bits ≡ true → Bytes more → Here bits ≡ some out → Here (bits ++ all_bits more) ≡ some (out.0, out.1 ++ all_bits more)
+    longer bits more out _ _ is = (let one : it ≡ out.0 = grind only is in let two : bits ≡ out.1 = grind only is in (λ i. some (one i, two i ++ all_bits more)))
+    near : (bits : List ℕ) (out : A × List ℕ) → are_bits bits ≡ true → Here bits ≡ some out → length bits ≤ length out.1 + 0
+    near bits out _ is = (let two : bits ≡ out.1 = grind only is in omega (ap length two))
+    last : (bits : List ℕ) (out : A × List ℕ) → are_bits bits ≡ true → Here bits ≡ some out → Suffix bits out.1
+    last bits out _ is = (0, (let two : out.1 ≡ bits = grind only is in two))
+
+pub fails : {A : Type 0} → Cut {A = A} 0 (λ _. none)
+fails = ((λ _ _ _ _ _ is. absurd (never is)), (λ _ _ _ _ _ _. refl), (λ _ _ _ is. absurd (never is)), (λ _ _ _ is. absurd (never is)))
+
+pub wider : {A : Type 0} {f : Reader A} (a b : ℕ) → a ≤ b → Cut a f → Cut b f
+wider a b less (longer, settles, near, last) = (longer, (λ bits more good small long. settles bits more good small (omega (less, long))), (λ bits it good is. let have = near bits it good is in omega (less, have)), last)
+
+pub alike : {A : Type 0} {most : ℕ} (f g : Reader A) → ((bits : List ℕ) → f bits ≡ g bits) → Cut most f → Cut most g
+alike {most = most} f g same cut = subst (Cut most) (λ i bits. same bits i) cut
+
+-- One after the other. What the first one gives can say something about the second.
+pub chain-with : {A B : Type 0} (a b : ℕ) (f : Reader A) (g : A → Reader B) (Fact : A → Type 0) → ((bits : List ℕ) (it : A × List ℕ) → are_bits bits ≡ true → f bits ≡ some it → Fact it.0)
+  → Cut a f → ((it : A) → Fact it → Cut b (g it)) → Cut (a + b) (λ bits. on_some (f bits) (λ it. g it.0 it.1))
+chain-with {A = A} {B = B} a b f g Fact fact (longer, settles, near, last) then = (longer', settles', near', last')
+  where
+    Next : A × List ℕ → Option (B × List ℕ)
+    Next it = g it.0 it.1
+    rest-good : (bits : List ℕ) (mid : A × List ℕ) → are_bits bits ≡ true → f bits ≡ some mid → are_bits mid.1 ≡ true
+    rest-good bits mid good one = (let (count, same) = last bits mid good one in ap are_bits same ∙ bits-later bits count good)
+    longer' : (bits more : List ℕ) (it : B × List ℕ) → are_bits bits ≡ true → Bytes more → on_some (f bits) Next ≡ some it → on_some (f (bits ++ all_bits more)) Next ≡ some (it.0, it.1 ++ all_bits more)
+    longer' bits more it good small is =
+      let (mid, one, two) = held (f bits) Next is in
+      ap (λ it. on_some it Next) (longer bits more mid good small one) ∙ (then mid.0 (fact bits mid good one)).0 mid.1 more it (rest-good bits mid good one) small two
+    settles' : (bits more : List ℕ) → are_bits bits ≡ true → Bytes more → a + b ≤ length bits → on_some (f bits) Next ≡ none → on_some (f (bits ++ all_bits more)) Next ≡ none
+    settles' bits more good small long = by (f bits) refl
+      where
+        by : (it : Option (A × List ℕ)) → f bits ≡ it → on_some it Next ≡ none → on_some (f (bits ++ all_bits more)) Next ≡ none
+        by none is _ = ap (λ it. on_some it Next) (settles bits more good small (omega long) is)
+        by (some mid) one two = ap (λ it. on_some it Next) (longer bits more mid good small one)
+          ∙ (then mid.0 (fact bits mid good one)).1 mid.1 more (rest-good bits mid good one) small (let less = near bits mid good one in omega (less, long)) two
+    near' : (bits : List ℕ) (it : B × List ℕ) → are_bits bits ≡ true → on_some (f bits) Next ≡ some it → length bits ≤ length it.1 + (a + b)
+    near' bits it good is =
+      let (mid, one, two) = held (f bits) Next is in let x = near bits mid good one in let y = (then mid.0 (fact bits mid good one)).2 mid.1 it (rest-good bits mid good one) two in omega (x, y)
+    last' : (bits : List ℕ) (it : B × List ℕ) → are_bits bits ≡ true → on_some (f bits) Next ≡ some it → Suffix bits it.1
+    last' bits it good is =
+      let (mid, one, two) = held (f bits) Next is in let (x, first) = last bits mid good one in let (y, second) = (then mid.0 (fact bits mid good one)).3 mid.1 it (rest-good bits mid good one) two in
+      (x + y, second ∙ ap (drop y) first ∙ drop-drop y x bits)
+
+pub chain : {A B : Type 0} (a b : ℕ) (f : Reader A) (g : A → Reader B) → Cut a f → ((it : A) → Cut b (g it)) → Cut (a + b) (λ bits. on_some (f bits) (λ it. g it.0 it.1))
+chain {A = A} a b f g one then = chain-with a b f g (λ _. (let n : ℕ = 0 in n ≡ n)) no-fact one (λ it _. then it)
+  where
+    no-fact : (bits : List ℕ) (it : A × List ℕ) → are_bits bits ≡ true → f bits ≡ some it → (let n : ℕ = 0 in n ≡ n)
+    no-fact _ _ _ _ = refl
+
+pub given : {A B : Type 0} (most : ℕ) (it : Option A) (g : A → Reader B) → ((a : A) → it ≡ some a → Cut most (g a)) → Cut most (λ bits. on_some it (λ a. g a bits))
+given most none _ _ = wider 0 most omega fails
+given most (some a) _ then = then a refl
+
+pub choose : {A : Type 0} (most : ℕ) (it : Bool) (f g : Reader A) → (it ≡ true → Cut most f) → (it ≡ false → Cut most g) → Cut most (λ bits. cond it (f bits) (g bits))
+choose _ true _ _ goes _ = goes refl
+choose _ false _ _ _ other = other refl
+
+-- ---- Numbers and symbols
+
+bit-cut : Cut 1 bit_in
+bit-cut = (longer, settles, near, last)
+  where
+    longer : (bits more : List ℕ) (it : ℕ × List ℕ) → are_bits bits ≡ true → Bytes more → bit_in bits ≡ some it → bit_in (bits ++ all_bits more) ≡ some (it.0, it.1 ++ all_bits more)
+    longer [] _ _ _ _ is = absurd (never is)
+    longer (bit ∷ bits) more it _ _ is = (let one : bit ≡ it.0 = grind only is in let two : bits ≡ it.1 = grind only is in (λ i. some (one i, two i ++ all_bits more)))
+    settles : (bits more : List ℕ) → are_bits bits ≡ true → Bytes more → 1 ≤ length bits → bit_in bits ≡ none → bit_in (bits ++ all_bits more) ≡ none
+    settles [] _ _ _ long _ = absurd (omega long)
+    settles (_ ∷ _) _ _ _ _ is = absurd (never (sym is))
+    near : (bits : List ℕ) (it : ℕ × List ℕ) → are_bits bits ≡ true → bit_in bits ≡ some it → length bits ≤ length it.1 + 1
+    near [] _ _ _ = omega
+    near (bit ∷ bits) it _ is = (let two : bits ≡ it.1 = grind only is in omega (ap length two))
+    last : (bits : List ℕ) (it : ℕ × List ℕ) → are_bits bits ≡ true → bit_in bits ≡ some it → Suffix bits it.1
+    last [] _ _ is = absurd (never is)
+    last (bit ∷ bits) it _ is = (1, (let two : it.1 ≡ bits = grind only is in two))
+
+pub number-cut : (count : ℕ) → Cut count (number_bits count)
+number-cut zero = done 0
+number-cut (suc count) = alike (λ bits. on_some (bit_in bits) (λ it. More it.0 it.1)) (number_bits (suc count)) same
+  (wider (1 + count) (suc count) omega (chain 1 count bit_in More bit-cut (λ bit. wider (count + 0) count omega (chain count 0 (number_bits count) (λ more bits. some (bit + 2 * more, bits)) (number-cut count) (λ more. done (bit + 2 * more))))))
+  where
+    More : ℕ → Reader ℕ
+    More bit bits = on_some (number_bits count bits) (λ more. some (bit + 2 * more.0, more.1))
+    same : (bits : List ℕ) → on_some (bit_in bits) (λ it. More it.0 it.1) ≡ number_bits (suc count) bits
+    same [] = refl
+    same (_ ∷ _) = refl
+
+pub number-small : (count : ℕ) (bits : List ℕ) (it : ℕ × List ℕ) → are_bits bits ≡ true → number_bits count bits ≡ some it → it.0 < 2 ^ count
+unfolding are_bits
+number-small zero bits it _ is = (let same : 0 ≡ it.0 = grind only is in omega same)
+number-small (suc _) [] _ _ is = absurd (never is)
+number-small (suc count) (bit ∷ bits) it good is =
+  let (one, others) = both-true (ltb bit 2) (are_bits bits) good in
+  let (more, there, same) = held (number_bits count bits) (λ more. some (bit + 2 * more.0, more.1)) is in
+  let less = number-small count bits more others there in let small : bit < 2 = grind only one in let value : bit + 2 * more.0 ≡ it.0 = grind only same in
+  omega (less, small, value)
+
+pub symbol-cut : (rows : Rows) (index : ℕ) → Cut (length rows) (symbol_from rows index)
+symbol-cut [] _ = fails
+symbol-cut (row ∷ rows) index = alike (λ bits. on_some (bit_in bits) (λ it. More it.0 it.1)) (symbol_from (row ∷ rows) index) same
+  (wider (1 + length rows) (suc (length rows)) omega (chain 1 (length rows) bit_in More bit-cut (λ bit. choose (length rows) (ltb (index * 2 + bit) (length row)) (λ bits. on_some (get_elem? row (index * 2 + bit)) (λ symbol. some (symbol, bits))) (symbol_from rows (index * 2 + bit - length row))
+    (λ _. given (length rows) (get_elem? row (index * 2 + bit)) (λ symbol bits. some (symbol, bits)) (λ symbol _. wider 0 (length rows) omega (done symbol))) (λ _. symbol-cut rows (index * 2 + bit - length row)))))
+  where
+    More : ℕ → Reader ℕ
+    More bit bits = cond (ltb (index * 2 + bit) (length row)) (on_some (get_elem? row (index * 2 + bit)) (λ symbol. some (symbol, bits))) (symbol_from rows (index * 2 + bit - length row) bits)
+    same : (bits : List ℕ) → on_some (bit_in bits) (λ it. More it.0 it.1) ≡ symbol_from (row ∷ rows) index bits
+    same [] = refl
+    same (_ ∷ _) = refl
+
+pub step-cut : (most : ℕ) (steps : Steps) (symbol : ℕ) → ((step : ℕ × ℕ) → get_elem? steps symbol ≡ some step → step.1 ≤ most) → Cut most (step_in steps symbol)
+step-cut most steps symbol small = given most (get_elem? steps symbol) (λ step bits. on_some (number_bits step.1 bits) (λ more. some (step.0 + more.0, more.1)))
+  (λ step is. wider (step.1 + 0) most (let less = small step is in omega less) (chain step.1 0 (number_bits step.1) (λ more bits. some (step.0 + more, bits)) (number-cut step.1) (λ more. done (step.0 + more))))
+
+-- What every item of a table fulfils, checked by running through it.
+abbrev all_within : (most : ℕ) → Steps → Bool
+all_within _ [] = true
+all_within most (step ∷ steps) = leb step.1 most && all_within most steps
+
+within-at : (most : ℕ) (steps : Steps) (symbol : ℕ) (step : ℕ × ℕ) → all_within most steps ≡ true → get_elem? steps symbol ≡ some step → step.1 ≤ most
+within-at _ [] _ _ _ is = absurd (never is)
+within-at most (first ∷ steps) zero step all is = (let one = (both-true (leb first.1 most) (all_within most steps) all).0 in let same : first ≡ step = grind only is in subst (λ it. it.1 ≤ most) same (grind only one))
+within-at most (first ∷ steps) (suc symbol) step all is = within-at most steps symbol step (both-true (leb first.1 most) (all_within most steps) all).1 is
+
+-- How many rows the code for distances has.
+abbrev pub far_rows : Option Rows → ℕ
+far_rows none = 0
+far_rows (some rows) = length rows
+
+abbrev pub Back : (size code : ℕ) → Reader (ℕ × ℕ)
+Back size code bits = on_some (step_in distance_steps code bits) (λ back. some ((size, back.0), back.1))
+
+pub length-cut : (symbol : ℕ) → Cut 5 (step_in length_steps symbol)
+length-cut symbol = step-cut 5 length_steps symbol (λ step. within-at 5 length_steps symbol step refl)
+
+pub distance-cut : (code : ℕ) → Cut 13 (step_in distance_steps code)
+distance-cut code = step-cut 13 distance_steps code (λ step. within-at 13 distance_steps code step refl)
+
+pub pair-cut : (distances : Option Rows) (symbol : ℕ) → Cut (far_rows distances + 18) (pair_in distances symbol)
+pair-cut distances symbol = wider (5 + (far_rows distances + 13)) (far_rows distances + 18) omega (chain 5 (far_rows distances + 13) (step_in length_steps (symbol - 257)) After (length-cut (symbol - 257)) (by distances))
+  where
+    By : Option Rows → ℕ → Reader (ℕ × ℕ)
+    By distances size bits = on_some distances (λ rows. on_some (symbol_in rows bits) (λ code. Back size code.0 code.1))
+    After : ℕ → Reader (ℕ × ℕ)
+    After = By distances
+    by : (distances : Option Rows) (size : ℕ) → Cut (far_rows distances + 13) (By distances size)
+    by none _ = wider 0 13 omega fails
+    by (some rows) size = chain (length rows) 13 (symbol_in rows) (Back size) (symbol-cut rows 0) (λ code.
+      chain 13 0 (step_in distance_steps code) (λ back bits. some ((size, back), bits)) (distance-cut code) (λ back. done (size, back)))
+
+pub symbol_step-cut : (limit : ℕ) (distances : Option Rows) (out : List ℕ) (symbol : ℕ) → Cut (far_rows distances + 18) (symbol_step limit 0 distances out symbol)
+symbol_step-cut limit distances out symbol = choose most (ltb symbol 256) (λ bits. cond (leb limit (length out)) none (some (out ++ (symbol ∷ []), bits))) (repeat_step limit 0 distances out symbol)
+    (λ _. choose most (leb limit (length out)) (λ _. none) (λ bits. some (out ++ (symbol ∷ []), bits)) (λ _. wider 0 most omega fails) (λ _. wider 0 most omega (done (out ++ (symbol ∷ [])))))
+    (λ _. wider (most + 0) most omega (chain most 0 (pair_in distances symbol) Copied (pair-cut distances symbol)
+      (λ it. choose 0 (ltb (length out - 0) it.1 || ltb (limit - length out) it.0) (λ _. none) (λ bits. some (copied it.1 it.0 out, bits)) (λ _. fails) (λ _. done (copied it.1 it.0 out)))))
+  where
+    most : ℕ
+    most = far_rows distances + 18
+    Copied : ℕ × ℕ → Reader (List ℕ)
+    Copied it bits = cond (ltb (length out - 0) it.1 || ltb (limit - length out) it.0) none (some (copied it.1 it.0 out, bits))
+
+pub token-cut : (limit : ℕ) (literals : Rows) (distances : Option Rows) (out : List ℕ) → length literals ≤ 15 → far_rows distances ≤ 15 → Cut 48 (token_in limit literals distances out)
+token-cut limit literals distances out few short = wider (length literals + most) 48 (omega (few, short)) (chain (length literals) most (symbol_in literals) After (symbol-cut literals 0) (λ symbol.
+  choose most (eqb symbol 256) (λ bits. some ((true, out), bits)) (Stepped symbol) (λ _. wider 0 most omega (done (true, out)))
+    (λ _. wider (most + 0) most omega (chain most 0 (symbol_step limit 0 distances out symbol) (λ made bits. some ((false, made), bits)) (symbol_step-cut limit distances out symbol) (λ made. done (false, made))))))
+  where
+    most : ℕ
+    most = far_rows distances + 18
+    Stepped : ℕ → Reader (Bool × List ℕ)
+    Stepped symbol bits = on_some (symbol_step limit 0 distances out symbol bits) (λ it. some ((false, it.0), it.1))
+    After : ℕ → Reader (Bool × List ℕ)
+    After symbol bits = cond (eqb symbol 256) (some ((true, out), bits)) (Stepped symbol bits)

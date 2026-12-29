@@ -62,7 +62,7 @@ symbol_step-left limit start distances out symbol bits it = by (ltb symbol 256)
 
 -- ---- Symbols
 
-abbrev Rest : (less limit start : ℕ) (literals : Rows) (distances : Option Rows) (out : List ℕ) (symbol : ℕ) (rest : List ℕ) → Read
+abbrev pub Rest : (less limit start : ℕ) (literals : Rows) (distances : Option Rows) (out : List ℕ) (symbol : ℕ) (rest : List ℕ) → Read
 Rest less limit start literals distances out symbol rest = cond (eqb symbol 256) (some (out, rest)) (on_some (symbol_step limit start distances out symbol rest) (λ it. symbols_from less limit start literals distances it.0 it.1))
 
 pub next-symbol : (steps limit start : ℕ) (literals : Rows) (distances : Option Rows) (out bits : List ℕ) (symbol : ℕ) (rest : List ℕ) → length bits ≤ steps → symbol_in literals bits ≡ some (symbol, rest)
@@ -240,7 +240,7 @@ symbols-left (suc steps) limit start literals distances out bits it is =
 pub bytes-less : (bits : List ℕ) → 8 * length (bytes_left bits) ≤ length bits
 bytes-less bits = let a = packed-less (drop (length bits % 8) bits) in let b = long-drop bits (length bits % 8) in omega (a, b)
 
-stored-left : (limit : ℕ) (out bits : List ℕ) (it : List ℕ × List ℕ) → stored_step limit out (bytes_left bits) ≡ some it → length it.1 ≤ length bits
+pub stored-left : (limit : ℕ) (out bits : List ℕ) (it : List ℕ × List ℕ) → stored_step limit out (bytes_left bits) ≡ some it → length it.1 ≤ length bits
 stored-left limit out bits it is =
   let (size, one, is) = held (number_in 2 (bytes_left bits)) (λ size. on_some (number_in 2 size.1) (Sized size)) is in
   let (turned, two, is) = held (number_in 2 size.1) (Sized size) is in

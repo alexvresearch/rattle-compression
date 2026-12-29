@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- [Read DEFLATE in pieces](API.md#reading-deflate-in-pieces-unreleased-on-main) of any size, with
+  the output in pieces too. The result is proved to be the same as for the whole.
+
 - [Read raw LZ4 blocks with external history](API.md#raw-lz4-blocks-with-history-unreleased-on-main)
   and a separate limit on newly decoded bytes.
 

@@ -1,0 +1,31 @@
+use compression::raw::{encode, Reader};
+use compression::Progress;
+
+fn main() {
+    let input = b"sensor,23\n".repeat(10000);
+    let packed = encode(&input);
+    let mut reader = Reader::new(1_000_000);
+    let mut total = 0;
+    let mut at = 0;
+    // The input comes in pieces of 10 bytes, and the buffer never holds more than 4096.
+    let mut buffer = Vec::with_capacity(4096);
+    loop {
+        let end = (at + 10).min(packed.len());
+        let mut progress = reader.read(&packed[at..end], &mut buffer, 4096);
+        while let Progress::Output = progress {
+            total += buffer.len();
+            buffer.clear();
+            progress = reader.read(&[], &mut buffer, 4096);
+        }
+        at = end;
+        total += buffer.len();
+        buffer.clear();
+        match progress {
+            Progress::Done => break,
+            Progress::Failed => panic!("damaged, or above the limit"),
+            _ => assert!(at < packed.len(), "the input ends too early"),
+        }
+    }
+    assert!(reader.rest().is_empty());
+    println!("{} bytes from {}", total, packed.len());
+}

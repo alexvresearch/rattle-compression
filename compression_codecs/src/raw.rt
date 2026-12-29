@@ -2,6 +2,7 @@
 
 use crate::bits::Bits;
 use crate::deflate::packed;
+use crate::flow::{Flow, Progress};
 use crate::inflate::inflate;
 
 ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
@@ -94,4 +95,32 @@ pub fn encode_with(dictionary: &[u8], input: &[u8], level: u32) -> Vec<u8>
     ensures { specs.plain_out dictionary.now (length input.now) result ≡ Some input.now }
 {
     packed(&joined(dictionary, input), dictionary.len(), Vec::new(), level)
+}
+
+/// Reads DEFLATE in pieces, which can end anywhere.
+#[derive(Drop)]
+pub struct Reader { flow: Flow }
+
+impl Reader {
+    /// The output can have at most `limit` bytes in all.
+    pub fn new(limit: usize) -> Reader
+        ensures { (more : List ℕ) → specs.to_come result.flow more ≡ specs.plain_step [] limit more }
+    { Reader { flow: Flow::new(&[], limit) } }
+
+    /// The same for bytes that were written with a dictionary, of which only
+    /// the last 32 KiB can be of use.
+    pub fn with(dictionary: &[u8], limit: usize) -> Reader
+        ensures { (more : List ℕ) → specs.to_come result.flow more ≡ specs.plain_step (specs.reached dictionary.now) (specs.flow_room dictionary.now limit) more }
+    { Reader { flow: Flow::new(dictionary, limit) } }
+
+    /// Take the next piece of input, and add at most `room` bytes to the output.
+    pub fn read(&mut self, input: &[u8], output: &mut Vec<u8>, room: usize) -> Progress
+        ensures same { specs.ReadOn self.old.flow self.new.flow input.now output.old output.new room }
+        ensures tells { specs.Tells result self.new.flow (length output.new - length output.old) room }
+    { self.flow.read(input, output, room) }
+
+    /// The input after the end of the stream, once `read` says `Done`.
+    pub fn rest(&self) -> &[u8]
+        ensures { result.now ≡ specs.rest_of self.now.flow }
+    { self.flow.rest() }
 }

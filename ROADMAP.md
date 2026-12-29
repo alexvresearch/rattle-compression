@@ -8,7 +8,7 @@ The original tools and their format documents are the reference: zlib, `snappy`,
 | Format | Supported | Limits |
 | --- | --- | --- |
 | GZIP | Read members together or separately, write names, timestamps and comments at levels 0 to 9 (unreleased on main) | Readers discard metadata |
-| zlib, plain DEFLATE | Reading and writing, levels 0 to 9, dictionaries, one zlib stream with unread suffix (unreleased on main) | |
+| zlib, plain DEFLATE | Reading and writing, levels 0 to 9, dictionaries, one zlib stream with unread suffix, plain DEFLATE in pieces (unreleased on main) | |
 | Snappy | Blocks, frames with checksums and incremental writing and reading with a total read limit (unreleased on main) | Blocks below 4 GiB |
 | LZ4 | Blocks and frames, levels 1 to 9, checksums, incremental writing and reading frame sequences including skippable frames, raw block and frame reads with a dictionary (unreleased on main) | No writing with a dictionary |
 | Zstandard | Reading and writing, levels 1 to 9, individual or concatenated frames including skippable records, checksums when reading and optional checksums when writing (unreleased on main) | No dictionaries, explicit windows up to 512 MiB |
@@ -18,7 +18,7 @@ The original tools and their format documents are the reference: zlib, `snappy`,
 
 Snappy and LZ4 support incremental writing. The Snappy reader accepts split input
 when the caller retains incomplete chunks. GZIP can process one complete member
-at a time. zlib and Zstandard can read one complete stream or frame at a time. Other codecs
+at a time. Plain DEFLATE reads in pieces of any size. zlib and Zstandard can read one complete stream or frame at a time. Other codecs
 still read and write whole buffers.
 Checksums can continue across chunks with one 32-bit value each.
 

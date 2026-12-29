@@ -1,0 +1,341 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Heading {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.compression_codecs.crate.proofs.Blocks {𝓁} use Finish, Wider, bytes-less, next-block, run-left, stored-left, symbols-left, block_step-left
+from Rattle.compression_codecs.crate.proofs.Cutting {𝓁} use Cut, Reader, alike, bits-later, chain, chain-with, choose, done, fails, given, number-cut, number-small, symbol-cut, wider
+from Rattle.compression_codecs.crate.proofs.Huffman {𝓁} use symbol-less
+from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use joined, long-drop, long-take, no-more
+from Rattle.compression_codecs.crate.proofs.Loading {𝓁} use drop-bytes
+from Rattle.compression_codecs.crate.proofs.Reading {𝓁} use Bytes, bits-less, drop-front, eight-each, packs
+from Rattle.compression_codecs.crate.proofs.Snappy {𝓁} use held, never
+from Rattle.compression_codecs.crate.proofs.Telling {𝓁} use bits-packed
+from Rattle.compression_codecs.specs.Deflate use are_bits
+from Rattle.compression_codecs.specs.Flow use Body, Suffix, body_in, head_in, stored_head
+from Rattle.compression_codecs.specs.Gzip use Pair, Rows, all_bits, bytes_left, code_of, dynamic_in, dynamic_with, fixed_pair, number_bits, packed, pair_of, rows_from, small_widths, symbol_in, width_order, width_run, widths_from
+from Rattle.compression_codecs.specs.Snappy use little, number_in, on_some, taken
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Bool use eqb, leb, ltb
+from native.List use drop, drop-drop, get_elem?, length, length-append, replicate, set, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Codes have at most fifteen rows
+
+rows-few : (left width : ℕ) (widths : List ℕ) → length (rows_from left width widths) ≡ left
+rows-few zero _ _ = refl
+rows-few (suc left) width widths = (let it = rows-few left (suc width) widths in omega it)
+
+pub code-few : (single : Bool) (widths : List ℕ) (rows : Rows) → code_of single widths ≡ some rows → length rows ≤ 15
+code-few single widths rows is =
+  let (free, _, two) = held (native-free) After is in by (eqb free 0 || (single && Rattle.compression_codecs.specs.Gzip.is_single all)) two
+  where
+    all : Rows
+    all = rows_from 15 1 widths
+    native-free : Option ℕ
+    native-free = Rattle.compression_codecs.specs.Gzip.free_after all 1
+    After : ℕ → Option Rows
+    After free = cond (eqb free 0 || (single && Rattle.compression_codecs.specs.Gzip.is_single all)) (some all) none
+    by : (good : Bool) → cond good (some all) none ≡ some rows → length rows ≤ 15
+    by true is = (let same : all ≡ rows = grind only is in let long = rows-few 15 1 widths in omega (ap length same, long))
+    by false is = absurd (never is)
+
+-- ---- The widths
+
+small-cut : (order made : List ℕ) → Cut (3 * length order) (small_widths order made)
+small-cut [] made = done made
+small-cut (place ∷ order) made = wider (3 + 3 * length order) (3 * length (place ∷ order)) omega
+  (chain 3 (3 * length order) (number_bits 3) (λ it. small_widths order (set made place it)) (number-cut 3) (λ it. small-cut order (set made place it)))
+
+run-cut : (symbol : ℕ) (made : List ℕ) → Cut 7 (width_run symbol made)
+run-cut symbol made = choose 7 (ltb symbol 16) (λ bits. some ((symbol, 1), bits)) Longer (λ _. wider 0 7 omega (done (symbol, 1)))
+  (λ _. choose 7 (eqb symbol 16) Last Zeros (λ _. given 7 (get_elem? made (length made - 1)) (More 2 3) (λ last _. more 2 3 omega last))
+    (λ _. choose 7 (eqb symbol 17) (More 3 3 0) (More 7 11 0) (λ _. more 3 3 omega 0) (λ _. more 7 11 omega 0)))
+  where
+    More : (count add width : ℕ) → Reader (ℕ × ℕ)
+    More count add width bits = on_some (number_bits count bits) (λ more. some ((width, more.0 + add), more.1))
+    more : (count add : ℕ) → count ≤ 7 → (width : ℕ) → Cut 7 (More count add width)
+    more count add less width = wider (count + 0) 7 (omega less) (chain count 0 (number_bits count) (λ more bits. some ((width, more + add), bits)) (number-cut count) (λ more. done (width, more + add)))
+    Last : Reader (ℕ × ℕ)
+    Last bits = on_some (get_elem? made (length made - 1)) (λ last. More 2 3 last bits)
+    Zeros : Reader (ℕ × ℕ)
+    Zeros bits = cond (eqb symbol 17) (More 3 3 0 bits) (More 7 11 0 bits)
+    Longer : Reader (ℕ × ℕ)
+    Longer bits = cond (eqb symbol 16) (Last bits) (Zeros bits)
+
+run-some : (symbol : ℕ) (made bits : List ℕ) (it : (ℕ × ℕ) × List ℕ) → width_run symbol made bits ≡ some it → 1 ≤ it.0.1
+run-some symbol made bits it = by (ltb symbol 16) (eqb symbol 16) (eqb symbol 17)
+  where
+    more : (count add width : ℕ) → 1 ≤ add → on_some (number_bits count bits) (λ more. some ((width, more.0 + add), more.1)) ≡ some it → 1 ≤ it.0.1
+    more count add width big is = (let (part, _, same) = held (number_bits count bits) (λ more. some ((width, more.0 + add), more.1)) is in let one : part.0 + add ≡ it.0.1 = grind only same in omega (big, one))
+    by : (a b c : Bool) → cond a (some ((symbol, 1), bits)) (cond b (on_some (get_elem? made (length made - 1)) (λ last. on_some (number_bits 2 bits) (λ more. some ((last, more.0 + 3), more.1))))
+      (cond c (on_some (number_bits 3 bits) (λ more. some ((0, more.0 + 3), more.1))) (on_some (number_bits 7 bits) (λ more. some ((0, more.0 + 11), more.1))))) ≡ some it → 1 ≤ it.0.1
+    by true _ _ is = (let one : 1 ≡ it.0.1 = grind only is in omega one)
+    by false true _ is = (let (last, _, is) = held (get_elem? made (length made - 1)) (λ last. on_some (number_bits 2 bits) (λ more. some ((last, more.0 + 3), more.1))) is in more 2 3 last omega is)
+    by false false true is = more 3 3 0 omega is
+    by false false false is = more 7 11 0 omega is
+
+many-long : (count width : ℕ) → length (replicate count width) ≡ count
+unfolding replicate
+many-long zero _ = refl
+many-long (suc count) width = (let it = many-long count width in omega it)
+
+grown-by : (made : List ℕ) (count width : ℕ) → length (made ++ replicate count width) ≡ length made + count
+grown-by made count width = length-append made (replicate count width) ∙ ap (λ n. length made + n) (many-long count width)
+
+-- Each symbol adds a width or more, so the number of widths is enough steps too.
+widths-steps : (a b total : ℕ) (rows : Rows) (made bits : List ℕ) → total - length made < a → length bits < b → widths_from a total rows made bits ≡ widths_from b total rows made bits
+widths-steps zero _ _ _ _ _ few _ = absurd (omega few)
+widths-steps (suc _) zero _ _ _ _ _ few = absurd (omega few)
+widths-steps (suc a) (suc b) total rows made bits one two = by (λ made bits. widths-steps a b total rows made bits) (leb total (length made)) refl
+  where
+    Later : Type 0
+    Later = (made bits : List ℕ) → total - length made < a → length bits < b → widths_from a total rows made bits ≡ widths_from b total rows made bits
+    Next : (steps : ℕ) → ℕ × List ℕ → Option (List ℕ × List ℕ)
+    Next steps symbol = on_some (width_run symbol.0 made symbol.1) (Wider steps total rows made)
+    last : Later → (run : (ℕ × ℕ) × List ℕ) → 1 ≤ run.0.1 → length run.1 < length bits → (over : Bool) → ltb (total - length made) run.0.1 ≡ over
+      → cond over none (widths_from a total rows (made ++ replicate run.0.1 run.0.0) run.1) ≡ cond over none (widths_from b total rows (made ++ replicate run.0.1 run.0.0) run.1)
+    last _ _ _ _ true _ = refl
+    last later run big less false is = (let fits : run.0.1 ≤ total - length made = grind only is in let long = grown-by made run.0.1 run.0.0 in
+      later (made ++ replicate run.0.1 run.0.0) run.1 (omega (one, big, fits, long)) (omega (less, two)))
+    then : Later → (symbol : ℕ × List ℕ) → length symbol.1 < length bits → (run : Option ((ℕ × ℕ) × List ℕ)) → width_run symbol.0 made symbol.1 ≡ run → on_some run (Wider a total rows made) ≡ on_some run (Wider b total rows made)
+    then _ _ _ none _ = refl
+    then later symbol less (some run) is = (let fewer = run-left symbol.0 made symbol.1 run is in last later run (run-some symbol.0 made symbol.1 run is) (omega (less, fewer)) (ltb (total - length made) run.0.1) refl)
+    first : Later → (symbol : Option (ℕ × List ℕ)) → symbol_in rows bits ≡ symbol → on_some symbol (Next a) ≡ on_some symbol (Next b)
+    first _ none _ = refl
+    first later (some symbol) is = then later symbol (symbol-less rows 0 bits symbol is) (width_run symbol.0 made symbol.1) refl
+    by : Later → (full : Bool) → leb total (length made) ≡ full → cond full (some (made, bits)) (on_some (symbol_in rows bits) (Next a)) ≡ cond full (some (made, bits)) (on_some (symbol_in rows bits) (Next b))
+    by _ true _ = refl
+    by later false _ = first later (symbol_in rows bits) refl
+
+widths-cut : (steps total : ℕ) (rows : Rows) (made : List ℕ) → length rows ≤ 15 → total - length made < steps → Cut (22 * (total - length made)) (widths_from steps total rows made)
+widths-cut zero _ _ _ _ less = absurd (omega less)
+widths-cut (suc steps) total rows made few less = choose most (leb total (length made)) (λ bits. some (made, bits)) (λ bits. on_some (symbol_in rows bits) (λ it. After it.0 it.1)) (λ _. wider 0 most omega (done made))
+  (λ more. (let open-room : length made < total = grind only more in wider (length rows + (most - 15)) most (omega (few, open-room)) (chain (length rows) (most - 15) (symbol_in rows) After (symbol-cut rows 0) (λ symbol.
+    wider (7 + (most - 22)) (most - 15) (omega open-room) (chain-with 7 (most - 22) (width_run symbol made) Added (λ run. 1 ≤ run.1) (λ bits it _ is. run-some symbol made bits it is) (run-cut symbol made) (λ run big.
+      choose (most - 22) (ltb (total - length made) run.1) (λ _. none) (widths_from steps total rows (made ++ replicate run.1 run.0)) (λ _. wider 0 (most - 22) omega fails)
+        (λ is. (let fits : run.1 ≤ total - length made = grind only is in let long = grown-by made run.1 run.0 in
+          wider (22 * (total - length (made ++ replicate run.1 run.0))) (most - 22) (omega (big, long)) (widths-cut steps total rows (made ++ replicate run.1 run.0) few (omega (big, fits, long, less)))))))))))
+  where
+    most : ℕ
+    most = 22 * (total - length made)
+    Added : ℕ × ℕ → Reader (List ℕ)
+    Added run bits = cond (ltb (total - length made) run.1) none (widths_from steps total rows (made ++ replicate run.1 run.0) bits)
+    After : ℕ → Reader (List ℕ)
+    After symbol bits = on_some (width_run symbol made bits) (λ run. Added run.0 run.1)
+
+-- ---- The start of a block with its own codes
+
+with-cut : (literals distances count : ℕ) → distances ≤ 32 → Cut 7053 (dynamic_with literals distances count)
+with-cut literals distances count few = choose 7053 (ltb 286 literals) (λ _. none) (λ bits. on_some (small_widths order (replicate 19 0) bits) (λ it. Small it.0 it.1)) (λ _. wider 0 7053 omega fails) (λ is.
+  (let less : literals ≤ 286 = grind only is in wider (3 * length order + 6996) 7053 (omega short) (chain (3 * length order) 6996 (small_widths order (replicate 19 0)) Small (small-cut order (replicate 19 0)) (λ small.
+    given 6996 (code_of false small) Coded (λ rows is. alike (λ bits. on_some (widths_from (suc (literals + distances)) (literals + distances) rows [] bits) (λ it. Paired it.0 it.1)) (Coded rows)
+      (λ bits. ap (λ it. on_some it (λ it. Paired it.0 it.1)) (widths-steps (suc (literals + distances)) (length bits + 1) (literals + distances) rows [] bits omega omega))
+      (wider (22 * (literals + distances) + 0) 6996 (omega (less, few)) (chain (22 * (literals + distances)) 0 (widths_from (suc (literals + distances)) (literals + distances) rows []) Paired
+        (wider (22 * (literals + distances - 0)) (22 * (literals + distances)) omega (widths-cut (suc (literals + distances)) (literals + distances) rows [] (code-few false small rows is) omega)) (λ widths. given 0 (pair_of literals distances widths) (λ pair bits. some (pair, bits)) (λ pair _. done pair)))))))))
+  where
+    order : List ℕ
+    order = take count width_order
+    short : length order ≤ 19
+    short = grind auto
+    Paired : List ℕ → Reader Pair
+    Paired widths bits = on_some (pair_of literals distances widths) (λ pair. some (pair, bits))
+    Coded : Rows → Reader Pair
+    Coded rows bits = on_some (widths_from (length bits + 1) (literals + distances) rows [] bits) (λ it. Paired it.0 it.1)
+    Small : List ℕ → Reader Pair
+    Small small bits = on_some (code_of false small) (λ rows. Coded rows bits)
+
+pub dynamic-cut : Cut 7067 dynamic_in
+dynamic-cut = chain 5 7062 (number_bits 5) A (number-cut 5) (λ literals. chain-with 5 7057 (number_bits 5) (B literals) (λ it. it < 32) (λ bits it good is. number-small 5 bits it good is) (number-cut 5) (λ distances small.
+  chain 4 7053 (number_bits 4) (λ count. dynamic_with (literals + 257) (distances + 1) (count + 4)) (number-cut 4) (λ count. with-cut (literals + 257) (distances + 1) (count + 4) (omega small))))
+  where
+    B : (literals distances : ℕ) → Reader Pair
+    B literals distances bits = on_some (number_bits 4 bits) (λ count. dynamic_with (literals + 257) (distances + 1) (count.0 + 4) count.1)
+    A : ℕ → Reader Pair
+    A literals bits = on_some (number_bits 5 bits) (λ distances. B literals distances.0 distances.1)
+
+-- ---- The start of a block with bytes as they are
+
+pub left-of : (bits : List ℕ) → length (bytes_left bits) ≡ length bits / 8
+left-of bits = by (length bits / 8) (drop (length bits % 8) bits) (let long = long-drop bits (length bits % 8) in omega long)
+  where
+    by : (count : ℕ) (bits : List ℕ) → length bits ≡ 8 * count → length (packed bits) ≡ count
+    by zero [] _ = refl
+    by zero (_ ∷ _) long = absurd (omega long)
+    by (suc count) (a ∷ (b ∷ (c ∷ (d ∷ (e ∷ (f ∷ (g ∷ (h ∷ rest)))))))) long = (let it = by count rest (omega long) in omega it)
+    by (suc _) [] long = absurd (omega long)
+    by (suc _) (_ ∷ []) long = absurd (omega long)
+    by (suc _) (_ ∷ (_ ∷ [])) long = absurd (omega long)
+    by (suc _) (_ ∷ (_ ∷ (_ ∷ []))) long = absurd (omega long)
+    by (suc _) (_ ∷ (_ ∷ (_ ∷ (_ ∷ [])))) long = absurd (omega long)
+    by (suc _) (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ []))))) long = absurd (omega long)
+    by (suc _) (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ [])))))) long = absurd (omega long)
+    by (suc _) (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ []))))))) long = absurd (omega long)
+
+pub all-both : (a b : List ℕ) → all_bits (a ++ b) ≡ all_bits a ++ all_bits b
+all-both [] _ = refl
+all-both (byte ∷ a) b = ap (λ it. Rattle.compression_codecs.specs.Gzip.bits_in 8 byte ++ it) (all-both a b) ∙ sym (joined (Rattle.compression_codecs.specs.Gzip.bits_in 8 byte) (all_bits a) (all_bits b))
+
+packed-both : (bits : List ℕ) (more : List ℕ) → Bytes more → (count : ℕ) → length bits ≡ 8 * count → packed (bits ++ all_bits more) ≡ packed bits ++ more
+packed-both [] more small zero _ = packs more small
+packed-both (_ ∷ _) _ _ zero long = absurd (omega long)
+packed-both (a ∷ (b ∷ (c ∷ (d ∷ (e ∷ (f ∷ (g ∷ (h ∷ rest)))))))) more small (suc count) long = ap (λ it. (a + 2 * (b + 2 * (c + 2 * (d + 2 * (e + 2 * (f + 2 * (g + 2 * h))))))) ∷ it) (packed-both rest more small count (omega long))
+packed-both [] _ _ (suc _) long = absurd (omega long)
+packed-both (_ ∷ []) _ _ (suc _) long = absurd (omega long)
+packed-both (_ ∷ (_ ∷ [])) _ _ (suc _) long = absurd (omega long)
+packed-both (_ ∷ (_ ∷ (_ ∷ []))) _ _ (suc _) long = absurd (omega long)
+packed-both (_ ∷ (_ ∷ (_ ∷ (_ ∷ [])))) _ _ (suc _) long = absurd (omega long)
+packed-both (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ []))))) _ _ (suc _) long = absurd (omega long)
+packed-both (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ [])))))) _ _ (suc _) long = absurd (omega long)
+packed-both (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ []))))))) _ _ (suc _) long = absurd (omega long)
+
+pub drop-both : (bits more : List ℕ) (count : ℕ) → count ≤ length bits → drop count (bits ++ more) ≡ drop count bits ++ more
+drop-both _ _ zero _ = refl
+drop-both [] _ (suc _) less = absurd (omega less)
+drop-both (_ ∷ bits) more (suc count) less = drop-both bits more count (omega less)
+
+pub take-both : (bits more : List ℕ) (count : ℕ) → count ≤ length bits → take count (bits ++ more) ≡ take count bits
+take-both _ _ zero _ = refl
+take-both [] _ (suc _) less = absurd (omega less)
+take-both (bit ∷ bits) more (suc count) less = ap (λ it. bit ∷ it) (take-both bits more count (omega less))
+
+pub left-both : (bits more : List ℕ) → Bytes more → bytes_left (bits ++ all_bits more) ≡ bytes_left bits ++ more
+left-both bits more small =
+  let long = length-append bits (all_bits more) in let whole = eight-each more in
+  let same : length (bits ++ all_bits more) % 8 ≡ length bits % 8 = omega (long, whole) in
+  ap (λ n. packed (drop n (bits ++ all_bits more))) same ∙ ap packed (drop-both bits (all_bits more) (length bits % 8) omega)
+    ∙ packed-both (drop (length bits % 8) bits) more small (length bits / 8) (let less = long-drop bits (length bits % 8) in omega less)
+
+pub left-suffix : (bits : List ℕ) (count : ℕ) → are_bits bits ≡ true → Suffix bits (all_bits (drop count (bytes_left bits)))
+left-suffix bits count good =
+  let front = length bits % 8 in let less = long-drop bits front in
+  (front + 8 * count, sym (drop-bytes (bytes_left bits) count) ∙ ap (drop (8 * count)) (bits-packed (drop front bits) (bits-later bits front good) (omega less)) ∙ drop-drop (8 * count) front bits)
+
+pub taken-both : (count : ℕ) (text more : List ℕ) (it : List ℕ × List ℕ) → taken count text ≡ some it → taken count (text ++ more) ≡ some (it.0, it.1 ++ more)
+taken-both count text more it = by (leb count (length text)) refl
+  where
+    Choice : Bool → Option (List ℕ × List ℕ)
+    Choice b = cond b (some (take count (text ++ more), drop count (text ++ more))) none
+    by : (fits : Bool) → leb count (length text) ≡ fits → cond fits (some (take count text, drop count text)) none ≡ some it → taken count (text ++ more) ≡ some (it.0, it.1 ++ more)
+    by false _ is = absurd (never is)
+    by true fit is =
+      let less : count ≤ length text = grind only fit in let long = length-append text more in let fits : count ≤ length (text ++ more) = omega (less, long) in
+      let one : take count text ≡ it.0 = grind only is in let two : drop count text ≡ it.1 = grind only is in
+      ap Choice (let it : leb count (length (text ++ more)) ≡ true = grind only fits in it)
+        ∙ (λ i. some ((take-both text more count less ∙ one) i, (drop-both text more count less ∙ ap (λ it. it ++ more) two) i))
+
+pub taken-long : (count : ℕ) (text : List ℕ) (it : List ℕ × List ℕ) → taken count text ≡ some it → (it.1 ≡ drop count text) × (length text ≡ count + length it.1)
+taken-long count text it = by (leb count (length text)) refl
+  where
+    by : (fits : Bool) → leb count (length text) ≡ fits → cond fits (some (take count text, drop count text)) none ≡ some it → (it.1 ≡ drop count text) × (length text ≡ count + length it.1)
+    by false _ is = absurd (never is)
+    by true fit is = (let less : count ≤ length text = grind only fit in let two : it.1 ≡ drop count text = grind only is in let long = long-drop text count in (two, omega (ap length two, less, long)))
+
+pub taken-none : (count : ℕ) (text : List ℕ) → taken count text ≡ none → length text < count
+taken-none count text = by (leb count (length text)) refl
+  where
+    Found : Bool → Option (List ℕ × List ℕ)
+    Found fits = cond fits (some (take count text, drop count text)) none
+    by : (fits : Bool) → leb count (length text) ≡ fits → Found fits ≡ none → length text < count
+    by true _ is = absurd (never (sym is))
+    by false no-room _ = (let less : length text < count = grind only no-room in less)
+
+pub number-both : (count : ℕ) (text more : List ℕ) (it : ℕ × List ℕ) → number_in count text ≡ some it → number_in count (text ++ more) ≡ some (it.0, it.1 ++ more)
+number-both count text more it is =
+  let (part, one, same) = held (taken count text) (λ it. some (little it.0, it.1)) is in
+  let a : little part.0 ≡ it.0 = grind only same in let b : part.1 ≡ it.1 = grind only same in
+  ap After (taken-both count text more part one) ∙ (λ i. some (a i, b i ++ more))
+  where
+    After : Option (List ℕ × List ℕ) → Option (ℕ × List ℕ)
+    After it = on_some it (λ it. some (little it.0, it.1))
+
+pub number-long : (count : ℕ) (text : List ℕ) (it : ℕ × List ℕ) → number_in count text ≡ some it → (it.1 ≡ drop count text) × (length text ≡ count + length it.1)
+number-long count text it is =
+  let (part, one, same) = held (taken count text) (λ it. some (little it.0, it.1)) is in let b : part.1 ≡ it.1 = grind only same in subst (λ rest. (rest ≡ drop count text) × (length text ≡ count + length rest)) b (taken-long count text part one)
+
+pub number-none : (count : ℕ) (text : List ℕ) → number_in count text ≡ none → length text < count
+number-none count text = by (taken count text) refl
+  where
+    Found : Option (List ℕ × List ℕ) → Option (ℕ × List ℕ)
+    Found it = on_some it (λ it. some (little it.0, it.1))
+    by : (it : Option (List ℕ × List ℕ)) → taken count text ≡ it → Found it ≡ none → length text < count
+    by none is _ = taken-none count text is
+    by (some _) _ is = absurd (never (sym is))
+
+stored-cut : (free : ℕ) → Cut 39 (λ bits. stored_head free (bytes_left bits))
+stored-cut free = (longer, settles, near, last)
+  where
+    Chosen : ℕ × List ℕ → List ℕ → Bool → Option (Body × List ℕ)
+    Chosen size rest good = cond good (some (inl size.0, all_bits rest)) none
+    Sized : ℕ × List ℕ → ℕ × List ℕ → Option (Body × List ℕ)
+    Sized size turned = cond (eqb (size.0 + turned.0) 65535 && leb size.0 free) (some (inl size.0, all_bits turned.1)) none
+    After : ℕ × List ℕ → Option (Body × List ℕ)
+    After size = on_some (number_in 2 size.1) (Sized size)
+    -- Both numbers, and what follows from the check.
+    parts : (bits : List ℕ) (it : Body × List ℕ) → stored_head free (bytes_left bits) ≡ some it
+      → (size turned : ℕ × List ℕ) × (number_in 2 (bytes_left bits) ≡ some size) × (number_in 2 size.1 ≡ some turned) × (Sized size turned ≡ some it)
+    parts bits it is = (let (size, one, is) = held (number_in 2 (bytes_left bits)) After is in let (turned, two, is) = held (number_in 2 size.1) (Sized size) is in (size, turned, one, two, is))
+    sized-both : (size turned : ℕ × List ℕ) (more : List ℕ) (good : Bool) (it : Body × List ℕ) → Chosen size turned.1 good ≡ some it
+      → Chosen size (turned.1 ++ more) good ≡ some (it.0, it.1 ++ all_bits more)
+    sized-both _ _ _ false _ is = absurd (never is)
+    sized-both size turned more true it is = (let one : inl size.0 ≡ it.0 = grind only is in let two : all_bits turned.1 ≡ it.1 = grind only is in (λ i. some (one i, (all-both turned.1 more ∙ ap (λ it. it ++ all_bits more) two) i)))
+    sized-none : (size turned : ℕ × List ℕ) (rest : List ℕ) (good : Bool) → Chosen size turned.1 good ≡ none → Chosen size rest good ≡ none
+    sized-none _ _ _ false _ = refl
+    sized-none _ _ _ true is = absurd (never (sym is))
+    sized-rest : (size turned : ℕ × List ℕ) (good : Bool) (it : Body × List ℕ) → Chosen size turned.1 good ≡ some it → it.1 ≡ all_bits turned.1
+    sized-rest _ _ false _ is = absurd (never is)
+    sized-rest size turned true it is = grind only is
+    Good : ℕ × List ℕ → ℕ × List ℕ → Bool
+    Good size turned = eqb (size.0 + turned.0) 65535 && leb size.0 free
+    on-both : (bits more : List ℕ) (size turned : ℕ × List ℕ) → Bytes more → number_in 2 (bytes_left bits) ≡ some size → number_in 2 size.1 ≡ some turned
+      → stored_head free (bytes_left (bits ++ all_bits more)) ≡ Chosen size (turned.1 ++ more) (Good size turned)
+    on-both bits more size turned small one two = ap (stored_head free) (left-both bits more small) ∙ ap (λ it. on_some it After) (number-both 2 (bytes_left bits) more size one)
+      ∙ ap (λ it. on_some it (Sized (size.0, size.1 ++ more))) (number-both 2 size.1 more turned two)
+    longer : (bits more : List ℕ) (it : Body × List ℕ) → are_bits bits ≡ true → Bytes more → stored_head free (bytes_left bits) ≡ some it → stored_head free (bytes_left (bits ++ all_bits more)) ≡ some (it.0, it.1 ++ all_bits more)
+    longer bits more it _ small is = (let (size, turned, one, two, three) = parts bits it is in on-both bits more size turned small one two ∙ sized-both size turned more (Good size turned) it three)
+    settles : (bits more : List ℕ) → are_bits bits ≡ true → Bytes more → 39 ≤ length bits → stored_head free (bytes_left bits) ≡ none → stored_head free (bytes_left (bits ++ all_bits more)) ≡ none
+    settles bits more _ small long = first (number_in 2 (bytes_left bits)) refl
+      where
+        room : 4 ≤ length (bytes_left bits)
+        room = (let is = left-of bits in omega (is, long))
+        second : (size : ℕ × List ℕ) → number_in 2 (bytes_left bits) ≡ some size → (turned : Option (ℕ × List ℕ)) → number_in 2 size.1 ≡ turned → on_some turned (Sized size) ≡ none → stored_head free (bytes_left (bits ++ all_bits more)) ≡ none
+        second size one none is _ = absurd (let short = number-none 2 size.1 is in let has = (number-long 2 (bytes_left bits) size one).1 in omega (short, has, room))
+        second size one (some turned) two is = on-both bits more size turned small one two ∙ sized-none size turned (turned.1 ++ more) (Good size turned) is
+        first : (size : Option (ℕ × List ℕ)) → number_in 2 (bytes_left bits) ≡ size → on_some size After ≡ none → stored_head free (bytes_left (bits ++ all_bits more)) ≡ none
+        first none is _ = absurd (let short = number-none 2 (bytes_left bits) is in omega (short, room))
+        first (some size) one is = second size one (number_in 2 size.1) refl is
+    near : (bits : List ℕ) (it : Body × List ℕ) → are_bits bits ≡ true → stored_head free (bytes_left bits) ≡ some it → length bits ≤ length it.1 + 39
+    near bits it _ is =
+      let (size, turned, one, two, three) = parts bits it is in let a = (number-long 2 (bytes_left bits) size one).1 in let b = (number-long 2 size.1 turned two).1 in
+      let c = ap length (sized-rest size turned (Good size turned) it three) in let d = eight-each turned.1 in let e = left-of bits in omega (a, b, c, d, e)
+    last : (bits : List ℕ) (it : Body × List ℕ) → are_bits bits ≡ true → stored_head free (bytes_left bits) ≡ some it → Suffix bits it.1
+    last bits it good is =
+      let (size, turned, one, two, three) = parts bits it is in let (count, same) = left-suffix bits 4 good in
+      (count, sized-rest size turned (Good size turned) it three ∙ ap all_bits ((number-long 2 size.1 turned two).0 ∙ ap (drop 2) (number-long 2 (bytes_left bits) size one).0 ∙ drop-drop 2 2 (bytes_left bits)) ∙ same)
+
+-- ---- The start of any block
+
+pub body-cut : (free kind : ℕ) → Cut 7067 (body_in free kind)
+body-cut free kind = choose 7067 (eqb kind 0) (λ bits. stored_head free (bytes_left bits)) Coded (λ _. wider 39 7067 omega (stored-cut free))
+  (λ _. choose 7067 (eqb kind 1) Fixed Dynamic (λ _. given 7067 fixed_pair (λ pair bits. some (inr pair, bits)) (λ pair _. wider 0 7067 omega (done (inr pair))))
+    (λ _. choose 7067 (eqb kind 2) (λ bits. on_some (dynamic_in bits) (λ it. some (inr it.0, it.1))) (λ _. none)
+      (λ _. chain 7067 0 dynamic_in (λ pair bits. some (inr pair, bits)) dynamic-cut (λ pair. done (inr pair))) (λ _. wider 0 7067 omega fails)))
+  where
+    Fixed : Reader Body
+    Fixed bits = on_some fixed_pair (λ pair. some (inr pair, bits))
+    Dynamic : Reader Body
+    Dynamic bits = cond (eqb kind 2) (on_some (dynamic_in bits) (λ it. some (inr it.0, it.1))) none
+    Coded : Reader Body
+    Coded bits = cond (eqb kind 1) (Fixed bits) (Dynamic bits)
+
+pub head-cut : (free : ℕ) → Cut 8192 (head_in free)
+head-cut free = wider (1 + (2 + (7067 + 0))) 8192 omega (chain 1 (2 + (7067 + 0)) (number_bits 1) A (number-cut 1) (λ last. chain 2 (7067 + 0) (number_bits 2) (B last) (number-cut 2) (λ kind.
+  chain 7067 0 (body_in free kind) (λ body bits. some ((cond (eqb last 0) false true, body), bits)) (body-cut free kind) (λ body. done (cond (eqb last 0) false true, body)))))
+  where
+    B : (last kind : ℕ) → Reader (Bool × Body)
+    B last kind bits = on_some (body_in free kind bits) (λ it. some ((cond (eqb last 0) false true, it.0), it.1))
+    A : ℕ → Reader (Bool × Body)
+    A last bits = on_some (number_bits 2 bits) (λ kind. B last kind.0 kind.1)

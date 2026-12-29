@@ -24,6 +24,11 @@ pub mod Framing
 pub mod Choosing
 pub mod Hybrid
 pub mod Keys
+pub mod Cutting
+pub mod Heading
+pub mod Shifting
+pub mod Flowing
+pub mod Streaming
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.compression_codecs.crate.proofs.Older use older-at, older-later, older-none, older-set

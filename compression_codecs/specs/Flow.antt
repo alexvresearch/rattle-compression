@@ -1,0 +1,140 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.compression_codecs.specs.Gzip use ByteList, Pair, all_bits, blocks_from, bytes_left, distances_now, dynamic_in, fixed_pair, number_bits, rows_now, symbol_in, symbol_step, symbols_from
+from Rattle.compression_codecs.specs.Gzip use Rows
+from Rattle.compression_codecs.specs.Snappy use Read, number_in, on_some, taken
+from Rattle.compression_codecs.specs.Zlib use plain_step
+from Rattle.compression_codecs.types use huffman-Codes, flow-Flow, flow-Phase, flow-Progress, flow-Step, flow-Stop
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- A block that is under way
+
+-- This many bytes as they are, or symbols of these codes.
+abbrev pub Body : Type 0
+Body = ℕ ⊎ Pair
+
+abbrev pub stored_head : (free : ℕ) → List ℕ → Option (Body × List ℕ)
+stored_head free text = on_some (number_in 2 text) (λ size. on_some (number_in 2 size.1) (λ turned.
+  cond (eqb (size.0 + turned.0) 65535 && leb size.0 free) (some (inl size.0, all_bits turned.1)) none))
+
+abbrev pub body_in : (free kind : ℕ) → List ℕ → Option (Body × List ℕ)
+body_in free kind bits = cond (eqb kind 0) (stored_head free (bytes_left bits))
+  (cond (eqb kind 1) (on_some fixed_pair (λ pair. some (inr pair, bits)))
+  (cond (eqb kind 2) (on_some (dynamic_in bits) (λ it. some (inr it.0, it.1))) none))
+
+-- The start of a block: whether it is the last, and what it holds.
+abbrev pub head_in : (free : ℕ) → List ℕ → Option ((Bool × Body) × List ℕ)
+head_in free bits = on_some (number_bits 1 bits) (λ last. on_some (number_bits 2 last.1) (λ kind.
+  on_some (body_in free kind.0 kind.1) (λ it. some ((cond (eqb last.0 0) false true, it.0), it.1))))
+
+-- One symbol with what belongs to it: whether it ends the block, and the output after it.
+abbrev pub token_in : (limit : ℕ) → (literals : Rows) → (distances : Option Rows) → (out : List ℕ) → List ℕ → Option ((Bool × List ℕ) × List ℕ)
+token_in limit literals distances out bits = on_some (symbol_in literals bits) (λ it. cond (eqb it.0 256) (some ((true, out), it.1))
+  (on_some (symbol_step limit 0 distances out it.0 it.1) (λ it. some ((false, it.0), it.1))))
+
+-- ---- What a reader still has to give
+
+abbrev pub go_on : (limit : ℕ) → (last : Bool) → List ℕ × List ℕ → Read
+go_on limit last it = cond last (some it) (blocks_from (length it.1) limit 0 it.0 it.1)
+
+abbrev pub inside : (limit : ℕ) → (last : Bool) → Body → (out bits : List ℕ) → Read
+inside limit last (inl count) out bits = on_some (cond (leb count (limit - length out)) (taken count (bytes_left bits)) none) (λ it. go_on limit last (out ++ it.0, all_bits it.1))
+inside limit last (inr pair) out bits = on_some (symbols_from (length bits) limit 0 pair.0 pair.1 out bits) (go_on limit last)
+
+abbrev pub step_now : flow-Step → Body
+step_now (flow-Step.Stored count) = inl count
+step_now (flow-Step.Coded literals distances) = inr (rows_now literals, distances_now distances)
+
+-- All output, and the bits after the stream, if these are the bits ahead.
+abbrev pub coming : (limit : ℕ) → flow-Phase → (out bits : List ℕ) → Read
+coming limit flow-Phase.Between out bits = blocks_from (length bits) limit 0 out bits
+coming limit (flow-Phase.Inside last step) out bits = inside limit last (step_now step) out bits
+coming _ flow-Phase.Over out bits = some (out, bits)
+coming _ flow-Phase.Broken _ _ = none
+
+abbrev pub ahead_of : flow-Flow → List ℕ
+ahead_of flow = drop (8 * flow.at + flow.skip) (all_bits flow.held)
+
+-- The output that isn't out yet and the bytes after the stream, if this is the rest of the input.
+unfoldable pub to_come : flow-Flow → (more : List ℕ) → Read
+to_come flow more = on_some (coming flow.most flow.phase flow.out (ahead_of flow ++ all_bits more)) (λ it. some (drop flow.sent it.0, bytes_left it.1))
+
+abbrev pub between : flow-Phase
+between = flow-Phase.Between
+
+abbrev pub in_codes : (last : Bool) → huffman-Codes → Option huffman-Codes → flow-Phase
+in_codes last literals distances = flow-Phase.Inside last (flow-Step.Coded literals distances)
+
+abbrev pub in_bytes : (last : Bool) (count : ℕ) → flow-Phase
+in_bytes last count = flow-Phase.Inside last (flow-Step.Stored count)
+
+abbrev pub after_block : (last : Bool) → flow-Phase
+after_block last = cond last flow-Phase.Over flow-Phase.Between
+
+abbrev pub full : flow-Stop
+full = flow-Stop.Full
+
+abbrev pub IsFull : flow-Stop → Type 0
+IsFull stop = stop ≡ flow-Stop.Full
+
+abbrev pub IsStuck : flow-Stop → Type 0
+IsStuck stop = stop ≡ flow-Stop.Stuck
+
+abbrev pub IsEnd : flow-Stop → Type 0
+IsEnd stop = stop ≡ flow-Stop.End
+
+-- ---- Steps that change nothing about it
+
+abbrev pub Suffix : (a b : List ℕ) → Type 0
+Suffix a b = (count : ℕ) × (b ≡ drop count a)
+
+unfoldable pub Goes : (limit : ℕ) (p : flow-Phase) (a x : List ℕ) (q : flow-Phase) (b y : List ℕ) → Type 0
+Goes limit p a x q b y = ((more : List ℕ) → ByteList more → coming limit p a (x ++ all_bits more) ≡ coming limit q b (y ++ all_bits more))
+  × Suffix x y × (length a ≤ length b) × (length b ≤ limit)
+
+-- Each step makes this less.
+abbrev pub rank : flow-Phase → List ℕ → ℕ
+rank (flow-Phase.Inside _ (flow-Step.Stored _)) bits = 2 * length bits + 1
+rank _ bits = 2 * length bits
+
+-- There is enough output, the stream is over, or its end is missing.
+abbrev pub Rests : (limit : ℕ) (phase : flow-Phase) (out : List ℕ) (sent room : ℕ) (bits : List ℕ) → Type 0
+Rests limit phase out sent room bits = (room ≤ length out - sent) ⊎ ((phase ≡ flow-Phase.Over) ⊎ (coming limit phase out bits ≡ none))
+
+unfoldable pub Tokens : (limit : ℕ) (literals : Rows) (distances : Option Rows) (stop : flow-Stop) (a x b y : List ℕ) → Type 0
+Tokens limit literals distances stop a x b y = ((more : List ℕ) → ByteList more → symbols_from (length (x ++ all_bits more)) limit 0 literals distances a (x ++ all_bits more)
+    ≡ elim stop [ flow-Stop.End ↦ some (b, y ++ all_bits more) | _ ↦ symbols_from (length (y ++ all_bits more)) limit 0 literals distances b (y ++ all_bits more) ])
+  × Suffix x y × (length a ≤ length b) × (length b ≤ limit)
+
+-- What there was room for is out. What copies can't reach any more can be gone.
+unfoldable pub GaveOut : (old new : flow-Flow) (before after : List ℕ) (room : ℕ) → Type 0
+GaveOut old new before after room = (after ≡ before ++ take room (drop old.sent old.out)) × (new.phase ≡ old.phase) × (length new.out - new.sent ≡ length old.out - old.sent - room)
+  × (ahead_of new ≡ ahead_of old) × ((more : List ℕ) → to_come old more ≡ on_some (to_come new more) (λ it. some (take room (drop old.sent old.out) ++ it.0, it.1)))
+
+-- ---- What `read` promises
+
+-- Whatever comes after this input, the output so far and what the reader gives later are together what it had to give.
+unfoldable pub ReadOn : (old new : flow-Flow) (input before after : List ℕ) (room : ℕ) → Type 0
+ReadOn old new input before after room = (added : List ℕ) × (after ≡ before ++ added) × (length added ≤ room)
+  × ((more : List ℕ) → ByteList more → to_come old (input ++ more) ≡ on_some (to_come new more) (λ it. some (added ++ it.0, it.1)))
+
+abbrev pub rest_of : flow-Flow → List ℕ
+rest_of flow = bytes_left (ahead_of flow)
+
+unfoldable pub Tells : flow-Progress → (flow : flow-Flow) → (added room : ℕ) → Type 0
+Tells flow-Progress.Input flow _ _ = to_come flow [] ≡ none
+Tells flow-Progress.Output _ added room = added ≡ room
+Tells flow-Progress.Done flow _ _ = (more : List ℕ) → ByteList more → to_come flow more ≡ some ([], rest_of flow ++ more)
+Tells flow-Progress.Failed flow _ _ = (more : List ℕ) → to_come flow more ≡ none
+
+-- The last part of a dictionary, which is all that copies can reach.
+abbrev pub reached : List ℕ → List ℕ
+reached dictionary = drop (length dictionary - 32768) dictionary
+
+unfoldable pub flow_room : (dictionary : List ℕ) (limit : ℕ) → ℕ
+flow_room dictionary limit = cond (leb limit (18446744073709551615 - length (reached dictionary))) limit (18446744073709551615 - length (reached dictionary))

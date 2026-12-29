@@ -1,0 +1,486 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Shifting {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.compression_codecs.crate.proofs.Blocks {𝓁} use Finish, Rest, block_step-left, next-block, next-symbol, symbol_step-left
+from Rattle.compression_codecs.crate.proofs.Cutting {𝓁} use Back, bits-later, distance-cut, length-cut, number-cut, number-small, symbol-cut, symbol_step-cut
+from Rattle.compression_codecs.crate.proofs.Heading {𝓁} use dynamic-cut, number-long
+from Rattle.compression_codecs.crate.proofs.Huffman {𝓁} use symbol-less
+from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use joined, no-more
+from Rattle.compression_codecs.crate.proofs.Reading {𝓁} use Bytes, bytes-after
+from Rattle.compression_codecs.crate.proofs.Running {𝓁} use both-true
+from Rattle.compression_codecs.crate.proofs.Snappy {𝓁} use held, never
+from Rattle.compression_codecs.crate.proofs.Speaking {𝓁} use enough
+from Rattle.compression_codecs.crate.proofs.Telling {𝓁} use are-all, blocks-enough
+from Rattle.compression_codecs.specs.Deflate use are_bits
+from Rattle.compression_codecs.specs.Flow use Body, Suffix, body_in, coming, go_on, head_in, inside, step_now, stored_head, token_in
+from Rattle.compression_codecs.specs.Gzip use Pair, Rows, Steps, all_bits, block_step, blocks_from, bytes_left, coded_step, distance_steps, dynamic_in, fixed_pair, length_steps, number_bits, packed, pair_in, repeat_step, step_in, stored_step, symbol_in, symbol_step, symbols_from
+from Rattle.compression_codecs.specs.Snappy use Read, copied, number_in, on_some, taken
+from Rattle.compression_codecs.types use flow-Phase
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, length-append, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The same first step, and the same after what it gives.
+pub on-same : {A B : Type 0} (it : Option A) (f g : A → Option B) → ((a : A) → it ≡ some a → f a ≡ g a) → on_some it f ≡ on_some it g
+on-same none _ _ _ = refl
+on-same (some a) _ _ same = same a refl
+
+pub on-after : {A B C : Type 0} (it : Option A) (f : A → Option B) (g : B → Option C) → on_some (on_some it f) g ≡ on_some it (λ a. on_some (f a) g)
+on-after none _ _ = refl
+on-after (some _) _ _ = refl
+
+pub suffix-bits : (a b : List ℕ) → are_bits a ≡ true → Suffix a b → are_bits b ≡ true
+suffix-bits a b good (count, same) = ap are_bits same ∙ bits-later a count good
+
+-- ---- What follows a block doesn't depend on the block's number of bits
+
+pub token-split : (limit : ℕ) (literals : Rows) (distances : Option Rows) (out bits : List ℕ)
+  → symbols_from (length bits) limit 0 literals distances out bits ≡ on_some (token_in limit literals distances out bits) (λ it. cond it.0.0 (some (it.0.1, it.1)) (symbols_from (length it.1) limit 0 literals distances it.0.1 it.1))
+token-split limit literals distances out bits = by (symbol_in literals bits) refl
+  where
+    After : (Bool × List ℕ) × List ℕ → Read
+    After it = cond it.0.0 (some (it.0.1, it.1)) (symbols_from (length it.1) limit 0 literals distances it.0.1 it.1)
+    Token : ℕ × List ℕ → Option ((Bool × List ℕ) × List ℕ)
+    Token it = cond (eqb it.0 256) (some ((true, out), it.1)) (on_some (symbol_step limit 0 distances out it.0 it.1) (λ it. some ((false, it.0), it.1)))
+    nothing : (steps : ℕ) → symbol_in literals bits ≡ none → symbols_from steps limit 0 literals distances out bits ≡ none
+    nothing zero _ = refl
+    nothing (suc steps) is = ap (λ it. on_some it (λ it. Rest steps limit 0 literals distances out it.0 it.1)) is
+    ended : (steps symbol : ℕ) (rest : List ℕ) → length rest ≤ steps → (ends : Bool)
+      → cond ends (some (out, rest)) (on_some (symbol_step limit 0 distances out symbol rest) (λ it. symbols_from steps limit 0 literals distances it.0 it.1))
+        ≡ on_some (cond ends (some ((true, out), rest)) (on_some (symbol_step limit 0 distances out symbol rest) (λ it. some ((false, it.0), it.1)))) After
+    ended _ _ _ _ true = refl
+    ended steps symbol rest short false = on-same (symbol_step limit 0 distances out symbol rest) (λ it. symbols_from steps limit 0 literals distances it.0 it.1) (λ it. symbols_from (length it.1) limit 0 literals distances it.0 it.1)
+        (λ it is. let fewer = symbol_step-left limit 0 distances out symbol rest it is in enough steps (length it.1) limit literals distances it.0 it.1 (omega (short, fewer)) omega)
+      ∙ sym (on-after (symbol_step limit 0 distances out symbol rest) (λ it. some ((false, it.0), it.1)) After)
+    by : (symbol : Option (ℕ × List ℕ)) → symbol_in literals bits ≡ symbol → symbols_from (length bits) limit 0 literals distances out bits ≡ on_some (on_some symbol Token) After
+    by none is = nothing (length bits) is
+    by (some symbol) is = (let (less, short, step) = next-symbol (length bits) limit 0 literals distances out bits symbol.0 symbol.1 omega is in step ∙ ended less symbol.0 symbol.1 short (eqb symbol.0 256))
+
+-- ---- Bytes from bits
+
+pub packed-small : (bits : List ℕ) → are_bits bits ≡ true → Bytes (packed bits)
+unfolding are_bits
+packed-small (a ∷ (b ∷ (c ∷ (d ∷ (e ∷ (f ∷ (g ∷ (h ∷ rest)))))))) good =
+  let (a', good) = both-true (ltb a 2) (are_bits (b ∷ (c ∷ (d ∷ (e ∷ (f ∷ (g ∷ (h ∷ rest)))))))) good in let (b', good) = both-true (ltb b 2) (are_bits (c ∷ (d ∷ (e ∷ (f ∷ (g ∷ (h ∷ rest))))))) good in
+  let (c', good) = both-true (ltb c 2) (are_bits (d ∷ (e ∷ (f ∷ (g ∷ (h ∷ rest)))))) good in let (d', good) = both-true (ltb d 2) (are_bits (e ∷ (f ∷ (g ∷ (h ∷ rest))))) good in
+  let (e', good) = both-true (ltb e 2) (are_bits (f ∷ (g ∷ (h ∷ rest)))) good in let (f', good) = both-true (ltb f 2) (are_bits (g ∷ (h ∷ rest))) good in
+  let (g', good) = both-true (ltb g 2) (are_bits (h ∷ rest)) good in let (h', good) = both-true (ltb h 2) (are_bits rest) good in
+  let one : a + 2 * (b + 2 * (c + 2 * (d + 2 * (e + 2 * (f + 2 * (g + 2 * h)))))) < 256 = omega (two a a', two b b', two c c', two d d', two e e', two f f', two g g', two h h') in
+  by one (packed-small rest good)
+  where
+    two : (n : ℕ) → ltb n 2 ≡ true → n < 2
+    two n is = grind only is
+    by : {first : ℕ} → first < 256 → Bytes (packed rest) → Bytes (first ∷ packed rest)
+    by one _ zero byte is = (let same = is in grind only (one, same))
+    by _ later (suc i) byte is = later i byte is
+packed-small [] _ = λ i byte is. absurd (grind only is)
+packed-small (_ ∷ []) _ = λ i byte is. absurd (grind only is)
+packed-small (_ ∷ (_ ∷ [])) _ = λ i byte is. absurd (grind only is)
+packed-small (_ ∷ (_ ∷ (_ ∷ []))) _ = λ i byte is. absurd (grind only is)
+packed-small (_ ∷ (_ ∷ (_ ∷ (_ ∷ [])))) _ = λ i byte is. absurd (grind only is)
+packed-small (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ []))))) _ = λ i byte is. absurd (grind only is)
+packed-small (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ [])))))) _ = λ i byte is. absurd (grind only is)
+packed-small (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ (_ ∷ []))))))) _ = λ i byte is. absurd (grind only is)
+
+pub drop-small : (bytes : List ℕ) (count : ℕ) → Bytes bytes → Bytes (drop count bytes)
+drop-small _ zero small = small
+drop-small [] (suc _) small = small
+drop-small (_ ∷ bytes) (suc count) small = drop-small bytes count (λ i. small (suc i))
+
+pub left-small : (bits : List ℕ) → are_bits bits ≡ true → Bytes (bytes_left bits)
+left-small bits good = packed-small (drop (length bits % 8) bits) (bits-later bits (length bits % 8) good)
+
+pub left-all : (bytes : List ℕ) → Bytes bytes → bytes_left (all_bits bytes) ≡ bytes
+left-all bytes small = bytes-after [] bytes omega small
+
+-- ---- A block is its start and what it holds
+
+inner : (limit : ℕ) (last : Bool) (out bits : List ℕ) (kind : ℕ) → are_bits bits ≡ true
+  → on_some (block_step limit 0 out kind bits) (go_on limit last) ≡ on_some (body_in (limit - length out) kind bits) (λ it. inside limit last it.0 out it.1)
+inner limit last out bits kind good = by (eqb kind 0) (eqb kind 1) (eqb kind 2)
+  where
+    free : ℕ
+    free = limit - length out
+    After : Body × List ℕ → Read
+    After it = inside limit last it.0 out it.1
+    coded : (codes : Option (Pair × List ℕ)) → on_some (coded_step limit 0 out codes) (go_on limit last) ≡ on_some (on_some codes (λ it. some (inr it.0, it.1))) After
+    coded none = refl
+    coded (some _) = refl
+    fixed : (pair : Option Pair) → on_some (coded_step limit 0 out (on_some pair (λ pair. some (pair, bits)))) (go_on limit last) ≡ on_some (on_some pair (λ pair. some (inr pair, bits))) After
+    fixed none = refl
+    fixed (some _) = refl
+    Sized : ℕ × List ℕ → ℕ × List ℕ → Read
+    Sized size turned = cond (eqb (size.0 + turned.0) 65535 && leb size.0 free) (on_some (taken size.0 turned.1) (λ it. some (out ++ it.0, all_bits it.1))) none
+    Headed : ℕ × List ℕ → ℕ × List ℕ → Option (Body × List ℕ)
+    Headed size turned = cond (eqb (size.0 + turned.0) 65535 && leb size.0 free) (some (inl size.0, all_bits turned.1)) none
+    Go : List ℕ × List ℕ → Read
+    Go it = go_on limit last (out ++ it.0, all_bits it.1)
+    Head : (a b : Bool) (size : ℕ) (rest : List ℕ) → Option (Body × List ℕ)
+    Head a b size rest = cond (a && b) (some (inl size, all_bits rest)) none
+    Plain : (b : Bool) (size : ℕ) (rest : List ℕ) → Body × List ℕ → Read
+    Plain b size rest _ = on_some (cond b (taken size (bytes_left (all_bits rest))) none) Go
+    good-size : (a b : Bool) (size : ℕ) (rest : List ℕ) → Bytes rest → on_some (cond (a && b) (on_some (taken size rest) (λ it. some (out ++ it.0, all_bits it.1))) none) (go_on limit last) ≡ on_some (Head a b size rest) (Plain b size rest)
+    good-size false _ _ _ _ = refl
+    good-size true false _ _ _ = refl
+    good-size true true size rest small = on-after (taken size rest) (λ it. some (out ++ it.0, all_bits it.1)) (go_on limit last) ∙ ap (λ it. on_some (taken size it) Go) (sym (left-all rest small))
+    good-inside : (a b : Bool) (size : ℕ) (rest : List ℕ) → leb size free ≡ b → on_some (Head a b size rest) (Plain b size rest) ≡ on_some (Head a b size rest) After
+    good-inside false _ _ _ _ = refl
+    good-inside true false _ _ _ = refl
+    good-inside true true size rest is = ap (λ it. on_some (cond it (taken size (bytes_left (all_bits rest))) none) Go) (sym is)
+    third : (size turned : ℕ × List ℕ) → Bytes turned.1 → on_some (Sized size turned) (go_on limit last) ≡ on_some (Headed size turned) After
+    third size turned small = good-size (eqb (size.0 + turned.0) 65535) (leb size.0 free) size.0 turned.1 small
+      ∙ good-inside (eqb (size.0 + turned.0) 65535) (leb size.0 free) size.0 turned.1 refl
+    after-small : (text : List ℕ) (it : ℕ × List ℕ) → Bytes text → number_in 2 text ≡ some it → Bytes it.1
+    after-small text it small is = subst Bytes (sym (number-long 2 text it is).0) (drop-small text 2 small)
+    stored : on_some (stored_step limit out (bytes_left bits)) (go_on limit last) ≡ on_some (stored_head free (bytes_left bits)) After
+    stored = on-after (number_in 2 (bytes_left bits)) (λ size. on_some (number_in 2 size.1) (Sized size)) (go_on limit last)
+      ∙ on-same (number_in 2 (bytes_left bits)) (λ size. on_some (on_some (number_in 2 size.1) (Sized size)) (go_on limit last)) (λ size. on_some (on_some (number_in 2 size.1) (Headed size)) After)
+          (λ size one. on-after (number_in 2 size.1) (Sized size) (go_on limit last)
+            ∙ on-same (number_in 2 size.1) (λ turned. on_some (Sized size turned) (go_on limit last)) (λ turned. on_some (Headed size turned) After)
+                (λ turned two. third size turned (after-small size.1 turned (after-small (bytes_left bits) size (left-small bits good) one) two))
+            ∙ sym (on-after (number_in 2 size.1) (Headed size) After))
+      ∙ sym (on-after (number_in 2 (bytes_left bits)) (λ size. on_some (number_in 2 size.1) (Headed size)) After)
+    by : (a b c : Bool) → on_some (cond a (stored_step limit out (bytes_left bits)) (cond b (coded_step limit 0 out (on_some fixed_pair (λ pair. some (pair, bits)))) (cond c (coded_step limit 0 out (dynamic_in bits)) none))) (go_on limit last)
+      ≡ on_some (cond a (stored_head free (bytes_left bits)) (cond b (on_some fixed_pair (λ pair. some (inr pair, bits))) (cond c (on_some (dynamic_in bits) (λ it. some (inr it.0, it.1))) none))) After
+    by true _ _ = stored
+    by false true _ = fixed fixed_pair
+    by false false true = coded (dynamic_in bits)
+    by false false false = refl
+
+pub head-split : (limit : ℕ) (out bits : List ℕ) → are_bits bits ≡ true → blocks_from (length bits) limit 0 out bits ≡ on_some (head_in (limit - length out) bits) (λ it. inside limit it.0.0 it.0.1 out it.1)
+head-split limit out bits good = first (number_bits 1 bits) refl
+  where
+    free : ℕ
+    free = limit - length out
+    After : (Bool × Body) × List ℕ → Read
+    After it = inside limit it.0.0 it.0.1 out it.1
+    Ends : ℕ → Bool
+    Ends last = cond (eqb last 0) false true
+    Kind : (last : ℕ) → ℕ × List ℕ → Option ((Bool × Body) × List ℕ)
+    Kind last kind = on_some (body_in free kind.0 kind.1) (λ it. some ((Ends last, it.0), it.1))
+    Last : ℕ × List ℕ → Option ((Bool × Body) × List ℕ)
+    Last last = on_some (number_bits 2 last.1) (Kind last.0)
+    Block : (steps last : ℕ) → ℕ × List ℕ → Read
+    Block steps last kind = on_some (block_step limit 0 out kind.0 kind.1) (Finish steps limit 0 last)
+    nothing : (steps : ℕ) → number_bits 1 bits ≡ none → blocks_from steps limit 0 out bits ≡ none
+    nothing zero _ = refl
+    nothing (suc steps) is = ap (λ it. on_some it (λ last. on_some (number_bits 2 last.1) (Block steps last.0))) is
+    nothing-more : (steps : ℕ) (last : ℕ × List ℕ) → number_bits 1 bits ≡ some last → number_bits 2 last.1 ≡ none → blocks_from steps limit 0 out bits ≡ none
+    nothing-more zero _ _ _ = refl
+    nothing-more (suc steps) last one two = ap (λ it. on_some it (λ last. on_some (number_bits 2 last.1) (Block steps last.0))) one ∙ ap (λ it. on_some it (Block steps last.0)) two
+    finish : (steps last : ℕ) (it : List ℕ × List ℕ) → length it.1 ≤ steps → Finish steps limit 0 last it ≡ go_on limit (Ends last) it
+    finish steps last it short = by (eqb last 0)
+      where
+        by : (more : Bool) → cond more (blocks_from steps limit 0 it.0 it.1) (some it) ≡ cond (cond more false true) (some it) (blocks_from (length it.1) limit 0 it.0 it.1)
+        by true = blocks-enough steps (length it.1) limit 0 it.0 it.1 short omega
+        by false = refl
+    second : (last : ℕ × List ℕ) → number_bits 1 bits ≡ some last → (kind : Option (ℕ × List ℕ)) → number_bits 2 last.1 ≡ kind → blocks_from (length bits) limit 0 out bits ≡ on_some (on_some kind (Kind last.0)) After
+    second last one none two = nothing-more (length bits) last one two
+    second last one (some kind) two =
+      let (less, short, step) = next-block (length bits) limit 0 out bits last.0 last.1 kind.0 kind.1 omega one two in
+      let good-last = suffix-bits bits last.1 good ((number-cut 1).3 bits last good one) in let good-kind = suffix-bits last.1 kind.1 good-last ((number-cut 2).3 last.1 kind good-last two) in
+      step ∙ on-same (block_step limit 0 out kind.0 kind.1) (Finish less limit 0 last.0) (go_on limit (Ends last.0)) (λ it is. finish less last.0 it (let fewer = block_step-left limit 0 out kind.0 kind.1 it is in omega (short, fewer)))
+        ∙ inner limit (Ends last.0) out kind.1 kind.0 good-kind ∙ sym (on-after (body_in free kind.0 kind.1) (λ it. some ((Ends last.0, it.0), it.1)) After)
+    first : (last : Option (ℕ × List ℕ)) → number_bits 1 bits ≡ last → blocks_from (length bits) limit 0 out bits ≡ on_some (on_some last Last) After
+    first none is = nothing (length bits) is
+    first (some last) is = second last is (number_bits 2 last.1) refl
+
+-- ---- The output only grows, and the bits stay bits
+
+abbrev pub Grown : (a b : List ℕ) → Type 0
+Grown a b = (more : List ℕ) × (b ≡ a ++ more)
+
+grown-on : (a b c : List ℕ) → Grown a b → Grown b c → Grown a c
+grown-on a b c (x, one) (y, two) = (x ++ y, two ∙ ap (λ it. it ++ y) one ∙ joined a x y)
+
+pub grown-long : (a b : List ℕ) → Grown a b → length a ≤ length b
+grown-long a b (more, is) = let it = length-append a more in omega (it, ap length is)
+
+copied-grown : (back count : ℕ) (out : List ℕ) → Grown out (copied back count out)
+copied-grown _ zero out = ([], sym (no-more out))
+copied-grown back (suc count) out = let next = out ++ [ get_or out (length out - back) 0 ] in grown-on out next (copied back count next) ([ get_or out (length out - back) 0 ], refl) (copied-grown back count next)
+
+abbrev pub After : (out : List ℕ) → List ℕ × List ℕ → Type 0
+After out it = Grown out it.0 × (are_bits it.1 ≡ true)
+
+after-this : (out : List ℕ) (made rest : List ℕ) (it : List ℕ × List ℕ) → Grown out made → are_bits rest ≡ true → some (made, rest) ≡ some it → After out it
+after-this out made rest it grows good is = (subst (Grown out) (let one : made ≡ it.0 = grind only is in one) grows, subst (λ rest. are_bits rest ≡ true) (let two : rest ≡ it.1 = grind only is in two) good)
+
+after-both : (a b : List ℕ) (it : List ℕ × List ℕ) → Grown a b → After b it → After a it
+after-both a b it one (two, good) = (grown-on a b it.0 one two, good)
+
+symbol_step-after : (limit : ℕ) (distances : Option Rows) (out : List ℕ) (symbol : ℕ) (bits : List ℕ) (it : List ℕ × List ℕ) → are_bits bits ≡ true → symbol_step limit 0 distances out symbol bits ≡ some it → After out it
+symbol_step-after limit distances out symbol bits it good is = (by (ltb symbol 256) is, suffix-bits bits it.1 good ((symbol_step-cut limit distances out symbol).3 bits it good is))
+  where
+    same : (made rest : List ℕ) → Grown out made → some (made, rest) ≡ some it → Grown out it.0
+    same made rest grows is = subst (Grown out) (let one : made ≡ it.0 = grind only is in one) grows
+    room : (full : Bool) → cond full none (some (out ++ (symbol ∷ []), bits)) ≡ some it → Grown out it.0
+    room true is = absurd (never is)
+    room false is = same (out ++ (symbol ∷ [])) bits ((symbol ∷ []), refl) is
+    copy : (bad : Bool) (pair : (ℕ × ℕ) × List ℕ) → cond bad none (some (copied pair.0.1 pair.0.0 out, pair.1)) ≡ some it → Grown out it.0
+    copy true _ is = absurd (never is)
+    copy false pair is = same (copied pair.0.1 pair.0.0 out) pair.1 (copied-grown pair.0.1 pair.0.0 out) is
+    by : (small : Bool) → cond small (cond (leb limit (length out)) none (some (out ++ (symbol ∷ []), bits))) (repeat_step limit 0 distances out symbol bits) ≡ some it → Grown out it.0
+    by true is = room (leb limit (length out)) is
+    by false is = let (pair, _, rest) = held (pair_in distances symbol bits) (λ it. cond (ltb (length out - 0) it.0.1 || ltb (limit - length out) it.0.0) none (some (copied it.0.1 it.0.0 out, it.1))) is in
+      copy (ltb (length out - 0) pair.0.1 || ltb (limit - length out) pair.0.0) pair rest
+
+pub symbols-after : (steps limit : ℕ) (literals : Rows) (distances : Option Rows) (out bits : List ℕ) (it : List ℕ × List ℕ) → are_bits bits ≡ true → symbols_from steps limit 0 literals distances out bits ≡ some it → After out it
+symbols-after zero _ _ _ _ _ _ _ is = absurd (never is)
+symbols-after (suc steps) limit literals distances out bits it good is =
+  let (symbol, one, rest) = held (symbol_in literals bits) (λ it. Rest steps limit 0 literals distances out it.0 it.1) is in
+  by (symbols-after steps limit literals distances) symbol (suffix-bits bits symbol.1 good ((symbol-cut literals 0).3 bits symbol good one)) (eqb symbol.0 256) rest
+  where
+    Later : Type 0
+    Later = (out bits : List ℕ) (it : List ℕ × List ℕ) → are_bits bits ≡ true → symbols_from steps limit 0 literals distances out bits ≡ some it → After out it
+    by : Later → (symbol : ℕ × List ℕ) → are_bits symbol.1 ≡ true → (ends : Bool) → cond ends (some (out, symbol.1)) (on_some (symbol_step limit 0 distances out symbol.0 symbol.1) (λ it. symbols_from steps limit 0 literals distances it.0 it.1)) ≡ some it → After out it
+    by _ symbol good true is = after-this out out symbol.1 it ([], sym (no-more out)) good is
+    by later symbol good false is =
+      let (next, one, is) = held (symbol_step limit 0 distances out symbol.0 symbol.1) (λ it. symbols_from steps limit 0 literals distances it.0 it.1) is in
+      let (grows, good) = symbol_step-after limit distances out symbol.0 symbol.1 next good one in after-both out next.0 it grows (later next.0 next.1 it good is)
+
+coded-after : (limit : ℕ) (out bits : List ℕ) (codes : Option (Pair × List ℕ)) (it : List ℕ × List ℕ) → ((codes' : Pair × List ℕ) → codes ≡ some codes' → are_bits codes'.1 ≡ true) → coded_step limit 0 out codes ≡ some it → After out it
+coded-after limit out bits codes it good is =
+  let (pair, one, is) = held codes (λ it. symbols_from (length it.1) limit 0 it.0.0 it.0.1 out it.1) is in symbols-after (length pair.1) limit pair.0.0 pair.0.1 out pair.1 it (good pair one) is
+
+fixed-good : (bits : List ℕ) → are_bits bits ≡ true → (it : Pair × List ℕ) → on_some fixed_pair (λ pair. some (pair, bits)) ≡ some it → are_bits it.1 ≡ true
+fixed-good bits good it is = let (pair, _, same) = held fixed_pair (λ pair. some (pair, bits)) is in subst (λ rest. are_bits rest ≡ true) (let two : bits ≡ it.1 = grind only same in two) good
+
+dynamic-good : (bits : List ℕ) → are_bits bits ≡ true → (it : Pair × List ℕ) → dynamic_in bits ≡ some it → are_bits it.1 ≡ true
+dynamic-good bits good it is = suffix-bits bits it.1 good (dynamic-cut.3 bits it good is)
+
+block_step-after : (limit : ℕ) (out : List ℕ) (kind : ℕ) (bits : List ℕ) (it : List ℕ × List ℕ) → are_bits bits ≡ true → block_step limit 0 out kind bits ≡ some it → After out it
+block_step-after limit out kind bits it good = by (eqb kind 0) (eqb kind 1) (eqb kind 2)
+  where
+    Sized : ℕ × List ℕ → ℕ × List ℕ → Read
+    Sized size turned = cond (eqb (size.0 + turned.0) 65535 && leb size.0 (limit - length out)) (on_some (taken size.0 turned.1) (λ it. some (out ++ it.0, all_bits it.1))) none
+    checked : (fine : Bool) (size turned : ℕ × List ℕ) → cond fine (on_some (taken size.0 turned.1) (λ it. some (out ++ it.0, all_bits it.1))) none ≡ some it → After out it
+    checked true size turned is = let (part, _, same) = held (taken size.0 turned.1) (λ it. some (out ++ it.0, all_bits it.1)) is in after-this out (out ++ part.0) (all_bits part.1) it (part.0, refl) (are-all part.1) same
+    checked false _ _ is = absurd (never is)
+    by : (a b c : Bool) → cond a (stored_step limit out (bytes_left bits)) (cond b (coded_step limit 0 out (on_some fixed_pair (λ pair. some (pair, bits)))) (cond c (coded_step limit 0 out (dynamic_in bits)) none)) ≡ some it → After out it
+    by true _ _ is = let (size, _, is) = held (number_in 2 (bytes_left bits)) (λ size. on_some (number_in 2 size.1) (Sized size)) is in let (turned, _, is) = held (number_in 2 size.1) (Sized size) is in
+      checked (eqb (size.0 + turned.0) 65535 && leb size.0 (limit - length out)) size turned is
+    by false true _ is = coded-after limit out bits (on_some fixed_pair (λ pair. some (pair, bits))) it (fixed-good bits good) is
+    by false false true is = coded-after limit out bits (dynamic_in bits) it (dynamic-good bits good) is
+    by false false false is = absurd (never is)
+
+pub blocks-after : (steps limit : ℕ) (out bits : List ℕ) (it : List ℕ × List ℕ) → are_bits bits ≡ true → blocks_from steps limit 0 out bits ≡ some it → After out it
+blocks-after zero _ _ _ _ _ is = absurd (never is)
+blocks-after (suc steps) limit out bits it good is =
+  let (last, one, is) = held (number_bits 1 bits) (λ last. on_some (number_bits 2 last.1) (λ kind. on_some (block_step limit 0 out kind.0 kind.1) (Finish steps limit 0 last.0))) is in
+  let (kind, two, is) = held (number_bits 2 last.1) (λ kind. on_some (block_step limit 0 out kind.0 kind.1) (Finish steps limit 0 last.0)) is in
+  let (next, three, is) = held (block_step limit 0 out kind.0 kind.1) (Finish steps limit 0 last.0) is in
+  let a = suffix-bits bits last.1 good ((number-cut 1).3 bits last good one) in let b = suffix-bits last.1 kind.1 a ((number-cut 2).3 last.1 kind a two) in
+  let (grows, c) = block_step-after limit out kind.0 kind.1 next b three in after-both out next.0 it grows (by (blocks-after steps limit) next c (eqb last.0 0) is)
+  where
+    by : ((out bits : List ℕ) (it : List ℕ × List ℕ) → are_bits bits ≡ true → blocks_from steps limit 0 out bits ≡ some it → After out it)
+      → (next : List ℕ × List ℕ) → are_bits next.1 ≡ true → (goes : Bool) → cond goes (blocks_from steps limit 0 next.0 next.1) (some next) ≡ some it → After next.0 it
+    by later next good true is = later next.0 next.1 it good is
+    by _ next good false is = after-this next.0 next.0 next.1 it ([], sym (no-more next.0)) good is
+
+pub coming-after : (limit : ℕ) (phase : flow-Phase) (out bits : List ℕ) (it : List ℕ × List ℕ) → are_bits bits ≡ true → coming limit phase out bits ≡ some it → After out it
+coming-after limit flow-Phase.Between out bits it good is = blocks-after (length bits) limit out bits it good is
+coming-after _ flow-Phase.Over out bits it good is = after-this out out bits it ([], sym (no-more out)) good is
+coming-after _ flow-Phase.Broken _ _ _ _ is = absurd (never is)
+coming-after limit (flow-Phase.Inside last step) out bits it good is = by (step_now step) is
+  where
+    on : (last : Bool) (next : List ℕ × List ℕ) → are_bits next.1 ≡ true → go_on limit last next ≡ some it → After next.0 it
+    on true next good is = after-this next.0 next.0 next.1 it ([], sym (no-more next.0)) good is
+    on false next good is = blocks-after (length next.1) limit next.0 next.1 it good is
+    by : (body : Body) → inside limit last body out bits ≡ some it → After out it
+    by (inl count) is =
+      let (part, _, is) = held (cond (leb count (limit - length out)) (taken count (bytes_left bits)) none) (λ it. go_on limit last (out ++ it.0, all_bits it.1)) is in
+      after-both out (out ++ part.0) it (part.0, refl) (on last (out ++ part.0, all_bits part.1) (are-all part.1) is)
+    by (inr pair) is =
+      let (next, one, is) = held (symbols_from (length bits) limit 0 pair.0 pair.1 out bits) (go_on limit last) is in
+      let (grows, good) = symbols-after (length bits) limit pair.0 pair.1 out bits next good one in after-both out next.0 it grows (on last next good is)
+
+-- ---- What lies further back than a copy can reach changes nothing
+
+abbrev pub Moved : (before : List ℕ) → Read → Read
+Moved before it = on_some it (λ it. some (before ++ it.0, it.1))
+
+get-behind : (before out : List ℕ) (i : ℕ) → get_or (before ++ out) (length before + i) 0 ≡ get_or out i 0
+get-behind [] out i = ap (λ n. get_or out n 0) (let it : 0 + i ≡ i = omega in it)
+get-behind (first ∷ before) out i = ap (λ n. get_or (first ∷ (before ++ out)) n 0) (let it : length (first ∷ before) + i ≡ suc (length before + i) = omega in it) ∙ get-behind before out i
+
+copied-moved : (before : List ℕ) (back count : ℕ) (out : List ℕ) → back ≤ length out → copied back count (before ++ out) ≡ before ++ copied back count out
+copied-moved _ _ zero _ _ = refl
+copied-moved before back (suc count) out near =
+  let long = length-append before out in
+  let same : get_or (before ++ out) (length (before ++ out) - back) 0 ≡ get_or out (length out - back) 0 =
+        ap (λ n. get_or (before ++ out) n 0) (let it : length (before ++ out) - back ≡ length before + (length out - back) = omega (long, near) in it) ∙ get-behind before out (length out - back) in
+  let next = out ++ [ get_or out (length out - back) 0 ] in
+  ap (λ it. copied back count ((before ++ out) ++ [ it ])) same ∙ ap (copied back count) (joined before out [ get_or out (length out - back) 0 ])
+    ∙ copied-moved before back count next (let more = length-append out [ get_or out (length out - back) 0 ] in omega (more, near))
+
+abbrev all_near : Steps → Bool
+all_near [] = true
+all_near (step ∷ steps) = leb (step.0 + 2 ^ step.1) 32769 && all_near steps
+
+near-at : (steps : Steps) (symbol : ℕ) (step : ℕ × ℕ) → all_near steps ≡ true → get_elem? steps symbol ≡ some step → step.0 + 2 ^ step.1 ≤ 32769
+near-at [] _ _ _ is = absurd (never is)
+near-at (first ∷ steps) zero step all is = (let one = (both-true (leb (first.0 + 2 ^ first.1) 32769) (all_near steps) all).0 in let same : first ≡ step = grind only is in subst (λ it. it.0 + 2 ^ it.1 ≤ 32769) same (grind only one))
+near-at (first ∷ steps) (suc symbol) step all is = near-at steps symbol step (both-true (leb (first.0 + 2 ^ first.1) 32769) (all_near steps) all).1 is
+
+pair-near : (distances : Option Rows) (symbol : ℕ) (bits : List ℕ) (it : (ℕ × ℕ) × List ℕ) → are_bits bits ≡ true → pair_in distances symbol bits ≡ some it → it.0.1 ≤ 32768
+pair-near distances symbol bits it good is =
+  let (size, one, is) = held (step_in length_steps (symbol - 257) bits) (λ size. on_some distances (λ rows. on_some (symbol_in rows size.1) (λ code. Back size.0 code.0 code.1))) is in
+  let (rows, _, is) = held distances (λ rows. on_some (symbol_in rows size.1) (λ code. Back size.0 code.0 code.1)) is in
+  let (code, two, is) = held (symbol_in rows size.1) (λ code. Back size.0 code.0 code.1) is in
+  let (back, three, same) = held (step_in distance_steps code.0 code.1) (λ back. some ((size.0, back.0), back.1)) is in
+  let (step, there, is) = held (get_elem? distance_steps code.0) (λ step. on_some (number_bits step.1 code.1) (λ more. some (step.0 + more.0, more.1))) three in
+  let (more, four, last) = held (number_bits step.1 code.1) (λ more. some (step.0 + more.0, more.1)) is in
+  let a = suffix-bits bits size.1 good ((length-cut (symbol - 257)).3 bits size good one) in let b = suffix-bits size.1 code.1 a ((symbol-cut rows 0).3 size.1 code a two) in
+  let less = number-small step.1 code.1 more b four in let most = near-at distance_steps code.0 step refl there in
+  let x : back.0 ≡ it.0.1 = grind only same in let y : step.0 + more.0 ≡ back.0 = grind only last in omega (less, most, x, y)
+
+symbol_step-moved : (limit : ℕ) (before : List ℕ) (distances : Option Rows) (out : List ℕ) (symbol : ℕ) (bits : List ℕ) → 32768 ≤ length out → are_bits bits ≡ true
+  → symbol_step (length before + limit) 0 distances (before ++ out) symbol bits ≡ Moved before (symbol_step limit 0 distances out symbol bits)
+symbol_step-moved limit before distances out symbol bits far good = by (ltb symbol 256)
+  where
+    long : length (before ++ out) ≡ length before + length out
+    long = length-append before out
+    full : (it : Bool) → leb limit (length out) ≡ it → leb (length before + limit) (length (before ++ out)) ≡ it
+    full true is = (let less : limit ≤ length out = grind only is in let more : length before + limit ≤ length (before ++ out) = omega (less, long) in grind only more)
+    full false is = (let less : length out < limit = grind only is in let more : length (before ++ out) < length before + limit = omega (less, long) in grind only more)
+    literal : (it : Bool) → cond it none (some ((before ++ out) ++ (symbol ∷ []), bits)) ≡ Moved before (cond it none (some (out ++ (symbol ∷ []), bits)))
+    literal true = refl
+    literal false = ap (λ it. some (it, bits)) (joined before out (symbol ∷ []))
+    Copy : (limit : ℕ) (out : List ℕ) → (ℕ × ℕ) × List ℕ → Read
+    Copy limit out it = cond (ltb (length out - 0) it.0.1 || ltb (limit - length out) it.0.0) none (some (copied it.0.1 it.0.0 out, it.1))
+    copy : (it : (ℕ × ℕ) × List ℕ) → it.0.1 ≤ 32768 → Copy (length before + limit) (before ++ out) it ≡ Moved before (Copy limit out it)
+    copy it near =
+      let one : ltb (length (before ++ out) - 0) it.0.1 ≡ false = (let less : it.0.1 ≤ length (before ++ out) - 0 = omega (near, far, long) in grind only less) in
+      let two : ltb (length out - 0) it.0.1 ≡ false = (let less : it.0.1 ≤ length out - 0 = omega (near, far) in grind only less) in
+      let three : length before + limit - length (before ++ out) ≡ limit - length out = omega long in
+      (λ i. cond (one i || ltb (three i) it.0.0) none (some (copied-moved before it.0.1 it.0.0 out (omega (near, far)) i, it.1))) ∙ out-of (ltb (limit - length out) it.0.0)
+        ∙ (λ i. Moved before (cond (sym two i || ltb (limit - length out) it.0.0) none (some (copied it.0.1 it.0.0 out, it.1))))
+      where
+        out-of : (bad : Bool) → cond bad none (some (before ++ copied it.0.1 it.0.0 out, it.1)) ≡ Moved before (cond bad none (some (copied it.0.1 it.0.0 out, it.1)))
+        out-of true = refl
+        out-of false = refl
+    by : (small : Bool) → cond small (cond (leb (length before + limit) (length (before ++ out))) none (some ((before ++ out) ++ (symbol ∷ []), bits))) (repeat_step (length before + limit) 0 distances (before ++ out) symbol bits)
+      ≡ Moved before (cond small (cond (leb limit (length out)) none (some (out ++ (symbol ∷ []), bits))) (repeat_step limit 0 distances out symbol bits))
+    by true = ap (λ it. cond it none (some ((before ++ out) ++ (symbol ∷ []), bits))) (full (leb limit (length out)) refl) ∙ literal (leb limit (length out))
+    by false = on-same (pair_in distances symbol bits) (Copy (length before + limit) (before ++ out)) (λ it. Moved before (Copy limit out it)) (λ it is. copy it (pair-near distances symbol bits it good is))
+      ∙ sym (on-after (pair_in distances symbol bits) (Copy limit out) (λ it. some (before ++ it.0, it.1)))
+
+symbols-moved : (steps limit : ℕ) (before : List ℕ) (literals : Rows) (distances : Option Rows) (out bits : List ℕ) → 32768 ≤ length out → are_bits bits ≡ true
+  → symbols_from steps (length before + limit) 0 literals distances (before ++ out) bits ≡ Moved before (symbols_from steps limit 0 literals distances out bits)
+symbols-moved zero _ _ _ _ _ _ _ _ = refl
+symbols-moved (suc steps) limit before literals distances out bits far good =
+  on-same (symbol_in literals bits) (λ it. Rest steps (length before + limit) 0 literals distances (before ++ out) it.0 it.1) (λ it. Moved before (Rest steps limit 0 literals distances out it.0 it.1))
+      (λ symbol is. by (symbols-moved steps limit before literals distances) symbol (suffix-bits bits symbol.1 good ((symbol-cut literals 0).3 bits symbol good is)) (eqb symbol.0 256))
+    ∙ sym (on-after (symbol_in literals bits) (λ it. Rest steps limit 0 literals distances out it.0 it.1) (λ it. some (before ++ it.0, it.1)))
+  where
+    Later : Type 0
+    Later = (out bits : List ℕ) → 32768 ≤ length out → are_bits bits ≡ true → symbols_from steps (length before + limit) 0 literals distances (before ++ out) bits ≡ Moved before (symbols_from steps limit 0 literals distances out bits)
+    New : List ℕ × List ℕ → Read
+    New it = symbols_from steps (length before + limit) 0 literals distances it.0 it.1
+    Old : List ℕ × List ℕ → Read
+    Old it = symbols_from steps limit 0 literals distances it.0 it.1
+    by : Later → (symbol : ℕ × List ℕ) → are_bits symbol.1 ≡ true → (ends : Bool) → cond ends (some (before ++ out, symbol.1)) (on_some (symbol_step (length before + limit) 0 distances (before ++ out) symbol.0 symbol.1) New)
+      ≡ Moved before (cond ends (some (out, symbol.1)) (on_some (symbol_step limit 0 distances out symbol.0 symbol.1) Old))
+    by _ _ _ true = refl
+    by later symbol good false = ap (λ it. on_some it New) (symbol_step-moved limit before distances out symbol.0 symbol.1 far good)
+      ∙ on-after (symbol_step limit 0 distances out symbol.0 symbol.1) (λ it. some (before ++ it.0, it.1)) New
+      ∙ on-same (symbol_step limit 0 distances out symbol.0 symbol.1) (λ it. New (before ++ it.0, it.1)) (λ it. Moved before (Old it))
+          (λ it is. let (grows, good) = symbol_step-after limit distances out symbol.0 symbol.1 it good is in let more = grown-long out it.0 grows in later it.0 it.1 (omega (more, far)) good)
+      ∙ sym (on-after (symbol_step limit 0 distances out symbol.0 symbol.1) Old (λ it. some (before ++ it.0, it.1)))
+
+room-moved : (limit : ℕ) (before out : List ℕ) → length before + limit - length (before ++ out) ≡ limit - length out
+room-moved limit before out = let long = length-append before out in omega long
+
+coded-moved : (limit : ℕ) (before out : List ℕ) → 32768 ≤ length out → (codes : Option (Pair × List ℕ)) → ((it : Pair × List ℕ) → codes ≡ some it → are_bits it.1 ≡ true)
+  → coded_step (length before + limit) 0 (before ++ out) codes ≡ Moved before (coded_step limit 0 out codes)
+coded-moved limit before out far none _ = refl
+coded-moved limit before out far (some it) good = symbols-moved (length it.1) limit before it.0.0 it.0.1 out it.1 far (good it refl)
+
+part-moved : (before out : List ℕ) (it : Option (List ℕ × List ℕ)) → on_some it (λ it. some ((before ++ out) ++ it.0, all_bits it.1)) ≡ Moved before (on_some it (λ it. some (out ++ it.0, all_bits it.1)))
+part-moved before out none = refl
+part-moved before out (some it) = ap (λ made. some (made, all_bits it.1)) (joined before out it.0)
+
+block_step-moved : (limit : ℕ) (before out : List ℕ) (kind : ℕ) (bits : List ℕ) → 32768 ≤ length out → are_bits bits ≡ true
+  → block_step (length before + limit) 0 (before ++ out) kind bits ≡ Moved before (block_step limit 0 out kind bits)
+block_step-moved limit before out kind bits far good = by (eqb kind 0) (eqb kind 1) (eqb kind 2)
+  where
+    Sized : (free : ℕ) (out : List ℕ) → ℕ × List ℕ → ℕ × List ℕ → Read
+    Sized free out size turned = cond (eqb (size.0 + turned.0) 65535 && leb size.0 free) (on_some (taken size.0 turned.1) (λ it. some (out ++ it.0, all_bits it.1))) none
+    checked : (fine : Bool) (it : Option (List ℕ × List ℕ)) → cond fine (on_some it (λ it. some ((before ++ out) ++ it.0, all_bits it.1))) none ≡ Moved before (cond fine (on_some it (λ it. some (out ++ it.0, all_bits it.1))) none)
+    checked true it = part-moved before out it
+    checked false _ = refl
+    sized : (size turned : ℕ × List ℕ) → Sized (length before + limit - length (before ++ out)) (before ++ out) size turned ≡ Moved before (Sized (limit - length out) out size turned)
+    sized size turned = ap (λ free. Sized free (before ++ out) size turned) (room-moved limit before out) ∙ checked (eqb (size.0 + turned.0) 65535 && leb size.0 (limit - length out)) (taken size.0 turned.1)
+    second : (size : ℕ × List ℕ) (turned : Option (ℕ × List ℕ)) → on_some turned (Sized (length before + limit - length (before ++ out)) (before ++ out) size) ≡ Moved before (on_some turned (Sized (limit - length out) out size))
+    second _ none = refl
+    second size (some turned) = sized size turned
+    first : (size : Option (ℕ × List ℕ)) → on_some size (λ size. on_some (number_in 2 size.1) (Sized (length before + limit - length (before ++ out)) (before ++ out) size))
+      ≡ Moved before (on_some size (λ size. on_some (number_in 2 size.1) (Sized (limit - length out) out size)))
+    first none = refl
+    first (some size) = second size (number_in 2 size.1)
+    by : (a b c : Bool) → cond a (stored_step (length before + limit) (before ++ out) (bytes_left bits)) (cond b (coded_step (length before + limit) 0 (before ++ out) (on_some fixed_pair (λ pair. some (pair, bits)))) (cond c (coded_step (length before + limit) 0 (before ++ out) (dynamic_in bits)) none))
+      ≡ Moved before (cond a (stored_step limit out (bytes_left bits)) (cond b (coded_step limit 0 out (on_some fixed_pair (λ pair. some (pair, bits)))) (cond c (coded_step limit 0 out (dynamic_in bits)) none)))
+    by true _ _ = first (number_in 2 (bytes_left bits))
+    by false true _ = coded-moved limit before out far (on_some fixed_pair (λ pair. some (pair, bits))) (fixed-good bits good)
+    by false false true = coded-moved limit before out far (dynamic_in bits) (dynamic-good bits good)
+    by false false false = refl
+
+pub blocks-moved : (steps limit : ℕ) (before out bits : List ℕ) → 32768 ≤ length out → are_bits bits ≡ true → blocks_from steps (length before + limit) 0 (before ++ out) bits ≡ Moved before (blocks_from steps limit 0 out bits)
+blocks-moved zero _ _ _ _ _ _ = refl
+blocks-moved (suc steps) limit before out bits far good =
+  on-same (number_bits 1 bits) (λ last. on_some (number_bits 2 last.1) (NewKind last.0)) (λ last. Moved before (on_some (number_bits 2 last.1) (OldKind last.0))) (λ last one.
+      let a = suffix-bits bits last.1 good ((number-cut 1).3 bits last good one) in
+      on-same (number_bits 2 last.1) (NewKind last.0) (λ kind. Moved before (OldKind last.0 kind)) (λ kind two. let b = suffix-bits last.1 kind.1 a ((number-cut 2).3 last.1 kind a two) in third (blocks-moved steps limit before) last.0 kind b)
+        ∙ sym (on-after (number_bits 2 last.1) (OldKind last.0) (λ it. some (before ++ it.0, it.1))))
+    ∙ sym (on-after (number_bits 1 bits) (λ last. on_some (number_bits 2 last.1) (OldKind last.0)) (λ it. some (before ++ it.0, it.1)))
+  where
+    Later : Type 0
+    Later = (out bits : List ℕ) → 32768 ≤ length out → are_bits bits ≡ true → blocks_from steps (length before + limit) 0 (before ++ out) bits ≡ Moved before (blocks_from steps limit 0 out bits)
+    New : ℕ → List ℕ × List ℕ → Read
+    New = Finish steps (length before + limit) 0
+    Old : ℕ → List ℕ × List ℕ → Read
+    Old = Finish steps limit 0
+    NewKind : ℕ → ℕ × List ℕ → Read
+    NewKind last kind = on_some (block_step (length before + limit) 0 (before ++ out) kind.0 kind.1) (New last)
+    OldKind : ℕ → ℕ × List ℕ → Read
+    OldKind last kind = on_some (block_step limit 0 out kind.0 kind.1) (Old last)
+    ends : Later → (it : List ℕ × List ℕ) → 32768 ≤ length it.0 → are_bits it.1 ≡ true → (more : Bool) → cond more (blocks_from steps (length before + limit) 0 (before ++ it.0) it.1) (some (before ++ it.0, it.1)) ≡ Moved before (cond more (blocks_from steps limit 0 it.0 it.1) (some it))
+    ends later it far good true = later it.0 it.1 far good
+    ends _ _ _ _ false = refl
+    third : Later → (last : ℕ) (kind : ℕ × List ℕ) → are_bits kind.1 ≡ true → NewKind last kind ≡ Moved before (OldKind last kind)
+    third later last kind good = ap (λ it. on_some it (New last)) (block_step-moved limit before out kind.0 kind.1 far good)
+      ∙ on-after (block_step limit 0 out kind.0 kind.1) (λ it. some (before ++ it.0, it.1)) (New last)
+      ∙ on-same (block_step limit 0 out kind.0 kind.1) (λ it. New last (before ++ it.0, it.1)) (λ it. Moved before (Old last it))
+          (λ it is. let (grows, good) = block_step-after limit out kind.0 kind.1 it good is in let more = grown-long out it.0 grows in ends later it (omega (more, far)) good (eqb last 0))
+      ∙ sym (on-after (block_step limit 0 out kind.0 kind.1) (Old last) (λ it. some (before ++ it.0, it.1)))
+
+pub coming-moved : (limit : ℕ) (before : List ℕ) (phase : flow-Phase) (out bits : List ℕ) → 32768 ≤ length out → are_bits bits ≡ true
+  → coming (length before + limit) phase (before ++ out) bits ≡ Moved before (coming limit phase out bits)
+coming-moved limit before flow-Phase.Between out bits far good = blocks-moved (length bits) limit before out bits far good
+coming-moved _ _ flow-Phase.Over _ _ _ _ = refl
+coming-moved _ _ flow-Phase.Broken _ _ _ _ = refl
+coming-moved limit before (flow-Phase.Inside last step) out bits far good = by (step_now step)
+  where
+    on : (last : Bool) (it : List ℕ × List ℕ) → 32768 ≤ length it.0 → are_bits it.1 ≡ true → go_on (length before + limit) last (before ++ it.0, it.1) ≡ Moved before (go_on limit last it)
+    on true _ _ _ = refl
+    on false it far good = blocks-moved (length it.1) limit before it.0 it.1 far good
+    parts : (part : Option (List ℕ × List ℕ)) → on_some part (λ it. go_on (length before + limit) last ((before ++ out) ++ it.0, all_bits it.1)) ≡ Moved before (on_some part (λ it. go_on limit last (out ++ it.0, all_bits it.1)))
+    parts none = refl
+    parts (some it) = ap (λ made. go_on (length before + limit) last (made, all_bits it.1)) (joined before out it.0)
+      ∙ on last (out ++ it.0, all_bits it.1) (let more = length-append out it.0 in omega (more, far)) (are-all it.1)
+    by : (body : Body) → inside (length before + limit) last body (before ++ out) bits ≡ Moved before (inside limit last body out bits)
+    by (inl count) = ap (λ free. on_some (cond (leb count free) (taken count (bytes_left bits)) none) (λ it. go_on (length before + limit) last ((before ++ out) ++ it.0, all_bits it.1))) (room-moved limit before out)
+      ∙ parts (cond (leb count (limit - length out)) (taken count (bytes_left bits)) none)
+    by (inr pair) = ap (λ it. on_some it (go_on (length before + limit) last)) (symbols-moved (length bits) limit before pair.0 pair.1 out bits far good)
+      ∙ on-after (symbols_from (length bits) limit 0 pair.0 pair.1 out bits) (λ it. some (before ++ it.0, it.1)) (go_on (length before + limit) last)
+      ∙ on-same (symbols_from (length bits) limit 0 pair.0 pair.1 out bits) (λ it. go_on (length before + limit) last (before ++ it.0, it.1)) (λ it. Moved before (go_on limit last it))
+          (λ it is. let (grows, good) = symbols-after (length bits) limit pair.0 pair.1 out bits it good is in let more = grown-long out it.0 grows in on last it (omega (more, far)) good)
+      ∙ sym (on-after (symbols_from (length bits) limit 0 pair.0 pair.1 out bits) (go_on limit last) (λ it. some (before ++ it.0, it.1)))
