@@ -1,0 +1,115 @@
+-- A frame that comes in pieces.
+mod Pieces where
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
+from Rattle.compression_zstd.specs.Blocks use Past, fresh, number_in, past_now, taken
+from Rattle.compression_zstd.specs.Checksum use hash_end, xxh64
+from Rattle.compression_zstd.specs.Frames use chunks_in, id_long, one_frame, size_long
+from Rattle.compression_zstd.specs.Reading use on_some
+from Rattle.compression_zstd.types use checksum-Hash, pieces-Reader, pieces-Stage, pieces-Step, sequences-History
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The content and what follows the frame.
+abbrev pub Read : Type 0
+Read = Option (List ℕ × List ℕ)
+
+-- One frame. One to skip has no content.
+abbrev pub frame_step : List ℕ → (limit window : ℕ) → Read
+frame_step text limit window = on_some (one_frame text limit window) (λ it. some (it.0, it.2))
+
+abbrev pub header_long : (flags : ℕ) → ℕ
+header_long flags = 1 + cond (eqb (flags / 32 % 2) 1) 0 1 + id_long (flags % 4) + size_long (flags / 64) (eqb (flags / 32 % 2) 1)
+
+abbrev pub chunk_whole : List ℕ → (window : ℕ) → Bool
+chunk_whole text window = elim (number_in 3 text) [
+    none ↦ false
+  | some head ↦ ltb (min window 131072) (head.0 / 8) || leb (cond (eqb (head.0 / 2 % 4) 1) 1 (head.0 / 8)) (length text - 3)
+  ]
+
+abbrev pub Before : List ℕ → List ℕ × List ℕ → Read
+Before added it = some (added ++ it.0, it.1)
+
+-- What follows the last block, after `out` with new content from `from` on.
+abbrev pub sum_in : checksum-Hash → (from : ℕ) → (sized summed : Bool) → (end : ℕ) → (out text : List ℕ) → Read
+sum_in hash from sized summed end out text = cond (sized && cond (eqb (length out) end) false true) none
+  (cond summed (on_some (number_in 4 text) (λ sum. cond (eqb sum.0 (hash_end hash (drop from out) % 2 ^ 32)) (some (drop from out, sum.1)) none)) (some (drop from out, text)))
+
+-- The blocks to come after `out`, and what follows them.
+abbrev pub blocks_in : checksum-Hash → Past → (window : ℕ) → (sized summed : Bool) → (end : ℕ) → (out text : List ℕ) → Read
+blocks_in hash past window sized summed end out text =
+  on_some (chunks_in (length text) text past out 0 window end) (λ it. sum_in hash (length out) sized summed end it.0 it.1)
+
+abbrev pub stage_come : pieces-Stage → pieces-Reader → (text : List ℕ) → Read
+stage_come pieces-Stage.Head it text = frame_step text it.end it.window
+stage_come (pieces-Stage.Skip size) it text = on_some (taken size text) (λ it. some ([], it.1))
+stage_come pieces-Stage.Blocks it text = on_some (blocks_in it.hash (past_now it.history) it.window it.sized it.summed it.end it.out text) (Before (drop it.sent it.out))
+stage_come pieces-Stage.Trailer it text = on_some (sum_in it.hash (length it.out) it.sized it.summed it.end it.out text) (Before (drop it.sent it.out))
+stage_come pieces-Stage.Over it text = some ([], text)
+stage_come pieces-Stage.Broken it text = none
+
+-- What the reader gives from now on if this input still comes.
+abbrev pub zstd_to_come : pieces-Reader → (more : List ℕ) → Read
+zstd_to_come it more = stage_come it.stage it (drop it.at it.held ++ more)
+
+abbrev pub zstd_rest : pieces-Reader → List ℕ
+zstd_rest it = drop it.at it.held
+
+-- Nothing of the frame has come before its header.
+abbrev pub Unused : pieces-Stage → sequences-History → (out : List ℕ) → checksum-Hash → Type 0
+Unused stage history out hash = stage ≡ pieces-Stage.Head → (out ≡ []) × (past_now history ≡ fresh) × ((more : List ℕ) → hash_end hash more ≡ xxh64 more)
+
+-- ---- One step
+
+abbrev pub In_head : pieces-Reader → Type 0
+In_head it = it.stage ≡ pieces-Stage.Head
+
+abbrev pub In_skip : pieces-Reader → (size : ℕ) → Type 0
+In_skip it size = it.stage ≡ pieces-Stage.Skip size
+
+abbrev pub In_blocks : pieces-Reader → Type 0
+In_blocks it = it.stage ≡ pieces-Stage.Blocks
+
+abbrev pub In_trailer : pieces-Reader → Type 0
+In_trailer it = it.stage ≡ pieces-Stage.Trailer
+
+abbrev pub Went_on : pieces-Step → Type 0
+Went_on it = it ≡ pieces-Step.On
+
+abbrev pub Same : (old new : pieces-Reader) → Type 0
+Same old new = (more : List ℕ) → zstd_to_come old more ≡ zstd_to_come new more
+
+abbrev pub Tells : pieces-Step → (new : pieces-Reader) → Type 0
+Tells pieces-Step.On new = new ≡ new
+Tells pieces-Step.Input new = zstd_to_come new [] ≡ none
+Tells pieces-Step.Output new = ⊥
+Tells pieces-Step.Done new = (more : List ℕ) → zstd_to_come new more ≡ some ([], zstd_rest new ++ more)
+Tells pieces-Step.Failed new = (more : List ℕ) → zstd_to_come new more ≡ none
+
+abbrev pub Tells_room : pieces-Step → (new : pieces-Reader) → (added room : ℕ) → Type 0
+Tells_room pieces-Step.Output new added room = added ≡ room
+Tells_room it new _ _ = Tells it new
+
+abbrev pub Gives : (old new : pieces-Reader) → (before after : List ℕ) → (room : ℕ) → Type 0
+Gives old new before after room = (added : List ℕ) × (after ≡ before ++ added) × (length added ≤ room)
+  × ((more : List ℕ) → zstd_to_come old more ≡ on_some (zstd_to_come new more) (Before added))
+
+abbrev pub stage_weight : pieces-Stage → ℕ
+stage_weight pieces-Stage.Head = 4
+stage_weight (pieces-Stage.Skip _) = 2
+stage_weight pieces-Stage.Blocks = 4
+stage_weight pieces-Stage.Trailer = 2
+stage_weight pieces-Stage.Over = 0
+stage_weight pieces-Stage.Broken = 0
+
+-- This gets smaller with every step.
+abbrev pub ahead_now : pieces-Reader → ℕ
+ahead_now it = 2 * (length it.held - it.at) + stage_weight it.stage + cond (eqb it.sent (length it.out)) 0 1
+
+-- What always holds for a reader.
+abbrev pub Sound : pieces-Reader → Type 0
+Sound it = (it.at ≤ length it.held) × (it.sent ≤ length it.out) × (length it.out ≤ it.end) × Unused it.stage it.history it.out it.hash

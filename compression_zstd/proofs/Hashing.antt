@@ -1,0 +1,142 @@
+from RattleGenerated.Prelude use ThisTarget
+-- The checksum of bytes that come in pieces.
+mod Hashing {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_zstd.crate.needs as needs
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.compression_zstd.crate.proofs.Checksum {𝓁} use rounds-end, rounds-more
+from Rattle.compression_zstd.crate.proofs.Listing use joined, long-drop, no-more, take-all
+from Rattle.compression_zstd.specs use Lanes, avalanche, ended_with, hash_end, joined_lanes, lanes_next, lanes_now, long_at, mix, p5, plus_64, rounds, tail
+from Rattle.compression_zstd.types use checksum-Hash
+from native.Bool use eqb, ltb
+from native.List use drop, length, length-append, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub take-start : (n : ℕ) (a b : List ℕ) → n ≤ length a → take n (a ++ b) ≡ take n a
+take-start zero _ _ _ = refl
+take-start (suc _) [] _ less = absurd (omega less)
+take-start (suc n) (it ∷ a) b less = ap (λ rest. it ∷ rest) (take-start n a b (omega less))
+
+pub drop-start : (n : ℕ) (a b : List ℕ) → n ≤ length a → drop n (a ++ b) ≡ drop n a ++ b
+drop-start zero _ _ _ = refl
+drop-start (suc _) [] _ less = absurd (omega less)
+drop-start (suc n) (_ ∷ a) b less = drop-start n a b (omega less)
+
+pub drop-all : (n : ℕ) (a : List ℕ) → length a ≤ n → drop n a ≡ []
+drop-all zero [] _ = refl
+drop-all zero (_ ∷ _) none-left = absurd (omega none-left)
+drop-all (suc _) [] _ = refl
+drop-all (suc n) (_ ∷ a) all = drop-all n a (omega all)
+
+-- More steps than are needed change nothing.
+rounds-same : (most steps other : ℕ) (it : Lanes) (bytes : List ℕ) → length bytes ≤ most → length bytes ≤ steps → length bytes ≤ other → rounds steps it bytes ≡ rounds other it bytes
+rounds-same zero steps other it bytes small _ _ = rounds-end steps it bytes (omega small) ∙ sym (rounds-end other it bytes (omega small))
+rounds-same (suc most) steps other it bytes small one two = by (rounds-same most) (ltb (length bytes) 32) refl
+  where
+    by : ((steps other : ℕ) (it : Lanes) (bytes : List ℕ) → length bytes ≤ most → length bytes ≤ steps → length bytes ≤ other → rounds steps it bytes ≡ rounds other it bytes)
+      → (short : Bool) → ltb (length bytes) 32 ≡ short → rounds steps it bytes ≡ rounds other it bytes
+    by _ true is = (let less : length bytes < 32 = grind only is in rounds-end steps it bytes less ∙ sym (rounds-end other it bytes less))
+    by later false is =
+      let long : 32 ≤ length bytes = grind only is in let fewer = long-drop bytes 32 in
+      let (a, a-short, a-is) = rounds-more steps it bytes one long in let (b, b-short, b-is) = rounds-more other it bytes two long in
+      a-is ∙ later a b (lanes_next it bytes) (drop 32 bytes) (omega (fewer, small, long)) a-short b-short ∙ sym b-is
+
+abbrev Ended : (size : ℕ) → ℕ × List ℕ → ℕ
+Ended size start = avalanche (tail (length start.1) (plus_64 start.0 size) start.1)
+
+-- A round of the bytes to come.
+ended-round : (long : Bool) (it : Lanes) (size : ℕ) (bytes : List ℕ) → 32 ≤ length bytes → ended_with long it size bytes ≡ ended_with true (lanes_next it bytes) size (drop 32 bytes)
+ended-round long it size bytes enough =
+  ap (Ended size) (always long)
+    ∙ (let (a, a-short, a-is) = rounds-more (length bytes) it bytes omega enough in
+        ap (Ended size) (a-is ∙ rounds-same a a (length (drop 32 bytes)) (lanes_next it bytes) (drop 32 bytes) a-short a-short omega))
+  where
+    always : (long : Bool) → cond long (rounds (length bytes) it bytes) (cond (ltb (length bytes) 32) (p5, bytes) (rounds (length bytes) it bytes)) ≡ rounds (length bytes) it bytes
+    always true = refl
+    always false = ap (λ short. cond short (p5, bytes) (rounds (length bytes) it bytes)) (let is : ltb (length bytes) 32 ≡ false = grind only enough in is)
+
+-- Only the size modulo 2 ^ 64 counts.
+ended-size : (long : Bool) (it : Lanes) (size other : ℕ) (bytes : List ℕ) → size % 2 ^ 64 ≡ other % 2 ^ 64 → ended_with long it size bytes ≡ ended_with long it other bytes
+ended-size long it size other bytes same =
+  let start : ℕ × List ℕ = cond long (rounds (length bytes) it bytes) (cond (ltb (length bytes) 32) (p5, bytes) (rounds (length bytes) it bytes)) in
+  ap (λ n. avalanche (tail (length start.1) n start.1)) (let it : (start.0 + size) % 2 ^ 64 ≡ (start.0 + other) % 2 ^ 64 = omega same in it)
+
+long-more : (bytes more : List ℕ) (place : ℕ) → place + 8 ≤ length bytes → long_at (bytes ++ more) place ≡ long_at bytes place
+long-more bytes more place inside =
+  ap of_little_endian (ap (take 8) (drop-start place bytes more (omega inside)) ∙ take-start 8 (drop place bytes) more (let it = long-drop bytes place in omega (it, inside)))
+
+next-more : (it : Lanes) (bytes more : List ℕ) → 32 ≤ length bytes → lanes_next it (bytes ++ more) ≡ lanes_next it bytes
+next-more (a, b, c, d) bytes more enough = λ i. lanes_next' (long-more bytes more 0 (omega enough) i) (long-more bytes more 8 (omega enough) i) (long-more bytes more 16 (omega enough) i) (long-more bytes more 24 (omega enough) i)
+  where
+    lanes_next' : (w x y z : ℕ) → Lanes
+    lanes_next' w x y z = (mix a w, mix b x, mix c y, mix d z)
+
+-- The same for bytes with more after them.
+round-more : (long : Bool) (it : Lanes) (size : ℕ) (bytes more : List ℕ) → 32 ≤ length bytes
+  → ended_with long it size (bytes ++ more) ≡ ended_with true (lanes_next it bytes) size (drop 32 bytes ++ more)
+round-more long it size bytes more enough =
+  ended-round long it size (bytes ++ more) (let both = length-append bytes more in omega (both, enough))
+    ∙ (λ i. ended_with true (next-more it bytes more enough i) size (drop-start 32 bytes more enough i))
+
+pub checksum-impl-Hash-add-returns-then-len-missing : needs.checksum-impl-Hash-add-returns-then-len-missing-goal {𝓁}
+checksum-impl-Hash-add-returns-then-len-missing known more =
+  let old = known.args.self.old in let new = known.args.self.new in let bytes = known.args.bytes.now in
+  let held : new.held ≡ old.held ++ bytes = grind (auto, with_exact_clones) in
+  let size : new.size ≡ (old.size + length bytes) % 2 ^ 64 = grind auto in
+  let long : new.long ≡ old.long = grind auto in let lanes : lanes_now new ≡ lanes_now old = grind auto in
+  let both = length-append bytes more in
+  (λ i. ended_with (sym long i) (sym lanes i) (old.size + length (bytes ++ more)) ((sym (joined old.held bytes more) ∙ ap (λ it. it ++ more) (sym held)) i))
+    ∙ ended-size new.long (lanes_now new) (old.size + length (bytes ++ more)) (new.size + length more) (new.held ++ more) (omega (size, both))
+
+pub checksum-impl-Hash-add-loop-rest-init : needs.checksum-impl-Hash-add-loop-rest-init-goal {𝓁}
+checksum-impl-Hash-add-loop-rest-init known = (known.round.ensures.same.0, λ more.
+  let old = known.args.self.old in let now = known.borrow-round.new in let bytes = known.args.bytes.now in let missing = known.missing.result in let first = known.borrow-extend_from_slice-2.new in
+  let first-is : first ≡ old.held ++ take missing bytes = grind (auto, with_exact_clones) in
+  let rest-is : known.index-rest.result.now ≡ drop missing bytes = grind auto in
+  let enough : length first ≡ 32 = grind auto in
+  let size : now.size ≡ (old.size + length bytes) % 2 ^ 64 = grind auto in
+  let lanes : lanes_now now ≡ lanes_next (lanes_now old) first = grind auto in
+  let both = length-append bytes more in
+  let text : old.held ++ (bytes ++ more) ≡ first ++ (drop missing bytes ++ more) =
+        ap (λ it. old.held ++ (it ++ more)) (sym (take-all bytes missing)) ∙ ap (λ it. old.held ++ it) (joined (take missing bytes) (drop missing bytes) more) ∙ sym (joined old.held (take missing bytes) (drop missing bytes ++ more))
+          ∙ ap (λ it. it ++ (drop missing bytes ++ more)) (sym first-is) in
+  let none : drop 32 first ≡ [] = drop-all 32 first (omega enough) in
+  ap (ended_with old.long (lanes_now old) (old.size + length (bytes ++ more))) text
+    ∙ round-more old.long (lanes_now old) (old.size + length (bytes ++ more)) first (drop missing bytes ++ more) (omega enough)
+    ∙ ended-size true (lanes_next (lanes_now old) first) (old.size + length (bytes ++ more)) (now.size + length more) (drop 32 first ++ (drop missing bytes ++ more)) (omega (size, both))
+    ∙ (λ i. ended_with true (sym lanes i) (now.size + length more) (none i ++ (sym rest-is i ++ more))))
+
+pub checksum-impl-Hash-add-loop-rest-preserved : needs.checksum-impl-Hash-add-loop-rest-preserved-goal {𝓁}
+checksum-impl-Hash-add-loop-rest-preserved known = (known.round-2.ensures.same.0, λ more.
+  let now = known.loop-rest.self in let next = known.borrow-round-2.new in let rest = known.loop-rest.rest.now in
+  let enough : 32 ≤ length rest = grind auto in
+  let rest-is : known.index-rest-2.result.now ≡ drop 32 rest = grind auto in let size : next.size ≡ now.size = grind auto in
+  let lanes : lanes_now next ≡ lanes_next (lanes_now now) rest = grind auto in
+  known.loop-rest.invariant.1 more ∙ round-more true (lanes_now now) (now.size + length more) rest more enough
+    ∙ (λ i. ended_with true (sym lanes i) (sym size i + length more) (sym rest-is i ++ more)))
+
+pub checksum-impl-Hash-add-returns : needs.checksum-impl-Hash-add-returns-goal {𝓁}
+checksum-impl-Hash-add-returns known more =
+  let now = known.loop-rest.self in let new = known.args.self.new in
+  let held : new.held ≡ known.loop-rest.rest.now = grind (auto, with_exact_clones) in let long : new.long ≡ true = grind (auto, known.loop-rest.invariant.0) in
+  let size : new.size ≡ now.size = grind auto in let lanes : lanes_now new ≡ lanes_now now = grind auto in
+  known.loop-rest.invariant.1 more ∙ (λ i. ended_with (sym long i) (sym lanes i) (sym size i + length more) (sym held i ++ more))
+
+pub checksum-impl-Hash-end-returns : needs.checksum-impl-Hash-end-returns-goal {𝓁}
+checksum-impl-Hash-end-returns known =
+  let it = known.args.self.now in let few : length it.held < 32 = grind auto in
+  let start : ℕ × List ℕ = cond it.long (rounds (length it.held) (lanes_now it) it.held) (cond (ltb (length it.held) 32) (p5, it.held) (rounds (length it.held) (lanes_now it) it.held)) in
+  let sum : (known.if-long.sum, it.held) ≡ start = elim known.if-long.branch [
+      inl way ↦ (λ i. ((way.sum-is ∙ way.joined_lanes-sum.ensures.value) i, it.held)) ∙ sym (rounds-end (length it.held) (lanes_now it) it.held few)
+        ∙ ap (λ long. cond long (rounds (length it.held) (lanes_now it) it.held) (cond (ltb (length it.held) 32) (p5, it.held) (rounds (length it.held) (lanes_now it) it.held))) (sym way.if-long.is)
+    | inr way ↦ (λ i. (way.sum-is i, it.held)) ∙ ap (λ short. cond short (p5, it.held) (rounds (length it.held) (lanes_now it) it.held)) (let is : true ≡ ltb (length it.held) 32 = grind only few in is)
+        ∙ ap (λ long. cond long (rounds (length it.held) (lanes_now it) it.held) (cond (ltb (length it.held) 32) (p5, it.held) (rounds (length it.held) (lanes_now it) it.held))) (sym way.if-long.is)
+    ] in
+  let tail-is = known.tail.ensures.value in
+  ap (λ n. n % 2 ^ 32) (known.avalanche.ensures.value ∙ ap avalanche (tail-is ∙ (let bytes : known.deref.result.now ≡ it.held = grind auto in λ i. tail (length (bytes i)) (known.wrapping_add.ensures.value i) (bytes i))) ∙ ap (Ended it.size) sum
+    ∙ (λ i. ended_with it.long (lanes_now it) (let more : it.size ≡ it.size + 0 = omega in more i) (sym (no-more it.held) i)))

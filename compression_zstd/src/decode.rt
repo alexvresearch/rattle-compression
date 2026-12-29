@@ -9,7 +9,7 @@ ghost { from native.List use length };
 ghost { from std.List use [] };
 ghost { from std.Path use ◌≡◌ };
 
-const MAX_WINDOW: usize = 512 * 1024 * 1024;
+pub(crate) const MAX_WINDOW: usize = 512 * 1024 * 1024;
 
 #[derive(Drop)]
 pub(crate) struct Cursor<'a> {
@@ -51,11 +51,11 @@ impl<'a> Cursor<'a> {
 
 /// What a frame's header says.
 #[derive(Drop)]
-struct Header {
-    window: usize,
-    sized: bool,
-    end: usize,
-    summed: bool,
+pub(crate) struct Header {
+    pub(crate) window: usize,
+    pub(crate) sized: bool,
+    pub(crate) end: usize,
+    pub(crate) summed: bool,
 }
 
 /// The window's size, for a frame that is more than one segment.
@@ -71,7 +71,7 @@ fn window(source: &mut Cursor<'_>, single: bool) -> Option<usize>
 }
 
 /// How many bytes hold the size of the content.
-fn size_long(form: usize, single: bool) -> usize
+pub(crate) fn size_long(form: usize, single: bool) -> usize
     ensures { result ≡ specs.size_long form single }
     ensures few { result ≤ 8 }
 {
@@ -79,7 +79,7 @@ fn size_long(form: usize, single: bool) -> usize
     if form == 1 { 2 } else if form == 2 { 4 } else { 8 }
 }
 
-fn id_long(form: usize) -> usize
+pub(crate) fn id_long(form: usize) -> usize
     requires form { form ≤ 3 }
     ensures { result ≡ specs.id_long form }
     ensures few { result ≤ 4 }
@@ -87,7 +87,7 @@ fn id_long(form: usize) -> usize
     if form == 3 { 4 } else { form }
 }
 
-fn header(source: &mut Cursor<'_>, start: usize, expected: usize) -> Option<Header>
+pub(crate) fn header(source: &mut Cursor<'_>, start: usize, expected: usize) -> Option<Header>
     requires room { start ≤ expected }
     ensures inside { (it : _) → result ≡ Some it → (start ≤ it.end) × (it.end ≤ expected) }
     ensures shorter { length source.new.rest.now ≤ length source.old.rest.now }
@@ -112,7 +112,7 @@ fn header(source: &mut Cursor<'_>, start: usize, expected: usize) -> Option<Head
 }
 
 /// Decode one block. Also return whether it is the last one.
-fn block(source: &mut Cursor<'_>, history: &mut History, out: &mut Vec<u8>, start: usize, window: usize, end: usize) -> Option<bool>
+pub(crate) fn block(source: &mut Cursor<'_>, history: &mut History, out: &mut Vec<u8>, start: usize, window: usize, end: usize) -> Option<bool>
     requires started { start ≤ length out.old }
     requires room { length out.old ≤ end }
     ensures grown { (it : _) → result ≡ Some it → (start ≤ length out.new) × (length out.new ≤ end) }

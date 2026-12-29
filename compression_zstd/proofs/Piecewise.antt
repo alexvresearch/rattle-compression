@@ -1,0 +1,452 @@
+from RattleGenerated.Prelude use ThisTarget
+-- The reader in pieces.
+mod Piecewise {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_zstd.crate.needs as needs
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.compression_codecs.specs.Sealed use Reads, Reports
+from Rattle.compression_codecs.types use flow-Progress
+from Rattle.compression_zstd.crate.proofs.Chunks {𝓁} use later, number-rest
+from Rattle.compression_zstd.crate.proofs.Hashing {𝓁} use drop-all, drop-start
+from Rattle.compression_zstd.crate.proofs.Listing use cut, got, got-drop, joined, long-drop, long-take, no-more, take-all
+from Rattle.compression_zstd.crate.proofs.Sliding {𝓁} use chunk-grows, grown-long
+from Rattle.compression_zstd.crate.proofs.Stepping {𝓁} use Ends, Onto, Opened, Plain, Shown, Skipped, before-both, before-none, blocks-bad, blocks-on, blocks-short, blocks-slid, chunk-ends, ends-drop, ends-on, ends-place, frame-opened, frame-part, frame-skip, header-ends, number-ends, open-blocks, skip-end, skip-part
+from Rattle.compression_zstd.specs use Before, Chunk, Gives, Header, Past, Read, Same, Tells, Tells_room, Unused, blocks_in, chunk_in, chunk_whole, frame_step, hash_end, header_in, header_long, number_in, on_some, past_now, payload_in, stage_come, sum_in, taken, zstd_rest, zstd_to_come
+from Rattle.compression_zstd.types use checksum-Hash, pieces-Reader, pieces-Stage, pieces-Step
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, length-append, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What is to come, once the stage is known.
+come : (it : pieces-Reader) (stage : pieces-Stage) → it.stage ≡ stage → (more : List ℕ) → zstd_to_come it more ≡ stage_come stage it (drop it.at it.held ++ more)
+come it _ is more = ap (λ stage. stage_come stage it (drop it.at it.held ++ more)) is
+
+abbrev In : pieces-Reader → List ℕ → Read
+In it text = on_some (blocks_in it.hash (past_now it.history) it.window it.sized it.summed it.end it.out text) (Before (drop it.sent it.out))
+
+all-out : (n : ℕ) (out : List ℕ) → n ≡ length out → drop n out ≡ []
+all-out n out is = drop-all n out (omega is)
+
+-- ---- The header
+
+first-of : (text rest : List ℕ) (magic flags : ℕ) → number_in 4 text ≡ some (magic, rest) → get_elem? text 4 ≡ some flags → get_or rest 0 0 ≡ flags
+first-of text rest magic flags is here = (let (_, rest-is) = number-rest 4 text (magic, rest) is in ap (λ it. get_or it 0 0) rest-is ∙ got-drop text 4 0 ∙ got text 4 here)
+
+abbrev Found : {A : Type 0} → Option A → List ℕ → Option (A × List ℕ)
+Found it rest = elim it as (λ _. Option (_ × List ℕ)) [ none ↦ none | some it ↦ some (it, rest) ]
+
+abbrev Said : pieces-Step → pieces-Reader → Type 0
+Said = Tells
+
+pub pieces-impl-Reader-head-returns-then-len-header_long-clause-tells : needs.pieces-impl-Reader-head-returns-then-len-header_long-clause-tells-goal {𝓁}
+pieces-impl-Reader-head-returns-then-len-header_long-clause-tells known =
+  let old = known.args.self.old in let new = known.args.self.new in let text = drop old.at old.held in let rest = known.borrow-number.new.rest.now in
+  let text-is : known.index-text.result.now ≡ text = grind auto in
+  let tag-is : number_in 4 text ≡ some (4247762216, rest) = ap (number_in 4) (sym text-is) ∙ known.number-tag.ensures.exact ∙ ap (λ it. Found it rest) (known.in-Some.is ∙ ap some known.if-tag-eq4247762216.is) in
+  let (fits, rest-is) = number-rest 4 text (4247762216, rest) tag-is in let long = long-drop text 4 in
+  let len : known.len.result ≡ length text = grind (auto, text-is) in
+  let short : (length rest < 1) ⊎ (length rest < header_long (get_or rest 0 0)) = elim known.after-if-len-lt5-then-tag-eq4247762216.branch [
+      inl way ↦ inl (omega (way.if-len-lt5.is, len, ap length rest-is, long))
+    | inr way ↦
+        let flags-is = first-of text rest 4247762216 way.element-text.value tag-is (subst (λ it. get_elem? it 4 ≡ some way.element-text.value) text-is way.element-text.is) in
+        let len' : way.len-else-len-lt5.result ≡ length text = grind (auto, text-is) in
+        inr (subst (λ n. length rest < n) (way.header_long.ensures.value ∙ ap header_long (sym flags-is)) (omega (way.if-len-header_long.is, len', ap length rest-is, long)))
+    ] in
+  let same : new ≡ old = grind auto in
+  ap (λ it. zstd_to_come it []) same ∙ come old pieces-Stage.Head known.requires [] ∙ frame-part text old.end old.window rest tag-is short
+
+pub pieces-impl-Reader-head-returns-else-header-clause-same : needs.pieces-impl-Reader-head-returns-else-header-clause-same-goal {𝓁}
+pieces-impl-Reader-head-returns-else-header-clause-same known more =
+  let old = known.args.self.old in let new = known.args.self.new in let text = drop old.at old.held in let rest = known.borrow-number.new.rest.now in
+  let text-is : known.index-text.result.now ≡ text = grind auto in
+  let tag-is : number_in 4 text ≡ some (4247762216, rest) = ap (number_in 4) (sym text-is) ∙ known.number-tag.ensures.exact ∙ ap (λ it. Found it rest) (known.in-Some.is ∙ ap some known.if-tag-eq4247762216.is) in
+  let (fits, rest-is) = number-rest 4 text (4247762216, rest) tag-is in let long = long-drop text 4 in
+  let len : known.len.result ≡ length text = grind (auto, text-is) in let len' : known.len-else-len-lt5.result ≡ length text = grind (auto, text-is) in
+  let flags-is = first-of text rest 4247762216 known.element-text.value tag-is (subst (λ it. get_elem? it 4 ≡ some known.element-text.value) text-is known.element-text.is) in
+  let enough : header_long (get_or rest 0 0) ≤ length rest = subst (λ n. n ≤ length rest) (known.header_long.ensures.value ∙ ap header_long (sym flags-is)) (omega (known.if-len-header_long.is, len', ap length rest-is, long)) in
+  let bad : header_in rest 0 old.end ≡ none = known.header-head.ensures.exact ∙ grind (auto, known.in-None-header.is) in
+  come old pieces-Stage.Head known.requires more ∙ frame-opened text more old.end old.window rest tag-is (omega (known.if-len-lt5.is, len, ap length rest-is, long)) enough
+    ∙ ap (λ it. on_some it (Opened old.window more)) bad ∙ sym (come new pieces-Stage.Broken (grind auto) more)
+
+pub pieces-impl-Reader-head-returns-then-window-min-clause-same : needs.pieces-impl-Reader-head-returns-then-window-min-clause-same-goal {𝓁}
+pieces-impl-Reader-head-returns-then-window-min-clause-same known more =
+  let old = known.args.self.old in let new = known.args.self.new in let text = drop old.at old.held in let rest = known.borrow-number.new.rest.now in
+  let head = known.in-Some-header.field-0 in let after = known.borrow-header.new.rest.now in
+  let text-is : known.index-text.result.now ≡ text = grind auto in
+  let tag-is : number_in 4 text ≡ some (4247762216, rest) = ap (number_in 4) (sym text-is) ∙ known.number-tag.ensures.exact ∙ ap (λ it. Found it rest) (known.in-Some.is ∙ ap some known.if-tag-eq4247762216.is) in
+  let (fits, rest-is) = number-rest 4 text (4247762216, rest) tag-is in let long = long-drop text 4 in
+  let len : known.len.result ≡ length text = grind (auto, text-is) in let len' : known.len-else-len-lt5.result ≡ length text = grind (auto, text-is) in
+  let flags-is = first-of text rest 4247762216 known.element-text.value tag-is (subst (λ it. get_elem? it 4 ≡ some known.element-text.value) text-is known.element-text.is) in
+  let enough : header_long (get_or rest 0 0) ≤ length rest = subst (λ n. n ≤ length rest) (known.header_long.ensures.value ∙ ap header_long (sym flags-is)) (omega (known.if-len-header_long.is, len', ap length rest-is, long)) in
+  let good : header_in rest 0 old.end ≡ some ((head.window, head.sized, head.end, head.summed), after) = known.header-head.ensures.exact ∙ grind (auto, known.in-Some-header.is) in
+  let wide : ltb (min old.window 536870912) head.window ≡ true = grind (auto, known.min.ensures.value, known.if-window-min.is) in
+  come old pieces-Stage.Head known.requires more ∙ frame-opened text more old.end old.window rest tag-is (omega (known.if-len-lt5.is, len, ap length rest-is, long)) enough
+    ∙ ap (λ it. on_some it (Opened old.window more)) good
+    ∙ ap (λ bad. on_some (cond bad none (on_some (payload_in (after ++ more) [] (head.window, head.sized, head.end, head.summed)) Plain)) Shown) wide ∙ sym (come new pieces-Stage.Broken (grind auto) more)
+
+pub pieces-impl-Reader-head-returns-then-tag-eq4247762216-clause-same : needs.pieces-impl-Reader-head-returns-then-tag-eq4247762216-clause-same-goal {𝓁}
+pieces-impl-Reader-head-returns-then-tag-eq4247762216-clause-same known more =
+  let old = known.args.self.old in let new = known.args.self.new in let text = drop old.at old.held in let rest = known.borrow-number.new.rest.now in
+  let head = known.in-Some-header.field-0 in let after = known.borrow-header.new.rest.now in let H : Header = (head.window, head.sized, head.end, head.summed) in
+  let text-is : known.index-text.result.now ≡ text = grind auto in
+  let tag-is : number_in 4 text ≡ some (4247762216, rest) = ap (number_in 4) (sym text-is) ∙ known.number-tag.ensures.exact ∙ ap (λ it. Found it rest) (known.in-Some.is ∙ ap some known.if-tag-eq4247762216.is) in
+  let (fits, rest-is) = number-rest 4 text (4247762216, rest) tag-is in let long = long-drop text 4 in
+  let len : known.len.result ≡ length text = grind (auto, text-is) in let len' : known.len-else-len-lt5.result ≡ length text = grind (auto, text-is) in
+  let flags-is = first-of text rest 4247762216 known.element-text.value tag-is (subst (λ it. get_elem? it 4 ≡ some known.element-text.value) text-is known.element-text.is) in
+  let enough : header_long (get_or rest 0 0) ≤ length rest = subst (λ n. n ≤ length rest) (known.header_long.ensures.value ∙ ap header_long (sym flags-is)) (omega (known.if-len-header_long.is, len', ap length rest-is, long)) in
+  let good : header_in rest 0 old.end ≡ some (H, after) = known.header-head.ensures.exact ∙ grind (auto, known.in-Some-header.is) in
+  let fine : ltb (min old.window 536870912) head.window ≡ false = grind (auto, known.min.ensures.value, known.if-window-min.is) in
+  let ends : Ends old.held after = ends-on old.held text after (ends-drop old.at old.held) (ends-on text rest after (number-ends 4 text (4247762216, rest) tag-is) (header-ends rest old.end (H, after) good)) in
+  let at-is : new.at ≡ length old.held - length after = grind auto in let held-is : new.held ≡ old.held = grind auto in
+  let place : drop new.at new.held ≡ after = (λ i. drop (at-is i) (held-is i)) ∙ ends-place old.held after ends in
+  let (out-is, past-is, start) = known.ranges.self-invariant.fresh known.requires in
+  let window : new.window ≡ head.window = grind auto in let end : new.end ≡ head.end = grind auto in let sized : new.sized ≡ head.sized = grind auto in let summed : new.summed ≡ head.summed = grind auto in
+  let history : new.history ≡ old.history = grind auto in let hash : new.hash ≡ old.hash = grind auto in let out : new.out ≡ [] = (let it : new.out ≡ old.out = grind auto in it) ∙ out-is in
+  let sent : drop new.sent new.out ≡ [] = ap (drop new.sent) out ∙ drop-all new.sent [] omega in
+  come old pieces-Stage.Head known.requires more ∙ frame-opened text more old.end old.window rest tag-is (omega (known.if-len-lt5.is, len, ap length rest-is, long)) enough
+    ∙ ap (λ it. on_some it (Opened old.window more)) good
+    ∙ ap (λ bad. on_some (cond bad none (on_some (payload_in (after ++ more) [] H) Plain)) Shown) fine
+    ∙ later (payload_in (after ++ more) [] H) Plain Shown
+    ∙ open-blocks old.hash (past_now old.history) H (after ++ more) past-is start
+    ∙ sym (before-none (blocks_in old.hash (past_now old.history) head.window head.sized head.summed head.end [] (after ++ more)))
+    ∙ (λ i. on_some (blocks_in (sym hash i) (past_now (sym history i)) (sym window i) (sym sized i) (sym summed i) (sym end i) (sym out i) (sym place i ++ more)) (Before (sym sent i)))
+    ∙ sym (come new pieces-Stage.Blocks (grind auto) more)
+
+pub pieces-impl-Reader-head-returns-clause-same : needs.pieces-impl-Reader-head-returns-clause-same-goal {𝓁}
+pieces-impl-Reader-head-returns-clause-same known more =
+  let old = known.args.self.old in let new = known.args.self.new in let text = drop old.at old.held in let rest = known.borrow-number.new.rest.now in
+  let tag = known.in-Some.field-0 in let size = known.in-Some-number.field-0 in let after = known.borrow-number-2.new.rest.now in
+  let text-is : known.index-text.result.now ≡ text = grind auto in
+  let tag-is : number_in 4 text ≡ some (tag, rest) = ap (number_in 4) (sym text-is) ∙ known.number-tag.ensures.exact ∙ ap (λ it. Found it rest) known.in-Some.is in
+  let size-is : number_in 4 rest ≡ some (size, after) = known.number-size.ensures.exact ∙ ap (λ it. Found it after) known.in-Some-number.is in
+  let other : eqb tag 4247762216 ≡ false = grind auto in let skips : eqb (tag / 16) 25481893 ≡ true = grind auto in
+  let ends : Ends old.held after = ends-on old.held text after (ends-drop old.at old.held) (ends-on text rest after (number-ends 4 text (tag, rest) tag-is) (number-ends 4 rest (size, after) size-is)) in
+  let at-is : new.at ≡ length old.held - length after = grind auto in let held-is : new.held ≡ old.held = grind auto in
+  let place : drop new.at new.held ≡ after = (λ i. drop (at-is i) (held-is i)) ∙ ends-place old.held after ends in
+  come old pieces-Stage.Head known.requires more ∙ frame-skip text more old.end old.window tag rest size after tag-is other skips size-is ∙ ap (λ it. Skipped size (it ++ more)) (sym place)
+    ∙ sym (come new (pieces-Stage.Skip size) (grind auto) more)
+
+-- ---- A frame to skip
+
+pub pieces-impl-Reader-skip-returns-then-here-size-clause-same : needs.pieces-impl-Reader-skip-returns-then-here-size-clause-same-goal {𝓁}
+pieces-impl-Reader-skip-returns-then-here-size-clause-same known more =
+  let old = known.args.self.old in let new = known.args.self.new in let size = known.args.size in let text = drop old.at old.held in let long = long-drop old.held old.at in
+  let here : known.here.result ≡ length text = grind (auto, long) in
+  let at-is : new.at ≡ length old.held = grind auto in let held-is : new.held ≡ old.held = grind auto in
+  let gone : drop new.at new.held ≡ [] = (λ i. drop (at-is i) (held-is i)) ∙ all-out (length old.held) old.held refl in
+  come old (pieces-Stage.Skip size) known.requires more ∙ skip-part text more size (omega (known.if-here-size.is, here))
+    ∙ (λ i. Skipped (size - sym here i) (sym gone i ++ more)) ∙ sym (come new (pieces-Stage.Skip (size - known.here.result)) (grind auto) more)
+
+drop-twice : (a b : ℕ) (list : List ℕ) → drop a (drop b list) ≡ drop (b + a) list
+drop-twice a zero list = ap (λ n. drop n list) (let it : a ≡ 0 + a = omega in it)
+drop-twice a (suc b) [] = drop-all a [] omega ∙ sym (drop-all (suc b + a) [] omega)
+drop-twice a (suc b) (it ∷ list) = drop-twice a b list ∙ ap (λ n. drop n (it ∷ list)) (let it : suc (b + a) ≡ suc b + a = omega in it)
+
+pub pieces-impl-Reader-skip-returns-clause-same : needs.pieces-impl-Reader-skip-returns-clause-same-goal {𝓁}
+pieces-impl-Reader-skip-returns-clause-same known more =
+  let old = known.args.self.old in let new = known.args.self.new in let size = known.args.size in let text = drop old.at old.held in let long = long-drop old.held old.at in
+  let here : known.here.result ≡ length text = grind (auto, long) in
+  let at-is : new.at ≡ old.at + size = grind auto in let held-is : new.held ≡ old.held = grind auto in
+  let place : drop size text ≡ drop new.at new.held = drop-twice size old.at old.held ∙ (λ i. drop (sym at-is i) (sym held-is i)) in
+  come old (pieces-Stage.Skip size) known.requires more ∙ skip-end text more size (omega (known.if-here-size.is, here))
+    ∙ (λ i. some ([], place i ++ more)) ∙ sym (come new pieces-Stage.Over (grind auto) more)
+
+-- ---- Blocks
+
+pub pieces-impl-Reader-slide-returns-clause-same : needs.pieces-impl-Reader-slide-returns-clause-same-goal {𝓁}
+pieces-impl-Reader-slide-returns-clause-same known more =
+  let old = known.args.self.old in let new = known.args.self.new in let cut = known.cut.result in let text = drop old.at old.held ++ more in
+  let was = known.ranges.self-invariant in
+  let len : known.len-len.result ≡ length old.out = grind auto in
+  let cut-is : cut ≡ length old.out - old.window = grind auto in
+  let big : old.window ≤ length old.out = grind auto in
+  let out : new.out ≡ drop cut old.out = grind (auto, with_exact_clones) in let sent : new.sent ≡ length new.out = grind auto in
+  let end : new.end ≡ old.end - cut = grind auto in let hash : new.hash ≡ old.hash = grind auto in let history : new.history ≡ old.history = grind auto in
+  let window : new.window ≡ old.window = grind auto in let sized : new.sized ≡ old.sized = grind auto in let summed : new.summed ≡ old.summed = grind auto in
+  let at-is : new.at ≡ old.at = grind auto in let held-is : new.held ≡ old.held = grind auto in
+  come old pieces-Stage.Blocks known.requires.stage more
+    ∙ ap (λ it. on_some it (Before (drop old.sent old.out))) (blocks-slid old.hash (past_now old.history) old.window old.sized old.summed old.end cut old.out text (omega (cut-is, big)) (omega (cut-is, was.room)) (omega (cut-is, big)))
+    ∙ (λ i. on_some (blocks_in (sym hash i) (past_now (sym history i)) (sym window i) (sym sized i) (sym summed i) (sym end i) (sym out i) (drop (sym at-is i) (sym held-is i) ++ more))
+        (Before ((all-out old.sent old.out known.requires.out ∙ sym (all-out new.sent new.out sent)) i)))
+    ∙ sym (come new pieces-Stage.Blocks (grind (auto, known.requires.stage)) more)
+
+pub pieces-impl-Reader-next-returns-else-block-clause-same : needs.pieces-impl-Reader-next-returns-else-block-clause-same-goal {𝓁}
+pieces-impl-Reader-next-returns-else-block-clause-same known more =
+  let now = known.borrow-slide.new in let new = known.args.self.new in let text = drop now.at now.held in
+  let text-is : known.index-text.result.now ≡ text = grind auto in
+  let whole : chunk_whole text now.window ≡ true = ap (λ it. chunk_whole it now.window) (sym text-is) ∙ sym known.whole.ensures.value ∙ known.if-not-whole.is in
+  let bad : chunk_in text (past_now now.history) now.out 0 now.window now.end ≡ none =
+        ap (λ it. chunk_in it (past_now now.history) now.out 0 now.window now.end) (sym text-is) ∙ known.block-last.ensures.exact ∙ grind (auto, known.in-None.is) in
+  known.slide.ensures.same more ∙ come now pieces-Stage.Blocks (known.slide.ensures.rest.0 ∙ known.requires.stage) more
+    ∙ ap (λ it. on_some it (Before (drop now.sent now.out))) (blocks-bad now.hash (past_now now.history) now.window now.sized now.summed now.end now.out text more whole bad)
+    ∙ sym (come new pieces-Stage.Broken (grind auto) more)
+
+pub pieces-impl-Reader-next-index-requires : needs.pieces-impl-Reader-next-index-requires-goal {𝓁}
+pieces-impl-Reader-next-index-requires known =
+  let now = known.borrow-slide.new in let grown = known.borrow-block-3.new in
+  let is : chunk_in known.index-text.result.now (past_now now.history) now.out 0 now.window now.end ≡ some ((known.in-Some.field-0, past_now known.borrow-block-2.new, grown), known.borrow-block.new.rest.now) =
+        known.block-last.ensures.exact ∙ grind (auto, known.in-Some.is) in
+  let long = grown-long now.out grown (chunk-grows known.index-text.result.now (past_now now.history) now.out now.window now.end ((known.in-Some.field-0, past_now known.borrow-block-2.new, grown), known.borrow-block.new.rest.now) is) in
+  let fits : now.sent ≤ length grown = omega (long, known.slide.ensures.sent) in
+  grind (auto, fits)
+
+pub pieces-impl-Reader-next-invariant_of-self-2 : needs.pieces-impl-Reader-next-invariant_of-self-2-goal {𝓁}
+pieces-impl-Reader-next-invariant_of-self-2 known =
+  let now = known.borrow-slide.new in let grown = known.borrow-block-3.new in
+  let is : chunk_in known.index-text.result.now (past_now now.history) now.out 0 now.window now.end ≡ some ((known.in-Some.field-0, past_now known.borrow-block-2.new, grown), known.borrow-block.new.rest.now) =
+        known.block-last.ensures.exact ∙ grind (auto, known.in-Some.is) in
+  let long = grown-long now.out grown (chunk-grows known.index-text.result.now (past_now now.history) now.out now.window now.end ((known.in-Some.field-0, past_now known.borrow-block-2.new, grown), known.borrow-block.new.rest.now) is) in
+  let (_, fits) = known.block-last.ensures.grown known.in-Some.field-0 known.in-Some.is in
+  let begun : now.stage ≡ pieces-Stage.Blocks = known.slide.ensures.rest.0 ∙ known.requires.stage in
+  record {
+    inside = (let it : known.len.result - known.len-2.result ≤ length now.held = grind auto in it);
+    given = omega (long, known.slide.ensures.sent);
+    room = fits;
+    fresh = λ head. elim known.if-last.branch [
+        inl way ↦ absurd (grind only (way.self-stage-is, head))
+      | inr way ↦ absurd (grind only (way.self-stage-is, begun, head))
+      ];
+  }
+
+pub pieces-impl-Reader-next-returns-clause-same : needs.pieces-impl-Reader-next-returns-clause-same-goal {𝓁}
+pieces-impl-Reader-next-returns-clause-same known more =
+  let now = known.borrow-slide.new in let new = known.args.self.new in let text = drop now.at now.held in let grown = known.borrow-block-3.new in
+  let last = known.in-Some.field-0 in let after = past_now known.borrow-block-2.new in let rest = known.borrow-block.new.rest.now in
+  let text-is : known.index-text.result.now ≡ text = grind auto in
+  let begun : now.stage ≡ pieces-Stage.Blocks = known.slide.ensures.rest.0 ∙ known.requires.stage in
+  let whole : chunk_whole text now.window ≡ true = ap (λ it. chunk_whole it now.window) (sym text-is) ∙ sym known.whole.ensures.value ∙ known.if-not-whole.is in
+  let good : chunk_in text (past_now now.history) now.out 0 now.window now.end ≡ some ((last, after, grown), rest) =
+        ap (λ it. chunk_in it (past_now now.history) now.out 0 now.window now.end) (sym text-is) ∙ known.block-last.ensures.exact ∙ grind (auto, known.in-Some.is) in
+  let hash : new.hash ≡ known.if-summed.self-hash = grind auto in
+  let hashed : now.summed ≡ true → (more : List ℕ) → hash_end now.hash (drop (length now.out) grown ++ more) ≡ hash_end new.hash more = λ has more. elim known.if-summed.branch [
+      inl way ↦
+        let part : way.index.result.now ≡ drop (length now.out) grown = way.index.ensures.value ∙ (λ i. drop (known.slide.ensures.sent i) (way.deref-then-summed.ensures.value i)) in
+        ap (λ it. hash_end now.hash (it ++ more)) (sym part) ∙ way.add.ensures.value more ∙ ap (λ it. hash_end it more) (sym (hash ∙ way.self-hash-is))
+    | inr way ↦ absurd (grind only (has, way.if-summed.is))
+    ] in
+  let ends : Ends now.held rest = ends-on now.held text rest (ends-drop now.at now.held) (chunk-ends text (past_now now.history) now.out now.window now.end ((last, after, grown), rest) good) in
+  let at-is : new.at ≡ length now.held - length rest = grind auto in let held-is : new.held ≡ now.held = grind auto in
+  let place : drop new.at new.held ≡ rest = (λ i. drop (at-is i) (held-is i)) ∙ ends-place now.held rest ends in
+  let history : new.history ≡ known.borrow-block-2.new = grind auto in let out : new.out ≡ grown = grind auto in let end : new.end ≡ now.end = grind auto in
+  let window : new.window ≡ now.window = grind auto in let sized : new.sized ≡ now.sized = grind auto in let summed : new.summed ≡ now.summed = grind auto in
+  let sent : new.sent ≡ length now.out = (let it : new.sent ≡ now.sent = grind auto in it) ∙ known.slide.ensures.sent in
+  let stage : new.stage ≡ known.if-last.self-stage = grind auto in
+  known.slide.ensures.same more ∙ come now pieces-Stage.Blocks begun more
+    ∙ ap (λ it. on_some (blocks_in now.hash (past_now now.history) now.window now.sized now.summed now.end now.out (text ++ more)) (Before it)) (all-out now.sent now.out known.slide.ensures.sent)
+    ∙ before-none (blocks_in now.hash (past_now now.history) now.window now.sized now.summed now.end now.out (text ++ more))
+    ∙ blocks-on now.hash new.hash (past_now now.history) after now.window now.sized now.summed last now.end now.out grown text rest more whole good hashed
+    ∙ (λ i. on_some (Onto last new.hash (past_now (sym history i)) (sym window i) (sym sized i) (sym summed i) (sym end i) (sym out i) (sym place i ++ more)) (Before (drop (sym sent i) (sym out i))))
+    ∙ elim known.if-last.branch [
+        inl way ↦ ap (λ it. on_some (Onto it new.hash (past_now new.history) new.window new.sized new.summed new.end new.out (drop new.at new.held ++ more)) (Before (drop new.sent new.out))) way.if-last.is ∙ sym (come new pieces-Stage.Trailer (stage ∙ way.self-stage-is) more)
+      | inr way ↦ ap (λ it. on_some (Onto it new.hash (past_now new.history) new.window new.sized new.summed new.end new.out (drop new.at new.held ++ more)) (Before (drop new.sent new.out))) way.if-last.is ∙ sym (come new pieces-Stage.Blocks (stage ∙ way.self-stage-is ∙ begun) more)
+      ]
+
+-- ---- One step
+
+take-twice : (a b : ℕ) (list : List ℕ) → take b (drop a list) ++ drop (a + b) list ≡ drop a list
+take-twice a b list = ap (λ it. take b (drop a list) ++ it) (sym (drop-twice b a list)) ∙ take-all (drop a list) b
+
+pub pieces-impl-Reader-step-returns-then-sent-len-clause-same : needs.pieces-impl-Reader-step-returns-then-sent-len-clause-same-goal {𝓁}
+pieces-impl-Reader-step-returns-then-sent-len-clause-same known =
+  let old = known.args.self.old in let new = known.args.self.new in let size = known.min-size.result in let added = take size (drop old.sent old.out) in
+  let sent : new.sent ≡ old.sent + size = grind auto in let out : new.out ≡ old.out = grind auto in
+  let less : size ≤ known.args.room = grind auto in let fits : size ≤ length old.out - old.sent = grind auto in
+  let long : length added ≡ size = long-take (drop old.sent old.out) size (let it = long-drop old.out old.sent in omega (it, fits)) in
+  let part : added ++ drop new.sent new.out ≡ drop old.sent old.out = (λ i. added ++ drop (sent i) (out i)) ∙ take-twice old.sent size old.out in
+  let from : known.deref.result.now ≡ old.out = grind auto in
+  let piece : known.index.result.now ≡ added = known.index.ensures.value ∙ cut known.deref.result.now old.sent (old.sent + size) omega ∙ (λ i. take ((let it : old.sent + size - old.sent ≡ size = omega in it) i) (drop old.sent (from i))) in
+  let whole : known.args.output.new ≡ known.args.output.old ++ known.index.result.now = grind (auto, with_exact_clones) in
+  let content : known.args.output.new ≡ known.args.output.old ++ added = whole ∙ ap (λ it. known.args.output.old ++ it) piece in
+  let stage : new.stage ≡ old.stage = grind auto in let hash : new.hash ≡ old.hash = grind auto in let history : new.history ≡ old.history = grind auto in
+  let window : new.window ≡ old.window = grind auto in let sized : new.sized ≡ old.sized = grind auto in let summed : new.summed ≡ old.summed = grind auto in let end : new.end ≡ old.end = grind auto in
+  let at-is : new.at ≡ old.at = grind auto in let held-is : new.held ≡ old.held = grind auto in
+  ( added, content, omega (long, less)
+  , λ more. elim known.in-Blocks.is [
+      inl way ↦ come old pieces-Stage.Blocks way.is more ∙ ap (λ it. on_some (blocks_in old.hash (past_now old.history) old.window old.sized old.summed old.end old.out (drop old.at old.held ++ more)) (Before it)) (sym part)
+          ∙ sym (before-both added (drop new.sent new.out) (blocks_in old.hash (past_now old.history) old.window old.sized old.summed old.end old.out (drop old.at old.held ++ more)))
+          ∙ (λ i. on_some (on_some (blocks_in (sym hash i) (past_now (sym history i)) (sym window i) (sym sized i) (sym summed i) (sym end i) (sym out i) (drop (sym at-is i) (sym held-is i) ++ more)) (Before (drop new.sent new.out))) (Before added))
+          ∙ ap (λ it. on_some it (Before added)) (sym (come new pieces-Stage.Blocks (stage ∙ way.is) more))
+    | inr way ↦ come old pieces-Stage.Trailer way.is more ∙ ap (λ it. on_some (sum_in old.hash (length old.out) old.sized old.summed old.end old.out (drop old.at old.held ++ more)) (Before it)) (sym part)
+          ∙ sym (before-both added (drop new.sent new.out) (sum_in old.hash (length old.out) old.sized old.summed old.end old.out (drop old.at old.held ++ more)))
+          ∙ (λ i. on_some (on_some (sum_in (sym hash i) (length (sym out i)) (sym sized i) (sym summed i) (sym end i) (sym out i) (drop (sym at-is i) (sym held-is i) ++ more)) (Before (drop new.sent new.out))) (Before added))
+          ∙ ap (λ it. on_some it (Before added)) (sym (come new pieces-Stage.Trailer (stage ∙ way.is) more))
+    ] )
+
+quiet : (old new : pieces-Reader) (before after : List ℕ) (room : ℕ) → after ≡ before → Same old new → Gives old new before after room
+quiet old new before after room is same = ([], is ∙ sym (no-more before), omega, λ more. same more ∙ sym (before-none (zstd_to_come new more)))
+
+pub pieces-impl-Reader-step-returns-clause-same : needs.pieces-impl-Reader-step-returns-clause-same-goal {𝓁}
+pieces-impl-Reader-step-returns-clause-same known =
+  let old = known.args.self.old in let new = known.args.self.new in
+  let still : new ≡ old → Same old new = λ is more. ap (λ it. zstd_to_come it more) (sym is) in
+  quiet old new known.args.output.old known.args.output.new known.args.room known.end-output (elim known.match-stage.branch [
+      inl way ↦ way.head.ensures.same
+    | inr way ↦ elim way [
+        inl way ↦ way.skip.ensures.same
+      | inr way ↦ elim way [
+          inl way ↦ still (grind auto)
+        | inr way ↦ elim way [
+            inl way ↦ still (grind auto)
+          | inr way ↦ elim way.after-match-stage.branch [
+              inl way ↦ way.next.ensures.same
+            | inr way ↦ way.last.ensures.same
+            ]
+          ]
+        ]
+      ]
+    ])
+
+roomy : (it : pieces-Step) (new : pieces-Reader) (added room : ℕ) → Tells it new → Tells_room it new added room
+roomy pieces-Step.On _ _ _ told = told
+roomy pieces-Step.Input _ _ _ told = told
+roomy pieces-Step.Output _ _ _ told = absurd told
+roomy pieces-Step.Done _ _ _ told = told
+roomy pieces-Step.Failed _ _ _ told = told
+
+pub pieces-impl-Reader-step-returns-clause-tells : needs.pieces-impl-Reader-step-returns-clause-tells-goal {𝓁}
+pieces-impl-Reader-step-returns-clause-tells known =
+  let old = known.args.self.old in let new = known.args.self.new in let added = length known.args.output.new - length known.args.output.old in let room = known.args.room in
+  let told : (it : pieces-Step) → known.match-stage.value ≡ it → Tells it new → Tells_room known.match-stage.value new added room = λ it is tells. subst (λ it. Tells_room it new added room) (sym is) (roomy it new added room tells) in
+  elim known.match-stage.branch [
+      inl way ↦ told way.head.result way.value-is way.head.ensures.tells
+    | inr way ↦ elim way [
+        inl way ↦ told way.skip.result way.value-is way.skip.ensures.tells
+      | inr way ↦ elim way [
+          inl way ↦ told pieces-Step.Done way.value-is (λ more. come new pieces-Stage.Over (grind auto) more)
+        | inr way ↦ elim way [
+            inl way ↦ told pieces-Step.Failed way.value-is (λ more. come new pieces-Stage.Broken (grind auto) more)
+          | inr way ↦ elim way.after-match-stage.branch [
+              inl more ↦ told more.next.result (way.value-is ∙ more.value-is) more.next.ensures.tells
+            | inr more ↦ told more.last.result (way.value-is ∙ more.value-is) more.last.ensures.tells
+            ]
+          ]
+        ]
+      ]
+    ]
+
+-- ---- Used input
+
+trimmed : (old new : pieces-Reader) → new ≡ record old { held = new.held; at = new.at; } → zstd_rest new ≡ zstd_rest old → (more : List ℕ) → zstd_to_come new more ≡ zstd_to_come old more
+trimmed old new is rest more =
+  ap (λ it. stage_come it.stage it (zstd_rest new ++ more)) is ∙ ap (λ text. stage_come old.stage (record old { held = new.held; at = new.at; }) (text ++ more)) rest ∙ by old.stage
+  where
+    by : (stage : pieces-Stage) → stage_come stage (record old { held = new.held; at = new.at; }) (zstd_rest old ++ more) ≡ stage_come stage old (zstd_rest old ++ more)
+    by pieces-Stage.Head = refl
+    by (pieces-Stage.Skip _) = refl
+    by pieces-Stage.Blocks = refl
+    by pieces-Stage.Trailer = refl
+    by pieces-Stage.Over = refl
+    by pieces-Stage.Broken = refl
+
+pub pieces-impl-Reader-trim-returns-clause-rest : needs.pieces-impl-Reader-trim-returns-clause-rest-goal {𝓁}
+pieces-impl-Reader-trim-returns-clause-rest known = elim known.if-at-len.branch [
+    inl way ↦ grind (auto, with_exact_clones)
+  | inr way ↦ grind auto
+  ]
+
+pub pieces-impl-Reader-trim-returns : needs.pieces-impl-Reader-trim-returns-goal {𝓁}
+pieces-impl-Reader-trim-returns known more =
+  let old = known.args.self.old in let new = known.args.self.new in
+  let rest : zstd_rest new ≡ zstd_rest old = elim known.if-at-len.branch [ inl way ↦ grind (auto, with_exact_clones) | inr way ↦ grind auto ] in
+  trimmed old new (grind auto) rest more
+
+-- ---- All steps
+
+abbrev Come : Type 0
+Come = List ℕ → Read
+
+reads-start : (was now : Come) (input before : List ℕ) (room : ℕ) → ((more : List ℕ) → was (input ++ more) ≡ now more) → Reads was now input before before room
+unfolding Reads
+reads-start was now input before room same = ([], sym (no-more before), omega, λ more _. same more ∙ sym (before-none (now more)))
+
+reads-on : (was : Come) (now next : pieces-Reader) (input before middle after : List ℕ) (room left : ℕ) → Reads was (zstd_to_come now) input before middle room → left ≡ room - (length middle - length before)
+  → Gives now next middle after left → Reads was (zstd_to_come next) input before after room
+unfolding Reads
+reads-on was now next input before middle after room left (a, middle-is, a-few, a-same) left-is (b, after-is, b-few, b-same) =
+  let one = length-append before a in let both = length-append a b in
+  ( a ++ b, after-is ∙ ap (λ it. it ++ b) middle-is ∙ joined before a b, omega (one, both, ap length middle-is, a-few, b-few, left-is)
+  , λ more small. a-same more small ∙ ap (λ it. on_some it (Before a)) (b-same more) ∙ before-both a b (zstd_to_come next more) )
+
+reads-end : (was now next : Come) (input before after : List ℕ) (room : ℕ) → Reads was now input before after room → ((more : List ℕ) → next more ≡ now more) → Reads was next input before after room
+unfolding Reads
+reads-end was now next input before after room (added, is, few, same) last = (added, is, few, λ more small. same more small ∙ ap (λ it. on_some it (Before added)) (sym (last more)))
+
+reads-long : (was now : Come) (input before after : List ℕ) (room : ℕ) → Reads was now input before after room → (length before ≤ length after) × (length after - length before ≤ room)
+unfolding Reads
+reads-long was now input before after room (added, is, few, _) = (let both = length-append before added in (omega (both, ap length is), omega (both, ap length is, few)))
+
+longer : (old : pieces-Reader) (input more : List ℕ) → old.at ≤ length old.held → zstd_to_come old (input ++ more) ≡ zstd_to_come (record old { held = old.held ++ input; }) more
+longer old input more inside = ap (stage_come old.stage old) (sym (joined (drop old.at old.held) input more) ∙ ap (λ it. it ++ more) (sym (drop-start old.at old.held input inside))) ∙ by old.stage (drop old.at (old.held ++ input) ++ more)
+  where
+    by : (stage : pieces-Stage) (text : List ℕ) → stage_come stage old text ≡ stage_come stage (record old { held = old.held ++ input; }) text
+    by pieces-Stage.Head _ = refl
+    by (pieces-Stage.Skip _) _ = refl
+    by pieces-Stage.Blocks _ = refl
+    by pieces-Stage.Trailer _ = refl
+    by pieces-Stage.Over _ = refl
+    by pieces-Stage.Broken _ = refl
+
+pub pieces-impl-Reader-read-loop-step-init : needs.pieces-impl-Reader-read-loop-step-init-goal {𝓁}
+pieces-impl-Reader-read-loop-step-init known =
+  let old = known.args.self.old in let held = known.borrow-extend_from_slice.new in let input = known.args.input.now in
+  let held-is : held ≡ old.held ++ input = grind (auto, with_exact_clones) in let is = known.ranges.self-invariant in let both = length-append old.held input in
+  ( (omega (both, ap length held-is, is.inside), is.given, is.room, is.fresh), known.len-start.ensures.value
+  , reads-start (zstd_to_come old) (zstd_to_come (record old { held = held; })) input known.args.output.old known.args.room (λ more. longer old input more is.inside ∙ ap (λ it. zstd_to_come (record old { held = it; }) more) (sym held-is)) )
+
+pub pieces-impl-Reader-read-overflow_sub-step : needs.pieces-impl-Reader-read-overflow_sub-step-goal {𝓁}
+pieces-impl-Reader-read-overflow_sub-step known = (let (_, start, so-far) = known.loop-step.invariant in
+  let it = reads-long (zstd_to_come known.args.self.old) (zstd_to_come known.loop-step.self) known.args.input.now known.args.output.old known.loop-step.output known.args.room so-far in omega (it, start, known.len.ensures.value))
+
+pub pieces-impl-Reader-read-overflow_sub-step-2 : needs.pieces-impl-Reader-read-overflow_sub-step-2-goal {𝓁}
+pieces-impl-Reader-read-overflow_sub-step-2 known = (let (_, start, so-far) = known.loop-step.invariant in
+  let it = reads-long (zstd_to_come known.args.self.old) (zstd_to_come known.loop-step.self) known.args.input.now known.args.output.old known.loop-step.output known.args.room so-far in omega (it, start, known.len.ensures.value))
+
+pub pieces-impl-Reader-read-invariant_of-self : needs.pieces-impl-Reader-read-invariant_of-self-goal {𝓁}
+pieces-impl-Reader-read-invariant_of-self known = (let (inside, given, room, fresh) = known.loop-step.invariant.0 in record { inside = inside; given = given; room = room; fresh = fresh; })
+
+pub pieces-impl-Reader-read-returns-then-not-eq-clause-same : needs.pieces-impl-Reader-read-returns-then-not-eq-clause-same-goal {𝓁}
+pieces-impl-Reader-read-returns-then-not-eq-clause-same known =
+  let was = zstd_to_come known.args.self.old in let now = known.loop-step.self in let next = known.borrow-step.new in let input = known.args.input.now in let before = known.args.output.old in let middle = known.loop-step.output in
+  let (_, start, so-far) = known.loop-step.invariant in
+  subst (λ after. Reads was (zstd_to_come known.args.self.new) input before after known.args.room) (sym known.end-output)
+    (reads-end was (zstd_to_come next) (zstd_to_come known.args.self.new) input before known.borrow-step-2.new known.args.room
+      (reads-on was now next input before middle known.borrow-step-2.new known.args.room (known.args.room - (known.len.result - known.len-start.result)) so-far (omega (known.len.ensures.value, start)) known.step-step.ensures.same)
+      known.trim.ensures.value)
+
+pub pieces-impl-Reader-read-loop-step-preserved : needs.pieces-impl-Reader-read-loop-step-preserved-goal {𝓁}
+pieces-impl-Reader-read-loop-step-preserved known =
+  let was = zstd_to_come known.args.self.old in let (_, start, so-far) = known.loop-step.invariant in
+  ( (let is = known.ranges-returned-self.self-invariant in (is.inside, is.given, is.room, is.fresh)), start
+  , reads-on was known.loop-step.self known.borrow-step.new known.args.input.now known.args.output.old known.loop-step.output known.borrow-step-2.new known.args.room (known.args.room - (known.len.result - known.len-start.result)) so-far
+      (omega (known.len.ensures.value, start)) known.step-step.ensures.same )
+
+pub pieces-impl-Reader-read-returns-then-not-eq-clause-tells : needs.pieces-impl-Reader-read-returns-then-not-eq-clause-tells-goal {𝓁}
+unfolding Reports
+pieces-impl-Reader-read-returns-then-not-eq-clause-tells known =
+  let new = known.args.self.new in let next = known.borrow-step.new in let before = known.args.output.old in let middle = known.loop-step.output in let after = known.args.output.new in let room = known.args.room in
+  let left = room - (known.len.result - known.len-start.result) in let added = length after - length before in
+  let (_, start, so-far) = known.loop-step.invariant in
+  let long = reads-long (zstd_to_come known.args.self.old) (zstd_to_come known.loop-step.self) known.args.input.now before middle room so-far in
+  let step : (it : pieces-Step) → known.step-step.result ≡ it → Tells_room it next (length known.borrow-step-2.new - length middle) left = λ it is. subst (λ it. Tells_room it next (length known.borrow-step-2.new - length middle) left) is known.step-step.ensures.tells in
+  let told : (it : flow-Progress) → known.match-step.value ≡ it → Reports it (zstd_to_come new) (zstd_rest new) added room → Reports known.match-step.value (zstd_to_come new) (zstd_rest new) added room =
+        λ it is. subst (λ it. Reports it (zstd_to_come new) (zstd_rest new) added room) (sym is) in
+  let trim = known.trim.ensures in
+  elim known.match-step.branch [
+      inl way ↦ told flow-Progress.Input way.value-is (trim.value [] ∙ step pieces-Step.Input way.in-Input.is)
+    | inr way ↦ elim way [
+        inl way ↦ told flow-Progress.Output way.value-is (let full = step pieces-Step.Output way.in-Output.is in let (part, is, _, _) = known.step-step.ensures.same in let both = length-append middle part in
+            let total : added ≡ room = omega (full, long, both, ap length is, ap length known.end-output, start, known.len.ensures.value) in total)
+      | inr way ↦ elim way [
+          inl way ↦ told flow-Progress.Done way.value-is (λ more _. trim.value more ∙ step pieces-Step.Done way.in-Done.is more ∙ ap (λ it. some ([], it ++ more)) (sym trim.rest))
+        | inr way ↦ told flow-Progress.Failed way.value-is (elim way.in_default.is [
+            inl on ↦ absurd (grind (auto, on.is, known.if-not-eq.is, known.eq.ensures.value))
+          | inr failed ↦ λ more. trim.value more ∙ step pieces-Step.Failed failed.is more
+          ])
+        ]
+      ]
+    ]

@@ -1,0 +1,251 @@
+from RattleGenerated.Prelude use ThisTarget
+-- Blocks with more input after them, and with more content before them.
+mod Chunks {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.compression_zstd.crate.proofs.Hashing {𝓁} use drop-start, take-start
+from Rattle.compression_zstd.crate.proofs.Listing use copied-after, copied-keeps, joined, long-drop, long-take, no-more
+from Rattle.compression_zstd.specs use Chunk, Coding, Past, Recent, Rest, Step, Table, Three, Tree, Turn, back_end, block_in, block_with, byte_in, chunk_in, chunk_whole, chunk_with, chunks_in, copied, count_in, grown_by, literals_in, number_in, on_some, sequences_in, start_in, step_in, steps_from, taken, three_in, turn_after
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, length-append, replicate, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Options
+
+never : {A : Type 0} {it : A} → none ≡ some it → ⊥
+never is = grind only is
+
+pub held : {A B : Type 0} (it : Option A) (next : A → Option B) {end : B} → on_some it next ≡ some end → (first : A) × (it ≡ some first) × (next first ≡ some end)
+held none _ is = absurd (never is)
+held (some first) _ is = (first, refl, is)
+
+pub through : {A B : Type 0} (it : Option A) (one two : A → Option B) → ((first : A) → it ≡ some first → one first ≡ two first) → on_some it one ≡ on_some it two
+through none _ _ _ = refl
+through (some first) _ _ same = same first refl
+
+pub later : {A B C : Type 0} (it : Option A) (next : A → Option B) (last : B → Option C) → on_some (on_some it next) last ≡ on_some it (λ first. on_some (next first) last)
+later none _ _ = refl
+later (some _) _ _ = refl
+
+pub inside : {A B : Type 0} (bad : Bool) (one two : Option A) (next : A → Option B) → on_some (cond bad one two) next ≡ cond bad (on_some one next) (on_some two next)
+inside true _ _ _ = refl
+inside false _ _ _ = refl
+
+pub either-way : {A : Type 0} (bad : Bool) (one two three four : A) → (bad ≡ true → one ≡ three) → (bad ≡ false → two ≡ four) → cond bad one two ≡ cond bad three four
+either-way true _ _ _ _ first _ = first refl
+either-way false _ _ _ _ _ second = second refl
+
+-- ---- More input after
+
+abbrev pub Longer : {A : Type 0} → (more : List ℕ) → A × List ℕ → Option (A × List ℕ)
+Longer more it = some (it.0, it.1 ++ more)
+
+pub taken-here : (n : ℕ) (text more : List ℕ) → n ≤ length text → taken n (text ++ more) ≡ some (take n text, drop n text ++ more)
+taken-here n text more enough =
+  ap (λ it. cond it none (some (take n (text ++ more), drop n (text ++ more)))) (let it : ltb (length (text ++ more)) n ≡ false = (let both = length-append text more in let fits : n ≤ length (text ++ more) = omega (both, enough) in grind only fits) in it)
+    ∙ (λ i. some (take-start n text more enough i, drop-start n text more enough i))
+
+pub taken-all : (n : ℕ) (text : List ℕ) → n ≤ length text → taken n text ≡ some (take n text, drop n text)
+taken-all n text enough = ap (λ it. cond it none (some (take n text, drop n text))) (let it : ltb (length text) n ≡ false = grind only enough in it)
+
+pub taken-short : (n : ℕ) (text : List ℕ) → length text < n → taken n text ≡ none
+taken-short n text short = ap (λ it. cond it none (some (take n text, drop n text))) (let it : ltb (length text) n ≡ true = grind only short in it)
+
+pub taken-fits : (n : ℕ) (text : List ℕ) (it : List ℕ × List ℕ) → taken n text ≡ some it → (n ≤ length text) × (it ≡ (take n text, drop n text))
+taken-fits n text it is = by (ltb (length text) n) refl is
+  where
+    by : (short : Bool) → ltb (length text) n ≡ short → cond short none (some (take n text, drop n text)) ≡ some it → (n ≤ length text) × (it ≡ (take n text, drop n text))
+    by true _ is = absurd (never is)
+    by false fits is = (grind only fits, grind only is)
+
+pub taken-more : (n : ℕ) (text more : List ℕ) → n ≤ length text → taken n (text ++ more) ≡ on_some (taken n text) (Longer more)
+taken-more n text more enough = taken-here n text more enough ∙ sym (ap (λ it. on_some it (Longer more)) (taken-all n text enough))
+
+Number : List ℕ × List ℕ → Option (ℕ × List ℕ)
+Number it = some (of_little_endian it.0, it.1)
+
+pub number-more : (n : ℕ) (text more : List ℕ) → n ≤ length text → number_in n (text ++ more) ≡ on_some (number_in n text) (Longer more)
+number-more n text more enough =
+  ap (λ it. on_some it (λ it. some (of_little_endian it.0, it.1))) (taken-here n text more enough) ∙ sym (ap (λ it. on_some (on_some it (λ it. some (of_little_endian it.0, it.1))) (Longer more)) (taken-all n text enough))
+
+pub number-short : (n : ℕ) (text : List ℕ) → length text < n → number_in n text ≡ none
+number-short n text short = ap (λ it. on_some it (λ it. some (of_little_endian it.0, it.1))) (taken-short n text short)
+
+pub number-rest : (n : ℕ) (text : List ℕ) (it : ℕ × List ℕ) → number_in n text ≡ some it → (n ≤ length text) × (it.1 ≡ drop n text)
+number-rest n text it is =
+  let (first, one, two) = held (taken n text) (λ it. some (of_little_endian it.0, it.1)) is in let (fits, is) = taken-fits n text first one in
+  (fits, (let it : it.1 ≡ first.1 = grind only two in it) ∙ ap (λ it. it.1) is)
+
+pub byte-more : (text more : List ℕ) → 0 < length text → byte_in (text ++ more) ≡ on_some (byte_in text) (Longer more)
+byte-more [] _ some-it = absurd (omega some-it)
+byte-more (_ ∷ _) _ _ = refl
+
+pub byte-short : (text : List ℕ) → length text < 1 → byte_in text ≡ none
+byte-short [] _ = refl
+byte-short (_ ∷ _) short = absurd (omega short)
+
+byte-rest : (text : List ℕ) (it : ℕ × List ℕ) → byte_in text ≡ some it → length it.1 < length text
+byte-rest [] _ is = absurd (never is)
+byte-rest (byte ∷ rest) it is = (let same : rest ≡ it.1 = grind only is in omega (ap length same))
+
+-- How much input a kind of block takes.
+abbrev Need : (kind n : ℕ) → ℕ
+Need kind n = cond (eqb kind 1) 1 n
+
+with-more : (text more : List ℕ) (kind n : ℕ) (last : Bool) (past : Past) (out : List ℕ) (start window end : ℕ) → Need kind n ≤ length text
+  → chunk_with (text ++ more) kind n last past out start window end ≡ on_some (chunk_with text kind n last past out start window end) (Longer more)
+with-more text more kind n last past out start window end enough = by (eqb kind 0) (eqb kind 1) (eqb kind 2) refl refl
+  where
+    room : Bool
+    room = ltb (end - length out) n
+    Raw : List ℕ × List ℕ → Option (Chunk × List ℕ)
+    Raw it = some ((last, past, out ++ it.0), it.1)
+    Run : ℕ × List ℕ → Option (Chunk × List ℕ)
+    Run it = some ((last, past, out ++ replicate n it.0), it.1)
+    Coded : List ℕ × List ℕ → Option (Chunk × List ℕ)
+    Coded it = on_some (block_in it.0 past out start window (length out + min (min window 131072) (end - length out))) (λ after. some ((last, after.0, after.1), it.1))
+    raw : (it : Option (List ℕ × List ℕ)) → on_some (on_some it (Longer more)) Raw ≡ on_some (on_some it Raw) (Longer more)
+    raw none = refl
+    raw (some _) = refl
+    run : (it : Option (ℕ × List ℕ)) → on_some (on_some it (Longer more)) Run ≡ on_some (on_some it Run) (Longer more)
+    run none = refl
+    run (some _) = refl
+    coded : (it : Option (List ℕ × List ℕ)) → on_some (on_some it (Longer more)) Coded ≡ on_some (on_some it Coded) (Longer more)
+    coded none = refl
+    coded (some (bytes, rest)) = sym (later (block_in bytes past out start window (length out + min (min window 131072) (end - length out))) (λ after. some ((last, after.0, after.1), rest)) (Longer more))
+    Said : (zeroth first second : Bool) → List ℕ → Option (Chunk × List ℕ)
+    Said zeroth first second text = cond zeroth (cond room none (on_some (taken n text) Raw)) (cond first (cond room none (on_some (byte_in text) Run)) (cond second (on_some (taken n text) Coded) none))
+    all : eqb kind 1 ≡ false → n ≤ length text
+    all other = subst (λ it. cond it 1 n ≤ length text) other enough
+    by : (zeroth first second : Bool) → eqb kind 0 ≡ zeroth → eqb kind 1 ≡ first → Said zeroth first second (text ++ more) ≡ on_some (Said zeroth first second text) (Longer more)
+    by true _ _ zero-is _ = ap (cond room none) (ap (λ it. on_some it Raw) (taken-more n text more (all (grind only zero-is))) ∙ raw (taken n text)) ∙ sym (inside room none (on_some (taken n text) Raw) (Longer more))
+    by false true _ _ one-is = ap (cond room none) (ap (λ it. on_some it Run) (byte-more text more (subst (λ it. cond it 1 n ≤ length text) one-is enough)) ∙ run (byte_in text)) ∙ sym (inside room none (on_some (byte_in text) Run) (Longer more))
+    by false false true _ other = ap (λ it. on_some it Coded) (taken-more n text more (all other)) ∙ coded (taken n text)
+    by false false false _ _ = refl
+
+nothing : (bad : Bool) → cond {A = Option (Chunk × List ℕ)} bad none none ≡ none
+nothing true = refl
+nothing false = refl
+
+with-short : (text : List ℕ) (kind n : ℕ) (last : Bool) (past : Past) (out : List ℕ) (start window end : ℕ) → length text < Need kind n → chunk_with text kind n last past out start window end ≡ none
+with-short text kind n last past out start window end short = by (eqb kind 0) (eqb kind 1) (eqb kind 2) refl refl
+  where
+    room : Bool
+    room = ltb (end - length out) n
+    Raw : List ℕ × List ℕ → Option (Chunk × List ℕ)
+    Raw it = some ((last, past, out ++ it.0), it.1)
+    Run : ℕ × List ℕ → Option (Chunk × List ℕ)
+    Run it = some ((last, past, out ++ replicate n it.0), it.1)
+    Coded : List ℕ × List ℕ → Option (Chunk × List ℕ)
+    Coded it = on_some (block_in it.0 past out start window (length out + min (min window 131072) (end - length out))) (λ after. some ((last, after.0, after.1), it.1))
+    all : eqb kind 1 ≡ false → length text < n
+    all other = subst (λ it. length text < cond it 1 n) other short
+    by : (zeroth first second : Bool) → eqb kind 0 ≡ zeroth → eqb kind 1 ≡ first
+      → cond zeroth (cond room none (on_some (taken n text) Raw)) (cond first (cond room none (on_some (byte_in text) Run)) (cond second (on_some (taken n text) Coded) none)) ≡ none
+    by true _ _ zero-is _ = ap (λ it. cond room none (on_some it Raw)) (taken-short n text (all (grind only zero-is))) ∙ nothing room
+    by false true _ _ one-is = ap (λ it. cond room none (on_some it Run)) (byte-short text (subst (λ it. length text < cond it 1 n) one-is short)) ∙ nothing room
+    by false false true _ other = ap (λ it. on_some it Coded) (taken-short n text (all other))
+    by false false false _ _ = refl
+
+with-rest : (text : List ℕ) (kind n : ℕ) (last : Bool) (past : Past) (out : List ℕ) (start window end : ℕ) (it : Chunk × List ℕ) → chunk_with text kind n last past out start window end ≡ some it → length it.1 ≤ length text
+with-rest text kind n last past out start window end it is = by (eqb kind 0) (eqb kind 1) (eqb kind 2) (ltb (end - length out) n) is
+  where
+    Raw : List ℕ × List ℕ → Option (Chunk × List ℕ)
+    Raw it = some ((last, past, out ++ it.0), it.1)
+    Run : ℕ × List ℕ → Option (Chunk × List ℕ)
+    Run it = some ((last, past, out ++ replicate n it.0), it.1)
+    Coded : List ℕ × List ℕ → Option (Chunk × List ℕ)
+    Coded it = on_some (block_in it.0 past out start window (length out + min (min window 131072) (end - length out))) (λ after. some ((last, after.0, after.1), it.1))
+    cut : (part : List ℕ × List ℕ) → taken n text ≡ some part → part.1 ≡ it.1 → length it.1 ≤ length text
+    cut part one same = (let (_, parts) = taken-fits n text part one in let short = long-drop text n in omega (ap length (sym same ∙ ap (λ it. it.1) parts), short))
+    by : (zeroth first second bad : Bool)
+      → cond zeroth (cond bad none (on_some (taken n text) Raw)) (cond first (cond bad none (on_some (byte_in text) Run)) (cond second (on_some (taken n text) Coded) none)) ≡ some it → length it.1 ≤ length text
+    by true _ _ true is = absurd (never is)
+    by true _ _ false is = (let (part, one, two) = held (taken n text) Raw is in cut part one (grind only two))
+    by false true _ true is = absurd (never is)
+    by false true _ false is = (let (part, one, two) = held (byte_in text) Run is in let less = byte-rest text part one in let same : part.1 ≡ it.1 = grind only two in omega (less, ap length same))
+    by false false true _ is = (let (part, one, two) = held (taken n text) Coded is in
+      let (after, _, three) = held (block_in part.0 past out start window (length out + min (min window 131072) (end - length out))) (λ after. some ((last, after.0, after.1), part.1)) two in cut part one (grind only three))
+    by false false false _ is = absurd (never is)
+
+abbrev Head : Past → (out : List ℕ) → (start window end : ℕ) → ℕ × List ℕ → Option (Chunk × List ℕ)
+Head past out start window end head = cond (ltb (min window 131072) (head.0 / 8)) none (chunk_with head.1 (head.0 / 2 % 4) (head.0 / 8) (eqb (head.0 % 2) 1) past out start window end)
+
+abbrev Whole : (window : ℕ) → (long : ℕ) → Option (ℕ × List ℕ) → Bool
+Whole window long it = elim it [ none ↦ false | some head ↦ ltb (min window 131072) (head.0 / 8) || leb (cond (eqb (head.0 / 2 % 4) 1) 1 (head.0 / 8)) (long - 3) ]
+
+-- All of a block is here, so what follows doesn't matter.
+pub chunk-more : (text more : List ℕ) (past : Past) (out : List ℕ) (start window end : ℕ) → chunk_whole text window ≡ true
+  → chunk_in (text ++ more) past out start window end ≡ on_some (chunk_in text past out start window end) (Longer more)
+chunk-more text more past out start window end whole = by (number_in 3 text) refl whole
+  where
+    by : (it : Option (ℕ × List ℕ)) → number_in 3 text ≡ it → Whole window (length text) it ≡ true → chunk_in (text ++ more) past out start window end ≡ on_some (chunk_in text past out start window end) (Longer more)
+    by none _ no-one = absurd (grind only no-one)
+    by (some head) is whole =
+      let (fits, rest) = number-rest 3 text head is in let short = long-drop text 3 in let long = ap length rest in
+      ap (λ it. on_some it (Head past out start window end)) (number-more 3 text more fits ∙ ap (λ it. on_some it (Longer more)) is)
+        ∙ either-way (ltb (min window 131072) (head.0 / 8)) none (chunk_with (head.1 ++ more) (head.0 / 2 % 4) (head.0 / 8) (eqb (head.0 % 2) 1) past out start window end) none
+            (on_some (chunk_with head.1 (head.0 / 2 % 4) (head.0 / 8) (eqb (head.0 % 2) 1) past out start window end) (Longer more)) (λ _. refl)
+            (λ small. with-more head.1 more (head.0 / 2 % 4) (head.0 / 8) (eqb (head.0 % 2) 1) past out start window end
+              (let enough : Need (head.0 / 2 % 4) (head.0 / 8) ≤ length text - 3 = grind only (small, whole) in omega (enough, long, short)))
+        ∙ sym (ap (λ it. on_some (on_some it (Head past out start window end)) (Longer more)) is
+          ∙ inside (ltb (min window 131072) (head.0 / 8)) none (chunk_with head.1 (head.0 / 2 % 4) (head.0 / 8) (eqb (head.0 % 2) 1) past out start window end) (Longer more))
+
+pub chunk-short : (text : List ℕ) (past : Past) (out : List ℕ) (start window end : ℕ) → chunk_whole text window ≡ false → chunk_in text past out start window end ≡ none
+chunk-short text past out start window end part = by (number_in 3 text) refl part
+  where
+    by : (it : Option (ℕ × List ℕ)) → number_in 3 text ≡ it → Whole window (length text) it ≡ false → chunk_in text past out start window end ≡ none
+    by none is _ = ap (λ it. on_some it (Head past out start window end)) is
+    by (some head) is part =
+      let (fits, rest) = number-rest 3 text head is in let short = long-drop text 3 in let long = ap length rest in
+      ap (λ it. on_some it (Head past out start window end)) is
+        ∙ either-way (ltb (min window 131072) (head.0 / 8)) none (chunk_with head.1 (head.0 / 2 % 4) (head.0 / 8) (eqb (head.0 % 2) 1) past out start window end) none none (λ _. refl)
+            (λ small. with-short head.1 (head.0 / 2 % 4) (head.0 / 8) (eqb (head.0 % 2) 1) past out start window end
+              (let less : length text - 3 < Need (head.0 / 2 % 4) (head.0 / 8) = grind only (small, part) in omega (less, long, short)))
+        ∙ nothing (ltb (min window 131072) (head.0 / 8))
+
+pub chunk-rest : (text : List ℕ) (past : Past) (out : List ℕ) (start window end : ℕ) (it : Chunk × List ℕ) → chunk_in text past out start window end ≡ some it → length it.1 < length text
+chunk-rest text past out start window end it is =
+  let (head, one, two) = held (number_in 3 text) (Head past out start window end) is in
+  let (fits, rest) = number-rest 3 text head one in let short = long-drop text 3 in
+  by (ltb (min window 131072) (head.0 / 8)) head (omega (ap length rest, short, fits)) two
+  where
+    by : (bad : Bool) (head : ℕ × List ℕ) → length head.1 < length text → cond bad none (chunk_with head.1 (head.0 / 2 % 4) (head.0 / 8) (eqb (head.0 % 2) 1) past out start window end) ≡ some it → length it.1 < length text
+    by true _ _ is = absurd (never is)
+    by false head less is = (let rest = with-rest head.1 (head.0 / 2 % 4) (head.0 / 8) (eqb (head.0 % 2) 1) past out start window end it is in omega (rest, less))
+
+-- More steps than are needed change nothing.
+pub chunks-same : (most steps other : ℕ) (text : List ℕ) (past : Past) (out : List ℕ) (start window end : ℕ) → length text ≤ most → length text ≤ steps → length text ≤ other
+  → chunks_in steps text past out start window end ≡ chunks_in other text past out start window end
+chunks-same most zero zero _ _ _ _ _ _ _ _ _ = refl
+chunks-same most zero (suc other) text past out start window end small one two = sym (ap (λ it. on_some it (Next other)) (none-at text one))
+  where
+    Next : ℕ → Chunk × List ℕ → Option (List ℕ × List ℕ)
+    Next steps chunk = cond chunk.0.0 (some (chunk.0.2, chunk.1)) (chunks_in steps chunk.1 chunk.0.1 chunk.0.2 start window end)
+    none-at : (text : List ℕ) → length text ≤ 0 → chunk_in text past out start window end ≡ none
+    none-at text one = ap (λ it. on_some it (Head past out start window end)) (number-short 3 text (omega one))
+chunks-same most (suc steps) zero text past out start window end small one two = ap (λ it. on_some it (Next steps)) (none-at text two)
+  where
+    Next : ℕ → Chunk × List ℕ → Option (List ℕ × List ℕ)
+    Next steps chunk = cond chunk.0.0 (some (chunk.0.2, chunk.1)) (chunks_in steps chunk.1 chunk.0.1 chunk.0.2 start window end)
+    none-at : (text : List ℕ) → length text ≤ 0 → chunk_in text past out start window end ≡ none
+    none-at text one = ap (λ it. on_some it (Head past out start window end)) (number-short 3 text (omega one))
+chunks-same zero (suc steps) (suc other) text past out start window end small _ _ = ap (λ it. on_some it (Next steps)) (none-at text small) ∙ sym (ap (λ it. on_some it (Next other)) (none-at text small))
+  where
+    Next : ℕ → Chunk × List ℕ → Option (List ℕ × List ℕ)
+    Next steps chunk = cond chunk.0.0 (some (chunk.0.2, chunk.1)) (chunks_in steps chunk.1 chunk.0.1 chunk.0.2 start window end)
+    none-at : (text : List ℕ) → length text ≤ 0 → chunk_in text past out start window end ≡ none
+    none-at text one = ap (λ it. on_some it (Head past out start window end)) (number-short 3 text (omega one))
+chunks-same (suc most) (suc steps) (suc other) text past out start window end small one two =
+  through (chunk_in text past out start window end) (Next steps) (Next other) (λ chunk is.
+    let less = chunk-rest text past out start window end chunk is in
+    ap (cond chunk.0.0 (some (chunk.0.2, chunk.1))) (chunks-same most steps other chunk.1 chunk.0.1 chunk.0.2 start window end (omega (less, small)) (omega (less, one)) (omega (less, two))))
+  where
+    Next : ℕ → Chunk × List ℕ → Option (List ℕ × List ℕ)
+    Next steps chunk = cond chunk.0.0 (some (chunk.0.2, chunk.1)) (chunks_in steps chunk.1 chunk.0.1 chunk.0.2 start window end)

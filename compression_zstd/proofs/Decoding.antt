@@ -32,7 +32,7 @@ subst2 P {b = b} {c = c} first second it = subst (P b) second (subst (λ n. P n 
 grown-by : (out new : List ℕ) (len n value : ℕ) → len ≡ length out → new ≡ take (len + n) out ++ replicate (len + n - length out) value → new ≡ out ++ replicate n value
 grown-by out new len n value len-is is = is ∙ (λ i. take-past out (len + n) (omega len-is) i ++ replicate ((let it : len + n - length out ≡ n = omega len-is in it) i) value)
 
-chunks-none : (steps : ℕ) (text : List ℕ) (past : Past) (out : List ℕ) (start window end : ℕ) → chunk_in text past out start window end ≡ none → chunks_in steps text past out start window end ≡ none
+pub chunks-none : (steps : ℕ) (text : List ℕ) (past : Past) (out : List ℕ) (start window end : ℕ) → chunk_in text past out start window end ≡ none → chunks_in steps text past out start window end ≡ none
 chunks-none zero _ _ _ _ _ _ _ = refl
 chunks-none (suc steps) text past out start window end is = ap (λ it. on_some it (λ chunk. cond chunk.0.0 (some (chunk.0.2, chunk.1)) (chunks_in steps chunk.1 chunk.0.1 chunk.0.2 start window end))) is
 

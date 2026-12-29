@@ -39,12 +39,14 @@ except where noted below.
 
 `raw::Reader`, `zlib::Reader` and `gzip::Reader` take the input in pieces of any
 size and give as much output as you have room for. They keep the last 32 KiB of
-output and little else, so a stream can be larger than memory.
+output and little else, so a stream can be larger than memory. `zstd::Reader`
+works the same way, [with a window of its own](#zstandard-in-pieces).
 
 | Call | What it does |
 | --- | --- |
 | `Reader::new(limit)` | A reader for one stream or member of at most `limit` bytes |
 | `Reader::with(dictionary, limit)` | The same with a dictionary, for `raw` and `zlib` |
+| `zstd::Reader::new(limit, window_limit)` | A reader for one Zstandard frame |
 | `read(input, output, room)` | Take a piece, and add at most `room` bytes to `output` |
 | `rest()` | The input after the end of the stream |
 
@@ -67,7 +69,20 @@ whole. A name, comment or extra field in a GZIP header can have any size without
 using memory. `gzip::Reader` reads one member. If `rest()` isn't empty, start
 another reader with it.
 
-[A small buffer](examples/raw_reader.rt) · [A file with two GZIP members](examples/gzip_pieces.rt)
+[A small buffer](examples/raw_reader.rt) · [A file with two GZIP members](examples/gzip_pieces.rt) · [Zstandard frames](examples/zstd_pieces.rt)
+
+### Zstandard in pieces
+
+`zstd::Reader` reads one frame, with the same limits as
+[`zstd::decode_frame`](#reading-one-zstandard-frame-unreleased-on-main), and it is
+proved to give the same content and rest. A frame says how far back its copies reach. The reader
+fails if that is more than `window_limit`; 8 MiB is enough for what the `zstd`
+tool writes up to level 19. It keeps about twice the frame's window, and at most one
+block of input that isn't complete yet.
+
+A frame to skip gives `Done` without output, and its payload is never stored.
+Use `decode_frame` if you need the payload. If `rest()` isn't empty, start
+another reader with it.
 
 ## Writing in pieces (unreleased on main)
 
@@ -258,7 +273,7 @@ do not cap input length or all memory used.
 
 Missing, incomplete, unsupported, damaged and over-budget frames return
 `None`. Keep the input if you plan to retry. This API needs a complete
-frame in memory. For a stream of frames, pass the suffix on and subtract
+frame in memory; [`zstd::Reader`](#zstandard-in-pieces) doesn't. For a stream of frames, pass the suffix on and subtract
 each output length as in [the batch reader](examples/zstd_reader.rt).
 Earlier batches can succeed even when a later checksum fails. The aggregate
 readers still check the entire sequence and require at least one data frame.

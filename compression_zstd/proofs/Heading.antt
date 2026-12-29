@@ -1,0 +1,102 @@
+from RattleGenerated.Prelude use ThisTarget
+-- A header with more input after it, and one that isn't all here.
+mod Heading {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.compression_zstd.crate.proofs.Chunks {𝓁} use Longer, byte-short, either-way, inside, later, number-more, number-rest, number-short, through
+from Rattle.compression_zstd.crate.proofs.Listing use long-drop
+from Rattle.compression_zstd.specs use Header, byte_in, header_in, header_long, id_long, number_in, on_some, size_in, size_long, window_in
+from native.Bool use eqb, ltb
+from native.List use drop, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub nothing : {A : Type 0} (bad : Bool) → cond {A = Option A} bad none none ≡ none
+nothing true = refl
+nothing false = refl
+
+pub no-next : {A B : Type 0} (it : Option A) (next : A → Option B) → ((first : A) → it ≡ some first → next first ≡ none) → on_some it next ≡ none
+no-next none _ _ = refl
+no-next (some first) _ all = all first refl
+
+-- ---- The size of the content
+
+size-more : (text more : List ℕ) (long window : ℕ) (single summed : Bool) (start expected : ℕ) → long ≤ length text
+  → size_in (text ++ more) long window single summed start expected ≡ on_some (size_in text long window single summed start expected) (Longer more)
+size-more text more long window single summed start expected enough = by (eqb long 0)
+  where
+    Go : ℕ × List ℕ → Option (Header × List ℕ)
+    Go size = cond (ltb (expected - start) (size.0 + cond (eqb long 2) 256 0)) none (some ((cond single (size.0 + cond (eqb long 2) 256 0) window, true, start + (size.0 + cond (eqb long 2) 256 0), summed), size.1))
+    by : (zeroth : Bool) → cond zeroth (some ((window, false, expected, summed), text ++ more)) (on_some (number_in long (text ++ more)) Go)
+      ≡ on_some (cond zeroth (some ((window, false, expected, summed), text)) (on_some (number_in long text) Go)) (Longer more)
+    by true = refl
+    by false = ap (λ it. on_some it Go) (number-more long text more enough) ∙ later (number_in long text) (Longer more) Go
+      ∙ through (number_in long text) (λ it. Go (it.0, it.1 ++ more)) (λ it. on_some (Go it) (Longer more)) (λ it _.
+          sym (inside (ltb (expected - start) (it.0 + cond (eqb long 2) 256 0)) none (some ((cond single (it.0 + cond (eqb long 2) 256 0) window, true, start + (it.0 + cond (eqb long 2) 256 0), summed), it.1)) (Longer more)))
+      ∙ sym (later (number_in long text) Go (Longer more))
+
+size-short : (text : List ℕ) (long window : ℕ) (single summed : Bool) (start expected : ℕ) → length text < long → size_in text long window single summed start expected ≡ none
+size-short text long window single summed start expected short =
+  ap (λ zeroth. cond zeroth (some ((window, false, expected, summed), text)) (on_some (number_in long text) Go)) (let it : eqb long 0 ≡ false = grind only short in it) ∙ ap (λ it. on_some it Go) (number-short long text short)
+  where
+    Go : ℕ × List ℕ → Option (Header × List ℕ)
+    Go size = cond (ltb (expected - start) (size.0 + cond (eqb long 2) 256 0)) none (some ((cond single (size.0 + cond (eqb long 2) 256 0) window, true, start + (size.0 + cond (eqb long 2) 256 0), summed), size.1))
+
+-- ---- The window
+
+abbrev Wide : ℕ × List ℕ → Option (ℕ × List ℕ)
+Wide code = cond (ltb 536870912 (2 ^ (7 + code.0 / 8) * (8 + code.0 % 8))) none (some (2 ^ (7 + code.0 / 8) * (8 + code.0 % 8), code.1))
+
+pub window-more : (single : Bool) (text more : List ℕ) → cond single 0 1 ≤ length text → window_in single (text ++ more) ≡ on_some (window_in single text) (Longer more)
+window-more true _ _ _ = refl
+window-more false [] _ some-it = absurd (omega some-it)
+window-more false (code ∷ rest) more _ = sym (inside (ltb 536870912 (2 ^ (7 + code / 8) * (8 + code % 8))) none (some (2 ^ (7 + code / 8) * (8 + code % 8), rest)) (Longer more))
+
+window-rest : (single : Bool) (text : List ℕ) (it : ℕ × List ℕ) → window_in single text ≡ some it → length text ≡ cond single 0 1 + length it.1
+window-rest true text it is = (let same : text ≡ it.1 = grind only is in let long = ap length same in omega long)
+window-rest false [] _ is = absurd (grind only is)
+window-rest false (code ∷ rest) it is = by (ltb 536870912 (2 ^ (7 + code / 8) * (8 + code % 8))) is
+  where
+    by : (bad : Bool) → cond bad none (some (2 ^ (7 + code / 8) * (8 + code % 8), rest)) ≡ some it → length (code ∷ rest) ≡ 1 + length it.1
+    by true is = absurd (grind only is)
+    by false is = (let same : rest ≡ it.1 = grind only is in let long = ap length same in omega long)
+
+-- ---- All of it
+
+abbrev Single : (flags : ℕ) → Bool
+Single flags = eqb (flags / 32 % 2) 1
+
+abbrev Named : (flags limit window : ℕ) → ℕ × List ℕ → Option (Header × List ℕ)
+Named flags limit window id = cond (eqb id.0 0) (size_in id.1 (size_long (flags / 64) (Single flags)) window (Single flags) (eqb (flags / 4 % 2) 1) 0 limit) none
+
+abbrev Windowed : (flags limit : ℕ) → ℕ × List ℕ → Option (Header × List ℕ)
+Windowed flags limit window = on_some (number_in (id_long (flags % 4)) window.1) (Named flags limit window.0)
+
+pub header-more : (flags : ℕ) (rest more : List ℕ) (limit : ℕ) → header_long flags ≤ suc (length rest)
+  → header_in (flags ∷ (rest ++ more)) 0 limit ≡ on_some (header_in (flags ∷ rest) 0 limit) (Longer more)
+header-more flags rest more limit enough =
+  either-way (eqb (flags / 8 % 2) 0) (on_some (window_in (Single flags) (rest ++ more)) (Windowed flags limit)) none (on_some (on_some (window_in (Single flags) rest) (Windowed flags limit)) (Longer more)) none (λ _.
+      ap (λ it. on_some it (Windowed flags limit)) (window-more (Single flags) rest more (omega enough))
+        ∙ later (window_in (Single flags) rest) (Longer more) (Windowed flags limit)
+        ∙ through (window_in (Single flags) rest) (λ window. Windowed flags limit (window.0, window.1 ++ more)) (λ window. on_some (Windowed flags limit window) (Longer more)) (λ window window-is.
+            let long = window-rest (Single flags) rest window window-is in
+            ap (λ it. on_some it (Named flags limit window.0)) (number-more (id_long (flags % 4)) window.1 more (omega (long, enough)))
+              ∙ later (number_in (id_long (flags % 4)) window.1) (Longer more) (Named flags limit window.0)
+              ∙ through (number_in (id_long (flags % 4)) window.1) (λ id. Named flags limit window.0 (id.0, id.1 ++ more)) (λ id. on_some (Named flags limit window.0 id) (Longer more)) (λ id id-is.
+                  let (fits, rest-is) = number-rest (id_long (flags % 4)) window.1 id id-is in let less = long-drop window.1 (id_long (flags % 4)) in
+                  ap (λ it. cond (eqb id.0 0) it none) (size-more id.1 more (size_long (flags / 64) (Single flags)) window.0 (Single flags) (eqb (flags / 4 % 2) 1) 0 limit (omega (long, enough, fits, less, ap length rest-is)))
+                    ∙ sym (inside (eqb id.0 0) (size_in id.1 (size_long (flags / 64) (Single flags)) window.0 (Single flags) (eqb (flags / 4 % 2) 1) 0 limit) none (Longer more)))
+              ∙ sym (later (number_in (id_long (flags % 4)) window.1) (Named flags limit window.0) (Longer more)))
+        ∙ sym (later (window_in (Single flags) rest) (Windowed flags limit) (Longer more))) (λ _. refl)
+    ∙ sym (inside (eqb (flags / 8 % 2) 0) (on_some (window_in (Single flags) rest) (Windowed flags limit)) none (Longer more))
+
+pub header-short : (flags : ℕ) (rest : List ℕ) (limit : ℕ) → suc (length rest) < header_long flags → header_in (flags ∷ rest) 0 limit ≡ none
+header-short flags rest limit short =
+  ap (λ it. cond (eqb (flags / 8 % 2) 0) it none) (no-next (window_in (Single flags) rest) (Windowed flags limit) (λ window window-is.
+      let long = window-rest (Single flags) rest window window-is in
+      no-next (number_in (id_long (flags % 4)) window.1) (Named flags limit window.0) (λ id id-is.
+        let (fits, rest-is) = number-rest (id_long (flags % 4)) window.1 id id-is in let less = long-drop window.1 (id_long (flags % 4)) in
+        ap (λ it. cond (eqb id.0 0) it none) (size-short id.1 (size_long (flags / 64) (Single flags)) window.0 (Single flags) (eqb (flags / 4 % 2) 1) 0 limit (omega (long, short, fits, less, ap length rest-is))) ∙ nothing (eqb id.0 0))))
+    ∙ nothing (eqb (flags / 8 % 2) 0)

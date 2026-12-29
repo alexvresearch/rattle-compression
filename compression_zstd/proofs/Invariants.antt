@@ -2,12 +2,13 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.compression_zstd.crate.given {𝓁} as goal
 use Rattle.compression_zstd.specs as specs
+use Rattle.compression_codecs.specs as pieces
 from RattleGenerated.Prelude use ⊤
 from Prim.Native.Nat use max, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌^◌, ◌≤◌, ◌<◌
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_or, length, replicate, take
-from std.Bool use Bool, cond, false
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Option use none, some
@@ -415,4 +416,17 @@ search-impl-Places-steps = record {
       × specs.Found now.input.now (now.self.old.recent.0, now.self.old.recent.1, now.self.old.recent.2) literals now.pos now.end now.found;
   };
   loop-self-measure = λ now. now.end - now.pos;
+}
+
+abbrev pub checksum-impl-Hash-add : goal.checksum-impl-Hash-add-given {0}
+checksum-impl-Hash-add = record {
+  loop-rest = λ now. (now.self.old.long ≡ true) × ((more : List ℕ) → specs.hash_end now.args.self.old (now.bytes.now ++ more)
+    ≡ specs.ended_with true (specs.lanes_now now.self.old) (now.self.old.size + length more) (now.rest.now ++ more));
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub pieces-impl-Reader-read : goal.pieces-impl-Reader-read-given {0}
+pieces-impl-Reader-read = record {
+  loop-step = λ now. specs.Sound now.self.old × (now.start ≡ length now.args.output.old) × pieces.Reads (specs.zstd_to_come now.args.self.old) (specs.zstd_to_come now.self.old) now.input.now now.args.output.old now.output.old now.room;
+  loop-step-measure = λ now. specs.ahead_now now.self;
 }

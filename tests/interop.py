@@ -126,6 +126,7 @@ def program(frames):
     # The single-file runner reads its source from a tar stream. Embed the
     # reference bytes so this check also works with a remote Docker daemon.
     source = r'''use compression::{adler, crc, gzip, lz4, raw, snappy_frames, zlib, zstd};
+use compression::Progress;
 use compression::pages::{Decoder, Descriptor, Encoder, FlatColumn, Format, Reader, V2Descriptor};
 use std::io::{self, Write};
 
@@ -261,6 +262,24 @@ fn main() {
     records[{len(stream) - 1}] ^= 1;
     assert!(zstd::decode_frame(&records[{len(first) + 11}..], original.len(), cap).is_none());
     assert!(zstd::decode_within(&records, original.len()).is_none());
+"""
+    # The same tool's frames at several settings, read in pieces.
+    for command in TOOLS["zstd::decode_within"]:
+        frame = subprocess.check_output(command, input=DATA)
+        source += f"""
+    let packed: Vec<u8> = vec!{list(frame)};
+    let mut reader = zstd::Reader::new(original.len(), cap);
+    let mut whole = Vec::new();
+    let mut at = 0;
+    loop {{
+        let end = (at + 997).min(packed.len());
+        match reader.read(&packed[at..end], &mut whole, 5000) {{
+            Progress::Done => break,
+            Progress::Failed => panic!("failed"),
+            _ => at = end,
+        }}
+    }}
+    assert!(whole == original);
 """
     # Extract the one compressed raw block produced by the LZ4 CLI.
     # Cross-check the frame using the same external dictionary.

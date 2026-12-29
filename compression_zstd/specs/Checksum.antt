@@ -3,10 +3,11 @@ mod Checksum where
 
 from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use of_little_endian, rotate_left
+from Rattle.compression_zstd.types use checksum-Hash
 from native.Bool use ltb
 from native.List use drop, length, take
-from std.Bool use cond
-from std.List use List, [], ◌∷◌
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌, ◌∷◌
 
 abbrev pub p1 : ℕ
 p1 = 11400714785074694791
@@ -92,3 +93,20 @@ xxh64 bytes =
 -- A frame keeps its low 32 bits.
 abbrev pub xxh64_low : List ℕ → ℕ
 xxh64_low bytes = xxh64 bytes % 2 ^ 32
+
+-- ---- Bytes that come in pieces
+
+abbrev pub lanes_next : Lanes → List ℕ → Lanes
+lanes_next (a, b, c, d) bytes = (mix a (long_at bytes 0), mix b (long_at bytes 8), mix c (long_at bytes 16), mix d (long_at bytes 24))
+
+abbrev pub lanes_now : checksum-Hash → Lanes
+lanes_now it = (it.a, it.b, it.c, it.d)
+
+-- The checksum of all bytes so far with these after them. `long` says whether there was a round.
+abbrev pub ended_with : (long : Bool) → Lanes → (size : ℕ) → List ℕ → ℕ
+ended_with long lanes size bytes =
+  let start : ℕ × List ℕ = cond long (rounds (length bytes) lanes bytes) (cond (ltb (length bytes) 32) (p5, bytes) (rounds (length bytes) lanes bytes)) in
+  avalanche (tail (length start.1) (plus_64 start.0 size) start.1)
+
+abbrev pub hash_end : checksum-Hash → List ℕ → ℕ
+hash_end it more = ended_with it.long (lanes_now it) (it.size + length more) (it.held ++ more)

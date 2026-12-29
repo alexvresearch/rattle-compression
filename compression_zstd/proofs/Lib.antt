@@ -19,6 +19,12 @@ pub mod Pieces
 pub mod Tallies
 pub mod Search
 pub mod Steps
+pub mod Hashing
+pub mod Chunks
+pub mod Sliding
+pub mod Heading
+pub mod Stepping
+pub mod Piecewise
 from Rattle.compression_zstd.crate.proofs.Powers use
     at-least-10, at-least-11, at-least-17, at-least-64, at-most-11, at-most-16, at-most-40, at-most-9,
     filled-as, narrow, shifted-one, top-bits

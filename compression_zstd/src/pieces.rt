@@ -1,0 +1,258 @@
+//! Reading a frame in pieces.
+
+use compression_codecs::Progress;
+use crate::{MAGIC, MAX_BLOCK};
+use crate::checksum::Hash;
+use crate::decode::{block, header, id_long, size_long, Cursor, MAX_WINDOW};
+use crate::sequences::History;
+
+ghost { use Rattle.compression_codecs.specs as pieces };
+ghost { from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.List use drop, length };
+ghost { from std.List use List, [], ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// Content that is out is dropped in parts of at least this size.
+const PART: usize = 262144;
+
+/// Where the reader is.
+#[derive(Drop)]
+enum Stage {
+    /// The magic number and the header.
+    Head,
+    /// So many bytes of a frame to skip.
+    Skip(usize),
+    Blocks,
+    Trailer,
+    Over,
+    Broken,
+}
+
+/// Reads one Zstandard frame in pieces, which can end anywhere. It goes past a
+/// frame to skip without output. The bytes after the frame can be another one.
+#[derive(Drop)]
+pub struct Reader {
+    /// The input. Up to `at` it is used.
+    held: Vec<u8>,
+    at: usize,
+    stage: Stage,
+    /// What the frame can have, and what its header says once it is here.
+    window: usize,
+    end: usize,
+    sized: bool,
+    summed: bool,
+    history: History,
+    /// The last content, as much as a copy can reach. Up to `sent` it is out.
+    out: Vec<u8>,
+    sent: usize,
+    /// The checksum of all content, if the frame has one.
+    hash: Hash,
+    ghost inside: { at ≤ length held },
+    ghost given: { sent ≤ length out },
+    ghost room: { length out ≤ end },
+    ghost fresh: { specs.Unused stage history out hash },
+}
+
+/// What a step did.
+#[derive(Clone, Copy, Drop, PartialEq, Eq)]
+enum Step { On, Input, Output, Done, Failed }
+
+/// How long a header is, from its first byte.
+fn header_long(flags: usize) -> usize
+    requires { flags < 256 }
+    ensures { result ≡ specs.header_long flags }
+{
+    let single = flags / 32 % 2 == 1;
+    1 + (if single { 0 } else { 1 }) + id_long(flags % 4) + size_long(flags / 64, single)
+}
+
+/// Whether the block is too large, or all of it is here.
+fn whole(text: &[u8], window: usize) -> bool
+    ensures { result ≡ specs.chunk_whole text.now window }
+{
+    let Some(head) = (Cursor { rest: text }).number(3) else { return false; };
+    let n = head / 8;
+    n > window.min(MAX_BLOCK) || text.len() - 3 >= (if head / 2 % 4 == 1 { 1 } else { n })
+}
+
+impl Reader {
+    /// The content can have at most `limit` bytes, and copies can reach at most
+    /// `window` bytes back. 8 MiB is enough for most frames.
+    pub fn new(limit: usize, window: usize) -> Reader
+        ensures { (more : List ℕ) → specs.zstd_to_come result more ≡ specs.frame_step more limit window }
+    {
+        Reader {
+            held: Vec::new(), at: 0, stage: Stage::Head, window, end: limit, sized: false, summed: false,
+            history: History::new(), out: Vec::new(), sent: 0, hash: Hash::new(),
+        }
+    }
+
+    /// The magic number and the header, once they are here.
+    fn head(&mut self) -> Step
+        requires { specs.In_head self.old }
+        ensures same { specs.Same self.old self.new }
+        ensures tells { specs.Tells result self.new }
+        ensures onward { specs.Went_on result → specs.ahead_now self.new < specs.ahead_now self.old }
+    {
+        let text = &self.held[self.at..];
+        let mut source = Cursor { rest: text };
+        let Some(tag) = source.number(4) else { return Step::Input; };
+        if tag == MAGIC {
+            if text.len() < 5 || text.len() - 4 < header_long(text[4] as usize) { return Step::Input; }
+            let Some(head) = header(&mut source, 0, self.end) else { self.stage = Stage::Broken; return Step::Failed; };
+            if head.window > self.window.min(MAX_WINDOW) { self.stage = Stage::Broken; return Step::Failed; }
+            self.at = self.held.len() - source.rest.len();
+            self.stage = Stage::Blocks;
+            self.window = head.window;
+            self.end = head.end;
+            self.sized = head.sized;
+            self.summed = head.summed;
+            return Step::On;
+        }
+        if tag / 16 != 0x184d2a5 { self.stage = Stage::Broken; return Step::Failed; }
+        let Some(size) = source.number(4) else { return Step::Input; };
+        self.at = self.held.len() - source.rest.len();
+        self.stage = Stage::Skip(size);
+        Step::On
+    }
+
+    /// Go past the content of a frame to skip.
+    fn skip(&mut self, size: usize) -> Step
+        requires { specs.In_skip self.old size }
+        ensures same { specs.Same self.old self.new }
+        ensures tells { specs.Tells result self.new }
+        ensures onward { specs.Went_on result → specs.ahead_now self.new < specs.ahead_now self.old }
+    {
+        let here = self.held.len() - self.at;
+        if here < size {
+            self.at = self.held.len();
+            self.stage = Stage::Skip(size - here);
+            return Step::Input;
+        }
+        self.at += size;
+        self.stage = Stage::Over;
+        Step::On
+    }
+
+    /// Forget content that no copy can reach, once there is much of it.
+    fn slide(&mut self)
+        requires out { self.old.sent ≡ length self.old.out }
+        requires stage { specs.In_blocks self.old }
+        ensures same { specs.Same self.old self.new }
+        ensures sent { self.new.sent ≡ length self.new.out }
+        ensures rest { (self.new.stage ≡ self.old.stage) × (self.new.held ≡ self.old.held) × (self.new.at ≡ self.old.at) }
+    {
+        let len = self.out.len();
+        if len < self.window || len - self.window < self.window.max(PART) { return; }
+        let cut = len - self.window;
+        self.out = self.out[cut..].to_vec();
+        self.sent = self.out.len();
+        self.end -= cut;
+    }
+
+    /// The next block, once all of it is here.
+    fn next(&mut self) -> Step
+        requires out { self.old.sent ≡ length self.old.out }
+        requires stage { specs.In_blocks self.old }
+        ensures same { specs.Same self.old self.new }
+        ensures tells { specs.Tells result self.new }
+        ensures onward { specs.Went_on result → specs.ahead_now self.new < specs.ahead_now self.old }
+    {
+        self.slide();
+        let text = &self.held[self.at..];
+        if !whole(text, self.window) { return Step::Input; }
+        let mut source = Cursor { rest: text };
+        let Some(last) = block(&mut source, &mut self.history, &mut self.out, 0, self.window, self.end) else {
+            self.out = Vec::new();
+            self.sent = 0;
+            self.stage = Stage::Broken;
+            return Step::Failed;
+        };
+        self.at = self.held.len() - source.rest.len();
+        if self.summed { self.hash.add(&self.out[self.sent..]); }
+        if last { self.stage = Stage::Trailer; }
+        Step::On
+    }
+
+    /// The checksum, if there is one, once it is here.
+    fn last(&mut self) -> Step
+        requires out { self.old.sent ≡ length self.old.out }
+        requires stage { specs.In_trailer self.old }
+        ensures same { specs.Same self.old self.new }
+        ensures tells { specs.Tells result self.new }
+        ensures onward { specs.Went_on result → specs.ahead_now self.new < specs.ahead_now self.old }
+    {
+        if self.sized && self.out.len() != self.end { self.stage = Stage::Broken; return Step::Failed; }
+        if self.summed {
+            let mut source = Cursor { rest: &self.held[self.at..] };
+            let Some(sum) = source.number(4) else { return Step::Input; };
+            if sum != self.hash.end() as usize { self.stage = Stage::Broken; return Step::Failed; }
+            self.at = self.held.len() - source.rest.len();
+        }
+        self.stage = Stage::Over;
+        Step::On
+    }
+
+    /// Give out content, or do what comes next.
+    fn step(&mut self, output: &mut Vec<u8>, room: usize) -> Step
+        ensures same { specs.Gives self.old self.new output.old output.new room }
+        ensures tells { specs.Tells_room result self.new (length output.new - length output.old) room }
+        ensures onward { specs.Went_on result → specs.ahead_now self.new < specs.ahead_now self.old }
+    {
+        match self.stage {
+            Stage::Head => self.head(),
+            Stage::Skip(size) => self.skip(size),
+            Stage::Over => Step::Done,
+            Stage::Broken => Step::Failed,
+            Stage::Blocks | Stage::Trailer => {
+                if self.sent < self.out.len() {
+                    let size = (self.out.len() - self.sent).min(room);
+                    output.extend_from_slice(&self.out[self.sent..self.sent + size]);
+                    self.sent += size;
+                    return if self.sent < self.out.len() { Step::Output } else { Step::On };
+                }
+                if let Stage::Blocks = self.stage { self.next() } else { self.last() }
+            }
+        }
+    }
+
+    /// Forget used input, once it is more than the rest.
+    fn trim(&mut self)
+        ensures { (more : List ℕ) → specs.zstd_to_come self.new more ≡ specs.zstd_to_come self.old more }
+        ensures rest { specs.zstd_rest self.new ≡ specs.zstd_rest self.old }
+    {
+        if self.at > self.held.len() / 2 {
+            self.held = self.held[self.at..].to_vec();
+            self.at = 0;
+        }
+    }
+
+    /// Take the next piece of input, and add at most `room` bytes to the output.
+    pub fn read(&mut self, input: &[u8], output: &mut Vec<u8>, room: usize) -> Progress
+        ensures same { pieces.Reads (specs.zstd_to_come self.old) (specs.zstd_to_come self.new) input.now output.old output.new room }
+        ensures tells { pieces.Reports result (specs.zstd_to_come self.new) (specs.zstd_rest self.new) (length output.new - length output.old) room }
+    {
+        self.held.extend_from_slice(input);
+        let start = output.len();
+        loop {
+            let step = self.step(output, room - (output.len() - start));
+            if step != Step::On {
+                self.trim();
+                return match step {
+                    Step::Input => Progress::Input,
+                    Step::Output => Progress::Output,
+                    Step::Done => Progress::Done,
+                    _ => Progress::Failed,
+                };
+            }
+        }
+    }
+
+    /// The input after the end of the frame, once `read` says `Done`.
+    pub fn rest(&self) -> &[u8]
+        ensures { result.now ≡ specs.zstd_rest self.now }
+    {
+        &self.held[self.at..]
+    }
+}

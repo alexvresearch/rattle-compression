@@ -1,7 +1,9 @@
 //! Low 32 bits of seed-zero XXH64, as required by RFC 8878.
 //! <https://github.com/Cyan4973/xxHash/blob/dev/doc/xxhash_spec.md>
 
-ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌, ◌<◌ };
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌, ◌<◌, ◌%◌, ◌^◌ };
+ghost { from std.Bool use true };
+ghost { from std.List use List, [], ◌++◌ };
 ghost { from native.List use length };
 ghost { from std.Path use ◌≡◌ };
 
@@ -120,4 +122,68 @@ pub(crate) fn checksum(bytes: &[u8]) -> u32
     let (sum, rest) = if bytes.len() >= 32 { rounds(bytes) } else { (P5, bytes) };
     let sum = avalanche(tail(sum.wrapping_add(bytes.len() as u64), rest));
     (sum % (1 << 32)) as u32
+}
+
+/// The checksum of bytes that come in pieces.
+#[derive(Drop)]
+pub(crate) struct Hash {
+    a: u64,
+    b: u64,
+    c: u64,
+    d: u64,
+    /// Whether the lanes have had a round.
+    long: bool,
+    size: u64,
+    /// The bytes after the last round.
+    held: Vec<u8>,
+    ghost few: { length held < 32 },
+}
+
+impl Hash {
+    pub(crate) fn new() -> Hash
+        ensures { (more : List _) → specs.hash_end result more ≡ specs.xxh64 more }
+    {
+        Hash { a: P1.wrapping_add(P2), b: P2, c: 0, d: 0u64.wrapping_sub(P1), long: false, size: 0, held: Vec::new() }
+    }
+
+    /// One round. What is held doesn't matter to it.
+    fn round(&mut self, bytes: &[u8])
+        requires { 32 ≤ length bytes.now }
+        ensures { specs.lanes_now self.new ≡ specs.lanes_next (specs.lanes_now self.old) bytes.now }
+        ensures same { (self.new.long ≡ true) × (self.new.size ≡ self.old.size) × (self.new.held ≡ self.old.held) }
+    {
+        self.a = mix(self.a, word(bytes, 0));
+        self.b = mix(self.b, word(bytes, 8));
+        self.c = mix(self.c, word(bytes, 16));
+        self.d = mix(self.d, word(bytes, 24));
+        self.long = true;
+    }
+
+    pub(crate) fn add(&mut self, bytes: &[u8])
+        ensures { (more : List _) → specs.hash_end self.old (bytes.now ++ more) ≡ specs.hash_end self.new more }
+    {
+        self.size = self.size.wrapping_add(bytes.len() as u64);
+        let missing = 32 - self.held.len();
+        if bytes.len() < missing {
+            self.held.extend_from_slice(bytes);
+            return;
+        }
+        let mut first = core::mem::replace(&mut self.held, Vec::new());
+        first.extend_from_slice(&bytes[..missing]);
+        self.round(&first);
+        let mut rest = &bytes[missing..];
+        while rest.len() >= 32 {
+            self.round(rest);
+            rest = &rest[32..];
+        }
+        self.held = rest.to_vec();
+    }
+
+    /// The low 32 bits.
+    pub(crate) fn end(&self) -> u32
+        ensures { result ≡ specs.hash_end self.now [] % 2 ^ 32 }
+    {
+        let sum = if self.long { joined_lanes(self.a, self.b, self.c, self.d) } else { P5 };
+        (avalanche(tail(sum.wrapping_add(self.size), &self.held)) % (1 << 32)) as u32
+    }
 }
