@@ -117,6 +117,16 @@ def tool_program(data):
             sink.write_all(&(encoded.len() as u32).to_le_bytes()).unwrap();
             sink.write_all(&encoded).unwrap();
         }
+        // The same in pieces, with a flush after each tenth one.
+        let mut writer = zstd::Writer::with_checksum(level);
+        let mut encoded = Vec::new();
+        for (i, piece) in original.chunks(7919).enumerate() {
+            writer.write(piece, &mut encoded);
+            if i % 10 == 9 { writer.flush(&mut encoded); }
+        }
+        writer.finish(&mut encoded);
+        sink.write_all(&(encoded.len() as u32).to_le_bytes()).unwrap();
+        sink.write_all(&encoded).unwrap();
     }
 """
     return "use compression::{lz4, zstd};\nuse std::io::{self, Write};\n" + source + "}\n"
@@ -549,7 +559,12 @@ def main():
             raise ValueError(f"Wrong Zstandard content checksum at level {level}")
         if subprocess.check_output(["zstd", "-q", "-d", "-c"], input=frame) != data:
             raise ValueError(f"Checksummed Zstandard level {level} changed the original bytes")
+        size, = struct.unpack("<I", result[:4])
+        frame, result = result[4:4 + size], result[4 + size:]
+        if subprocess.check_output(["zstd", "-q", "-d", "-c"], input=frame) != data or frame[-4:] != reference[-4:]:
+            raise ValueError(f"Zstandard level {level} in pieces changed the original bytes")
     print("ok checksummed levels 1 to 9, read by zstd and compared to zstd --check")
+    print("ok frames written in pieces at levels 1 to 9, read by zstd")
     if result:
         raise ValueError("Unexpected trailing output")
     for tool, found in sizes.items():

@@ -286,7 +286,7 @@ block-past input (tree, ll, of, ml, recent) gone keep window limit enough =
     Go out limit literals = cond (ltb (length input) literals.0.1) none (block_with (drop literals.0.1 input) literals.1 ll of ml recent literals.0.0 out 0 window limit)
 
 -- For blocks: the content is in the first part.
-abbrev Block : (gone : List ℕ) → Chunk × List ℕ → Option (Chunk × List ℕ)
+abbrev pub Block : (gone : List ℕ) → Chunk × List ℕ → Option (Chunk × List ℕ)
 Block gone it = some ((it.0.0, it.0.1, gone ++ it.0.2), it.1)
 
 chunk-with-past : (text : List ℕ) (kind n : ℕ) (last : Bool) (past : Past) (gone keep : List ℕ) (window end : ℕ) → window ≤ length keep
@@ -322,7 +322,7 @@ chunk-with-past text kind n last past gone keep window end enough = by (eqb kind
         ∙ sym (later (taken n text) (Packed last past keep window end) (Block gone))
     by false false false = refl
 
-chunk-past : (text : List ℕ) (past : Past) (gone keep : List ℕ) (window end : ℕ) → window ≤ length keep
+pub chunk-past : (text : List ℕ) (past : Past) (gone keep : List ℕ) (window end : ℕ) → window ≤ length keep
   → chunk_in text past (gone ++ keep) 0 window (length gone + end) ≡ on_some (chunk_in text past keep 0 window end) (Block gone)
 chunk-past text past gone keep window end enough =
   through (number_in 3 text) (Headed past (gone ++ keep) window (length gone + end)) (λ head. on_some (Headed past keep window end head) (Block gone)) (λ head _.

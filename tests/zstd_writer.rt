@@ -1,0 +1,112 @@
+//! A Zstandard frame written in pieces has to read back as all of the input.
+
+use compression::{Progress, zstd};
+
+#[derive(Drop)]
+struct Dice { seed: u64 }
+
+impl Dice {
+    fn next(&mut self, below: usize) -> usize {
+        self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((self.seed >> 33) as usize) % below
+    }
+}
+
+/// Text with runs, noise and far repeats.
+fn text(dice: &mut Dice, size: usize) -> Vec<u8> {
+    let mut output = Vec::with_capacity(size);
+    while output.len() < size {
+        match dice.next(4) {
+            0 => { let byte = dice.next(256) as u8; for _ in 0..dice.next(300) { output.push(byte); } }
+            1 => { for _ in 0..dice.next(200) { output.push(dice.next(256) as u8); } }
+            2 => { for _ in 0..dice.next(200) { output.push(b'a' + dice.next(5) as u8); } }
+            _ => {
+                if output.len() > 0 {
+                    let far = 1 + dice.next(output.len().min(40000));
+                    for _ in 0..dice.next(400) { let byte = output[output.len() - far]; output.push(byte); }
+                }
+            }
+        }
+    }
+    output.truncate(size);
+    output
+}
+
+
+/// Write with pieces of random sizes and some flushes. A reader that gets each
+/// output at once has to have all input at every flush.
+fn write(dice: &mut Dice, level: u32, summed: bool, input: &[u8], piece: usize) -> Vec<u8> {
+    let mut writer = if summed { zstd::Writer::with_checksum(level) } else { zstd::Writer::new(level) };
+    let mut reader = zstd::Reader::new(input.len(), 4 * 1024 * 1024);
+    let mut whole = Vec::new();
+    let mut output = Vec::new();
+    let mut back = Vec::new();
+    let mut at = 0;
+    while at < input.len() {
+        let size = dice.next(piece + 1).min(input.len() - at);
+        writer.write(&input[at..at + size], &mut output);
+        at += size;
+        let flush = dice.next(8) == 0;
+        if flush { writer.flush(&mut output); }
+        assert!(reader.read(&output, &mut back, input.len()) == Progress::Input);
+        if flush { assert!(back.len() == at); }
+        whole.extend_from_slice(&output);
+        output.clear();
+    }
+    writer.finish(&mut output);
+    assert!(reader.read(&output, &mut back, input.len()) == Progress::Done);
+    assert!(reader.rest().is_empty());
+    assert!(back == input);
+    whole.extend_from_slice(&output);
+    whole
+}
+
+fn main() {
+    let mut dice = Dice { seed: 20261229 };
+    for round in 0..120 {
+        let size = match round % 4 { 0 => dice.next(4), 1 => dice.next(3000), 2 => dice.next(200000), _ => 131072 * dice.next(4) };
+        let input = text(&mut dice, size);
+        let level = dice.next(11) as u32;
+        let piece = if round % 3 == 0 { 1 + dice.next(size + 1) } else { 1 + size / 6 };
+        let summed = round % 2 == 0;
+        let mut packed = write(&mut dice, level, summed, &input, piece);
+        assert!(zstd::decode(&packed, input.len()).unwrap() == input);
+        if size > 0 { assert!(zstd::decode_within(&packed, input.len() - 1).is_none()); }
+        // Another frame can follow.
+        packed.extend_from_slice(b"next");
+        let frame = zstd::decode_frame(&packed, input.len(), 4 * 1024 * 1024).unwrap();
+        assert!(frame.data == input);
+        assert!(frame.rest == b"next");
+        if summed && size > 0 {
+            let at = packed.len() - 6;
+            packed[at] ^= 1;
+            assert!(zstd::decode_frame(&packed, input.len(), 4 * 1024 * 1024).is_none());
+        }
+    }
+
+    // Much more than a window, with copies from just inside and outside of it.
+    let part = text(&mut dice, 500_000);
+    let mut long = Vec::new();
+    for i in 0..9 {
+        long.extend_from_slice(&part);
+        let size = 24280 + i * 3;
+        long.extend_from_slice(&text(&mut dice, size));
+    }
+    let mut sizes = Vec::new();
+    for level in [1, 3, 9] {
+        let packed = write(&mut dice, level, true, &long, 300_000);
+        assert!(zstd::decode(&packed, long.len()).unwrap() == long);
+        sizes.push(packed.len());
+    }
+    // Level 3 reaches back to the last copy of the part, and so it is written once.
+    assert!(sizes[1] * 2 < zstd::encode_at(&part, 3).len() * 9);
+
+    // Bytes that don't shrink are stored, with three bytes for each block.
+    let noise: Vec<u8> = (0..400_000).map(|_| dice.next(256) as u8).collect();
+    let mut writer = zstd::Writer::new(3);
+    let mut packed = Vec::new();
+    writer.write(&noise, &mut packed);
+    writer.finish(&mut packed);
+    assert!(packed.len() == 6 + 4 * 3 + noise.len());
+    println!("ok Zstandard frames written in pieces, {} bytes as {:?}", long.len(), sizes);
+}

@@ -1,0 +1,76 @@
+-- A frame that is written in pieces.
+mod Pour where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.compression_zstd.specs.Blocks use Past, fresh, past_now
+from Rattle.compression_zstd.specs.Checksum use hash_end, xxh64
+from Rattle.compression_zstd.specs.Frames use chunks_in, decoded
+from Rattle.compression_zstd.specs.Pieces use frame_step
+from Rattle.compression_zstd.types use pour-Writer
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- Each place is lower by `cut`, down to zero.
+abbrev pub Lowered : (cut : ℕ) → (old new : List ℕ) → Type 0
+Lowered cut old new = (length new ≡ length old) × ((i : ℕ) → get_or new i 0 ≡ get_or old i 0 - cut)
+
+-- The window descriptor of the three windows that the writer uses, RFC 8878 section 3.1.1.1.2.
+abbrev pub Window : (window code : ℕ) → Type 0
+Window window code = ((window ≡ 524288) × (code ≡ 72)) ⊎ ((window ≡ 2097152) × (code ≡ 88)) ⊎ ((window ≡ 4194304) × (code ≡ 96))
+
+-- The magic number, flags without a size, and the window.
+abbrev pub opening : (summed : Bool) → (code : ℕ) → List ℕ
+opening summed code = 40 ∷ (181 ∷ (47 ∷ (253 ∷ (cond summed 4 0 ∷ (code ∷ [])))))
+
+-- A reader that is past these blocks has `done`, whatever comes next.
+unfoldable pub Reaches : (body done : List ℕ) → Past → (window : ℕ) → Type 0
+Reaches body done past window = (more : List ℕ) (end : ℕ) → length done ≤ end
+  → chunks_in (length (body ++ more)) (body ++ more) fresh [] 0 window end ≡ chunks_in (length more) more past done 0 window end
+
+-- The writer has the end of the content, and knows what a reader has kept.
+abbrev pub Knows : (done : List ℕ) → Past → pour-Writer → Type 0
+Knows done past it = it.plain ≡ false → (past ≡ past_now it.history)
+  × ((gone : List ℕ) × (done ≡ gone ++ it.text) × ((gone ≡ []) ⊎ (it.window ≤ length it.text)))
+
+abbrev pub Sums : (text : List ℕ) → pour-Writer → Type 0
+Sums text it = it.summed ≡ true → (more : List ℕ) → hash_end it.hash more ≡ xxh64 (text ++ more)
+
+-- `out` and what waits in the writer are the start of a frame for `text`.
+unfoldable pub Fills : (out text : List ℕ) → pour-Writer → Type 0
+Fills out text it = (code : ℕ) × (body done : List ℕ) × (past : Past) × Window it.window code
+  × (out ++ it.head ≡ opening it.summed code ++ body) × (text ≡ done ++ it.wait)
+  × Reaches body done past it.window × Knows done past it × Sums text it
+
+-- The writer took this input, and the output got more.
+unfoldable pub Fills_on : (old new : pour-Writer) → (input before after : List ℕ) → Type 0
+Fills_on old new input before after = (added : List ℕ) × (after ≡ before ++ added)
+  × ((out text : List ℕ) → Fills out text old → Fills (out ++ added) (text ++ input) new)
+
+-- A reader that has `out` has all of the text.
+unfoldable pub Seen : (out text : List ℕ) → Type 0
+Seen out text = (summed : Bool) × (code window : ℕ) × (body : List ℕ) × (past : Past) × Window window code
+  × (out ≡ opening summed code ++ body) × Reaches body text past window
+
+-- All blocks are in `out`, and only a checksum can be missing.
+unfoldable pub Full : (out text : List ℕ) → pour-Writer → Type 0
+Full out text it = (code : ℕ) × (body : List ℕ) × Window it.window code × (out ≡ opening it.summed code ++ body)
+  × ((more : List ℕ) (end : ℕ) → length text ≤ end → chunks_in (length (body ++ more)) (body ++ more) fresh [] 0 it.window end ≡ some (text, more))
+  × Sums text it
+
+-- The last block is out.
+unfoldable pub Fills_up : (old new : pour-Writer) → (before after : List ℕ) → Type 0
+Fills_up old new before after = (added : List ℕ) × (after ≡ before ++ added)
+  × ((out text : List ℕ) → Fills out text old → Full (out ++ added) text new)
+
+-- A frame for this text. Whatever follows it stays for the next reader.
+unfoldable pub Frame_for : (frame text : List ℕ) → Type 0
+Frame_for frame text = (decoded frame (length text) ≡ some text)
+  × ((more : List ℕ) (limit window : ℕ) → length text ≤ limit → 4194304 ≤ window → frame_step (frame ++ more) limit window ≡ some (text, more))
+
+unfoldable pub Finishes : (old : pour-Writer) → (before after : List ℕ) → Type 0
+Finishes old before after = (added : List ℕ) × (after ≡ before ++ added)
+  × ((out text : List ℕ) → Fills out text old → Frame_for (out ++ added) text)

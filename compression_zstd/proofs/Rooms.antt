@@ -1,0 +1,204 @@
+from RattleGenerated.Prelude use ThisTarget
+-- A block that fits within a limit gives the same within a larger one.
+mod Rooms {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.compression_zstd.crate.proofs.Chunks {𝓁} use held
+from Rattle.compression_zstd.crate.proofs.Sliding {𝓁} use never, right
+from Rattle.compression_zstd.specs use Chunk, Coding, Past, Recent, Rest, Section, Step, Table, Three, Tree, Turn, back_end, block_in, block_with, byte_in, chunk_in, chunk_with, coded_literals, copied, count_in, field_at, grown_by, literals_in, number_in, on_some, plain_header, plain_literals, section_out, sequences_in, size_width, start_in, step_in, steps_from, taken, three_in, turn_after
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, replicate, take
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌++◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+-- ---- Results that stay
+
+on-both : {A B : Type 0} (one two : Option A) (f g : A → Option B) {end : B} → ((it : A) → one ≡ some it → two ≡ some it) → ((it : A) → f it ≡ some end → g it ≡ some end)
+  → on_some one f ≡ some end → on_some two g ≡ some end
+on-both one two f g first next is = let (it, it-is, last) = held one f is in ap (λ it. on_some it g) (first it it-is) ∙ next it last
+
+on-next : {A B : Type 0} (one : Option A) (f g : A → Option B) {end : B} → ((it : A) → f it ≡ some end → g it ≡ some end) → on_some one f ≡ some end → on_some one g ≡ some end
+on-next one f g next is = on-both one one f g (λ _ is. is) next is
+
+on-cond : {A : Type 0} (bad : Bool) (one two three four : Option A) {end : A} → (one ≡ some end → three ≡ some end) → (two ≡ some end → four ≡ some end) → cond bad one two ≡ some end → cond bad three four ≡ some end
+on-cond true _ _ _ _ first _ is = first is
+on-cond false _ _ _ _ _ second is = second is
+
+roomy : (room more size : ℕ) → room ≤ more → ltb room size ≡ false → ltb more size ≡ false
+roomy room more size less is = let fits : size ≤ room = grind only is in let still : size ≤ more = omega (fits, less) in grind only still
+
+on-room : {A : Type 0} (room more size : ℕ) (one two : Option A) {end : A} → room ≤ more → (one ≡ some end → two ≡ some end) → cond (ltb room size) none one ≡ some end → cond (ltb more size) none two ≡ some end
+on-room room more size one two less next is =
+  let (fine, last) = right (ltb room size) one is in ap (λ it. cond it none two) (roomy room more size less fine) ∙ next last
+
+second-bad : (a b c : Bool) → (a || (b || c)) ≡ false → b ≡ false
+second-bad true _ _ is = absurd (grind only is)
+second-bad false true _ is = absurd (grind only is)
+second-bad false false _ _ = refl
+
+-- ---- Sequences
+
+one-wide : (window limit more : ℕ) (step : Step) (pending out : List ℕ) (it : List ℕ × List ℕ) → limit ≤ more
+  → grown_by 0 window limit step pending out ≡ some it → grown_by 0 window more step pending out ≡ some it
+one-wide window limit more (literals, matched, recent) pending out it less is =
+  let far = ltb window recent.0 || ltb (length out - 0 + literals) recent.0 in
+  let put : Option (List ℕ × List ℕ) = on_some (taken literals pending) (λ it. some (it.1, copied recent.0 matched (out ++ it.0))) in
+  let (fine, _) = right (eqb recent.0 0 || (ltb (limit - length out) (literals + matched) || far)) put is in
+  let was = second-bad (eqb recent.0 0) (ltb (limit - length out) (literals + matched)) far fine in
+  let now = roomy (limit - length out) (more - length out) (literals + matched) (omega only less) was in
+  ap (λ it. cond (eqb recent.0 0 || (it || far)) none put) (now ∙ sym was) ∙ is
+
+abbrev After : (count : ℕ) → Coding → List ℕ → Turn → ℕ → Option (Turn × ℕ)
+After count coding input turn end = cond (eqb count 0) (some (turn, end)) (turn_after coding turn input end)
+
+steps-wide : (count : ℕ) (coding : Coding) (input : List ℕ) (window limit more : ℕ) (turn : Turn) (recent : Recent) (end : ℕ) (pending out : List ℕ) (it : Rest) → limit ≤ more
+  → steps_from count coding input 0 window limit turn recent end pending out ≡ some it → steps_from count coding input 0 window more turn recent end pending out ≡ some it
+steps-wide zero _ _ _ _ _ _ _ _ _ _ _ _ is = is
+steps-wide (suc count) coding input window limit more turn recent end pending out it less is =
+  on-next (step_in coding turn recent input end) (λ step. on_some (grown_by 0 window limit step.0 pending out) (Grow limit step)) (λ step. on_some (grown_by 0 window more step.0 pending out) (Grow more step)) (λ step.
+    on-both (grown_by 0 window limit step.0 pending out) (grown_by 0 window more step.0 pending out) (Grow limit step) (Grow more step) (λ grown. one-wide window limit more step.0 pending out grown less) (λ grown.
+      on-next (After count coding input turn step.1) (Go limit step grown) (Go more step grown) (λ next.
+        steps-wide count coding input window limit more next.0 step.0.2 next.1 grown.0 grown.1 it less))) is
+  where
+    Go : (limit : ℕ) → Step × ℕ → List ℕ × List ℕ → Turn × ℕ → Option Rest
+    Go limit step grown next = steps_from count coding input 0 window limit next.0 step.0.2 next.1 grown.0 grown.1
+    Grow : (limit : ℕ) → Step × ℕ → List ℕ × List ℕ → Option Rest
+    Grow limit step grown = on_some (After count coding input turn step.1) (Go limit step grown)
+
+abbrev Last : (limit : ℕ) → Rest → Option (Recent × List ℕ)
+Last limit last = cond (eqb last.1 0) (cond (ltb (limit - length last.3) (length last.2)) none (some (last.0, last.3 ++ last.2))) none
+
+sequences-wide : (three : Three) (count : ℕ) (input : List ℕ) (window limit more : ℕ) (recent : Recent) (literals out : List ℕ) (it : Recent × List ℕ) → limit ≤ more
+  → sequences_in three count input 0 window limit recent literals out ≡ some it → sequences_in three count input 0 window more recent literals out ≡ some it
+sequences-wide (ll, of, ml) count input window limit more recent literals out it less is =
+  on-next (back_end input) (λ end. on_some (start_in (ll, of, ml) input end) (Go limit)) (λ end. on_some (start_in (ll, of, ml) input end) (Go more)) (λ end.
+    on-next (start_in (ll, of, ml) input end) (Go limit) (Go more) (λ first.
+      on-both (Steps limit first) (Steps more first) (Last limit) (Last more) (λ last. steps-wide count (ll.1, of.1, ml.1) input window limit more first.0 recent first.1 literals out last less) (λ last.
+        on-cond (eqb last.1 0) (Room limit last) none (Room more last) none
+          (on-room (limit - length last.3) (more - length last.3) (length last.2) (some (last.0, last.3 ++ last.2)) (some (last.0, last.3 ++ last.2)) (omega only less) (λ is. is)) (λ is. is)))) is
+  where
+    Steps : (limit : ℕ) → Turn × ℕ → Option Rest
+    Steps limit first = steps_from count (ll.1, of.1, ml.1) input 0 window limit first.0 recent first.1 literals out
+    Go : (limit : ℕ) → Turn × ℕ → Option (Recent × List ℕ)
+    Go limit first = on_some (Steps limit first) (Last limit)
+    Room : (limit : ℕ) → Rest → Option (Recent × List ℕ)
+    Room limit last = cond (ltb (limit - length last.3) (length last.2)) none (some (last.0, last.3 ++ last.2))
+
+with-wide : (text : List ℕ) (tree : Option Tree) (ll of ml : Option Table) (recent : Recent) (literals out : List ℕ) (window limit more : ℕ) (it : Past × List ℕ) → limit ≤ more
+  → block_with text tree ll of ml recent literals out 0 window limit ≡ some it → block_with text tree ll of ml recent literals out 0 window more ≡ some it
+with-wide text tree ll of ml recent literals out window limit more it less is =
+  on-next (count_in text) (λ count. cond (eqb count.0 0) (Only count) (Some limit count)) (λ count. cond (eqb count.0 0) (Only count) (Some more count)) (λ count.
+    on-cond (eqb count.0 0) (Only count) (Some limit count) (Only count) (Some more count) (λ is. is)
+      (on-room (limit - length out) (more - length out) (length literals + count.0 * 3) (Threes limit count) (Threes more count) (omega only less)
+        (on-next (three_in count.1 ll of ml) (Coded limit count) (Coded more count) (λ three.
+          on-both (sequences_in three.0 count.0 three.1 0 window limit recent literals out) (sequences_in three.0 count.0 three.1 0 window more recent literals out) (Tables three.0) (Tables three.0)
+            (λ last. sequences-wide three.0 count.0 three.1 window limit more recent literals out last less) (λ _ is. is))))) is
+  where
+    Only : ℕ × List ℕ → Option (Past × List ℕ)
+    Only count = cond (eqb (length count.1) 0) (some ((tree, ll, of, ml, recent), out ++ literals)) none
+    Tables : Three → Recent × List ℕ → Option (Past × List ℕ)
+    Tables three last = some ((tree, some three.0, some three.1, some three.2, last.0), last.1)
+    Coded : (limit : ℕ) → ℕ × List ℕ → Three × List ℕ → Option (Past × List ℕ)
+    Coded limit count three = on_some (sequences_in three.0 count.0 three.1 0 window limit recent literals out) (Tables three.0)
+    Threes : (limit : ℕ) → ℕ × List ℕ → Option (Past × List ℕ)
+    Threes limit count = on_some (three_in count.1 ll of ml) (Coded limit count)
+    Some : (limit : ℕ) → ℕ × List ℕ → Option (Past × List ℕ)
+    Some limit count = cond (ltb (limit - length out) (length literals + count.0 * 3)) none (Threes limit count)
+
+-- ---- Literals
+
+plain-wide : (input : List ℕ) (first most more : ℕ) (tree : Option Tree) (it : Section) → most ≤ more → plain_literals input first most tree ≡ some it → plain_literals input first more tree ≡ some it
+plain-wide input first most more tree it less is =
+  on-next (plain_header input first) (λ header. cond (ltb most header.1) none (Body header)) (λ header. cond (ltb more header.1) none (Body header)) (λ header.
+    on-room most more header.1 (Body header) (Body header) less (λ is. is)) is
+  where
+    Body : ℕ × ℕ → Option Section
+    Body header = cond (eqb (first % 4) 0)
+      (cond (ltb (length input) (header.0 + header.1)) none (some ((take header.1 (drop header.0 input), header.0 + header.1), tree)))
+      (on_some (get_elem? input header.0) (λ byte. some ((replicate header.1 byte, header.0 + 1), tree)))
+
+first-bad : (a b : Bool) → (a || b) ≡ false → a ≡ false
+first-bad true _ is = absurd (grind only is)
+first-bad false _ _ = refl
+
+coded-wide : (input : List ℕ) (first most more : ℕ) (tree : Option Tree) (it : Section) → most ≤ more → coded_literals input first most tree ≡ some it → coded_literals input first more tree ≡ some it
+coded-wide input first most more tree it less is =
+  on-next (field_at input 4 width) (λ count. on_some (field_at input (4 + width) width) (Go most count)) (λ count. on_some (field_at input (4 + width) width) (Go more count)) (λ count.
+    on-next (field_at input (4 + width) width) (Go most count) (Go more count) (λ size is.
+      let (fine, _) = right (ltb most count || ltb (length input) (start + size)) (Out count size) is in
+      let was = first-bad (ltb most count) (ltb (length input) (start + size)) fine in
+      ap (λ it. cond (it || ltb (length input) (start + size)) none (Out count size)) (roomy most more count less was ∙ sym was) ∙ is)) is
+  where
+    format : ℕ
+    format = first / 4 % 4
+    width : ℕ
+    width = size_width format
+    start : ℕ
+    start = (4 + 2 * width) / 8
+    Out : (count size : ℕ) → Option Section
+    Out count size = section_out (take size (drop start input)) (first % 4) count (cond (eqb format 0) false true) (start + size) tree
+    Go : (most count size : ℕ) → Option Section
+    Go most count size = cond (ltb most count || ltb (length input) (start + size)) none (Out count size)
+
+literals-wide : (input : List ℕ) (tree : Option Tree) (most more : ℕ) (it : Section) → most ≤ more → literals_in input tree most ≡ some it → literals_in input tree more ≡ some it
+literals-wide input tree most more it less is =
+  let both : min most 131072 ≤ min more 131072 = omega only less in
+  on-next (get_elem? input 0) (Go most) (Go more) (λ first.
+    on-cond (ltb (first % 4) 2) (plain_literals input first (min most 131072) tree) (coded_literals input first (min most 131072) tree) (plain_literals input first (min more 131072) tree) (coded_literals input first (min more 131072) tree)
+      (plain-wide input first (min most 131072) (min more 131072) tree it both) (coded-wide input first (min most 131072) (min more 131072) tree it both)) is
+  where
+    Go : (most first : ℕ) → Option Section
+    Go most first = cond (ltb (first % 4) 2) (plain_literals input first (min most 131072) tree) (coded_literals input first (min most 131072) tree)
+
+-- ---- Blocks
+
+block-wide : (input : List ℕ) (past : Past) (out : List ℕ) (window limit more : ℕ) (it : Past × List ℕ) → limit ≤ more → block_in input past out 0 window limit ≡ some it → block_in input past out 0 window more ≡ some it
+block-wide input (tree, ll, of, ml, recent) out window limit more it less is =
+  on-both (literals_in input tree (limit - length out)) (literals_in input tree (more - length out)) (Go limit) (Go more) (λ literals. literals-wide input tree (limit - length out) (more - length out) literals (omega only less)) (λ literals.
+    on-cond (ltb (length input) literals.0.1) none (With limit literals) none (With more literals) (λ is. is)
+      (with-wide (drop literals.0.1 input) literals.1 ll of ml recent literals.0.0 out window limit more it less)) is
+  where
+    With : (limit : ℕ) → Section → Option (Past × List ℕ)
+    With limit literals = block_with (drop literals.0.1 input) literals.1 ll of ml recent literals.0.0 out 0 window limit
+    Go : (limit : ℕ) → Section → Option (Past × List ℕ)
+    Go limit literals = cond (ltb (length input) literals.0.1) none (With limit literals)
+
+pub chunk-wide : (text : List ℕ) (past : Past) (out : List ℕ) (window end more : ℕ) (it : Chunk × List ℕ) → end ≤ more → chunk_in text past out 0 window end ≡ some it → chunk_in text past out 0 window more ≡ some it
+chunk-wide text past out window end more it less is =
+  on-next (number_in 3 text) (λ head. cond (ltb (min window 131072) (head.0 / 8)) none (With end head)) (λ head. cond (ltb (min window 131072) (head.0 / 8)) none (With more head)) (λ head.
+    on-cond (ltb (min window 131072) (head.0 / 8)) none (With end head) none (With more head) (λ is. is)
+      (on-cond (eqb (head.0 / 2 % 4) 0) (Raw end head) (Others end head) (Raw more head) (Others more head)
+        (on-room (end - length out) (more - length out) (head.0 / 8) (Stored head) (Stored head) (omega only less) (λ is. is))
+        (on-cond (eqb (head.0 / 2 % 4) 1) (Run end head) (Third end head) (Run more head) (Third more head)
+          (on-room (end - length out) (more - length out) (head.0 / 8) (Same head) (Same head) (omega only less) (λ is. is))
+          (on-cond (eqb (head.0 / 2 % 4) 2) (Packed end head) none (Packed more head) none
+            (on-next (taken (head.0 / 8) head.1) (Read end head) (Read more head) (λ part.
+              on-both (block_in part.0 past out 0 window (Limit end)) (block_in part.0 past out 0 window (Limit more)) (Ended head part) (Ended head part)
+                (λ after. block-wide part.0 past out window (Limit end) (Limit more) after (omega only less)) (λ _ is. is)))
+            (λ is. is))))) is
+  where
+    Limit : (end : ℕ) → ℕ
+    Limit end = length out + min (min window 131072) (end - length out)
+    Ended : ℕ × List ℕ → List ℕ × List ℕ → Past × List ℕ → Option (Chunk × List ℕ)
+    Ended head part after = some ((eqb (head.0 % 2) 1, after.0, after.1), part.1)
+    Read : (end : ℕ) → ℕ × List ℕ → List ℕ × List ℕ → Option (Chunk × List ℕ)
+    Read end head part = on_some (block_in part.0 past out 0 window (Limit end)) (Ended head part)
+    Stored : ℕ × List ℕ → Option (Chunk × List ℕ)
+    Stored head = on_some (taken (head.0 / 8) head.1) (λ it. some ((eqb (head.0 % 2) 1, past, out ++ it.0), it.1))
+    Same : ℕ × List ℕ → Option (Chunk × List ℕ)
+    Same head = on_some (byte_in head.1) (λ it. some ((eqb (head.0 % 2) 1, past, out ++ replicate (head.0 / 8) it.0), it.1))
+    Raw : (end : ℕ) → ℕ × List ℕ → Option (Chunk × List ℕ)
+    Raw end head = cond (ltb (end - length out) (head.0 / 8)) none (Stored head)
+    Run : (end : ℕ) → ℕ × List ℕ → Option (Chunk × List ℕ)
+    Run end head = cond (ltb (end - length out) (head.0 / 8)) none (Same head)
+    Packed : (end : ℕ) → ℕ × List ℕ → Option (Chunk × List ℕ)
+    Packed end head = on_some (taken (head.0 / 8) head.1) (Read end head)
+    Third : (end : ℕ) → ℕ × List ℕ → Option (Chunk × List ℕ)
+    Third end head = cond (eqb (head.0 / 2 % 4) 2) (Packed end head) none
+    Others : (end : ℕ) → ℕ × List ℕ → Option (Chunk × List ℕ)
+    Others end head = cond (eqb (head.0 / 2 % 4) 1) (Run end head) (Third end head)
+    With : (end : ℕ) → ℕ × List ℕ → Option (Chunk × List ℕ)
+    With end head = chunk_with head.1 (head.0 / 2 % 4) (head.0 / 8) (eqb (head.0 % 2) 1) past out 0 window end

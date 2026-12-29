@@ -99,15 +99,16 @@ name a dictionary fail. Read them whole with `lz4::decode_frame_with`.
 
 ## Writing in pieces (unreleased on main)
 
-`raw::Writer`, `zlib::Writer` and `gzip::Writer` take the input in pieces and add
-what is ready to your output. You can clear the output between calls. A writer
-keeps at most about 650 KiB of input and the last piece.
+`raw::Writer`, `zlib::Writer`, `gzip::Writer` and `zstd::Writer` take the input in
+pieces and add what is ready to your output. You can clear the output between calls. The first
+three keep at most about 650 KiB of input and the last piece.
 
 | Call | What it does |
 | --- | --- |
 | `Writer::new(level)` | A writer for one stream or member |
 | `Writer::with(dictionary, level)` | The same with a dictionary, for `raw` and `zlib` |
 | `Writer::named(level, mtime, name, comment, budget)` | A GZIP member with the header of `encode_member`, or `None` |
+| `zstd::Writer::with_checksum(level)` | A Zstandard frame with a checksum of its content at the end |
 | `write(input, output)` | Take more input. Blocks come out as they fill |
 | `flush(output)` | Give out so much that a reader gets all input so far |
 | `finish(output)` | Write the rest and the checksum. This uses up the writer |
@@ -118,7 +119,20 @@ it. The blocks are about as small as those for the whole at once. Each flush can
 take up to five more bytes, and small blocks shrink less, so don't flush after
 every line without a reason.
 
-[A log that a reader follows](examples/log_writer.rt)
+[A log that a reader follows](examples/log_writer.rt) · [Zstandard frames for a file of any size](examples/zstd_writer.rt)
+
+### Zstandard frames in pieces
+
+`zstd::Writer` writes one frame. Its header has no content size, so a reader needs
+a limit of its own. `zstd::decode` and the `zstd` tool read it. Copies reach 512 KiB
+back at levels 1 and 2, 2 MiB at levels 3 to 6, and 4 MiB above. With its search
+tables a writer needs about 4 MiB at the lowest levels and 30 MiB at the highest.
+
+It decodes each block before giving it out and compares it with the input. A block
+that didn't come back would be stored as it is, like all blocks after it. It is proved
+that the frame reads back as all of the input, whatever the pieces, and that a reader has
+all input up to a flush. On 16 MB of rows the frames were as small as those of
+`encode_at`, which takes the whole input at once, and took up to 8% longer.
 
 ## Reading one zlib stream (unreleased on main)
 

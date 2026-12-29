@@ -1,0 +1,178 @@
+//! Writing a frame in pieces.
+
+use crate::MAX_BLOCK;
+use crate::checksum::Hash;
+use crate::decode::{block, Cursor};
+use crate::encode;
+use crate::search::Places;
+use crate::sequences::History;
+
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from native.List use length };
+ghost { from std.Bool use false, true };
+ghost { from std.List use List, [], ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// Writes one Zstandard frame in pieces. The header says how far back copies
+/// reach, but not how much content there is.
+#[derive(Drop)]
+pub struct Writer {
+    /// The header, until the first output takes it.
+    head: Vec<u8>,
+    /// The last content that is written, as much as a copy can reach.
+    text: Vec<u8>,
+    /// The content after it, at most one block.
+    wait: Vec<u8>,
+    window: usize,
+    places: Places,
+    /// What a reader has kept from the blocks so far.
+    history: History,
+    /// Whether all blocks from now on are stored. The writer forgets the
+    /// content then.
+    plain: bool,
+    summed: bool,
+    hash: Hash,
+    ghost few: { length wait ≤ 131072 },
+    ghost wide: { (131072 ≤ window) × (window ≤ 4194304) },
+}
+
+impl Writer {
+    fn start(level: u32, summed: bool) -> Writer
+        ensures { specs.Fills [] [] result }
+    {
+        let (window, code) = if level < 3 { (0x8_0000, 72) } else if level < 7 { (0x20_0000, 88) } else { (0x40_0000, 96) };
+        Writer {
+            head: vec![0x28, 0xb5, 0x2f, 0xfd, if summed { 4 } else { 0 }, code],
+            text: Vec::new(), wait: Vec::new(), window, places: Places::new(window, level),
+            history: History::new(), plain: false, summed, hash: Hash::new(),
+        }
+    }
+
+    /// The level goes from 1, the fastest, to 9, the smallest.
+    pub fn new(level: u32) -> Writer
+        ensures { specs.Fills [] [] result }
+    { Writer::start(level, false) }
+
+    /// The same with a checksum of the content at the end of the frame.
+    pub fn with_checksum(level: u32) -> Writer
+        ensures { specs.Fills [] [] result }
+    { Writer::start(level, true) }
+
+    /// A block for this content, once a reader got the content back from it.
+    fn packed(&mut self, part: &[u8], last: bool) -> Option<Vec<u8>>
+        requires { length part.now ≤ 131072 }
+        ensures kept {
+            (self.new.head ≡ self.old.head) × (self.new.wait ≡ self.old.wait) × (self.new.window ≡ self.old.window)
+              × (self.new.plain ≡ self.old.plain) × (self.new.summed ≡ self.old.summed) × (self.new.hash ≡ self.old.hash)
+        }
+        ensures back {
+            (it : List ℕ) → result ≡ Some it → (self.new.text ≡ self.old.text ++ part.now)
+              × (specs.chunk_in it (specs.past_now self.old.history) self.old.text 0 self.old.window (length self.old.text + length part.now)
+                  ≡ Some ((last, specs.past_now self.new.history, self.old.text ++ part.now), []))
+        }
+    {
+        let start = self.text.len();
+        let end = start + part.len();
+        let mut out = Vec::new();
+        self.text.extend_from_slice(part);
+        encode::block(&mut out, &mut self.places, &self.text, start, end, last)?;
+        self.text.truncate(start);
+        let mut source = Cursor { rest: &out };
+        let found = block(&mut source, &mut self.history, &mut self.text, 0, self.window, end)?;
+        if found == last && source.rest.is_empty() && self.text[start..] == *part { Some(out) } else { None }
+    }
+
+    /// Write what waits as one block.
+    fn block(&mut self, output: &mut Vec<u8>, last: bool)
+        requires { self.old.head ≡ [] }
+        ensures on { last ≡ false → specs.Fills_on self.old self.new [] output.old output.new }
+        ensures up { last ≡ true → specs.Fills_up self.old self.new output.old output.new }
+        ensures none { (self.new.wait ≡ []) × (self.new.head ≡ []) }
+    {
+        let part = core::mem::replace(&mut self.wait, Vec::new());
+        if !self.plain {
+            if let Some(bytes) = self.packed(&part, last) {
+                output.extend_from_slice(&bytes);
+                return;
+            }
+            // The reader learns nothing from stored blocks, so it doesn't matter what it knows.
+            self.plain = true;
+            self.text = Vec::new();
+        }
+        let head = part.len() * 8 + if last { 1 } else { 0 };
+        output.extend_from_slice(&[(head % 256) as u8, (head / 256 % 256) as u8, (head / 65536) as u8]);
+        output.extend_from_slice(&part);
+    }
+
+    /// Forget what no copy can reach, once there is much of it.
+    fn slide(&mut self)
+        ensures same { (out text : List ℕ) → specs.Fills out text self.old → specs.Fills out text self.new }
+        ensures kept { (self.new.wait ≡ self.old.wait) × (self.new.head ≡ self.old.head) }
+    {
+        if self.text.len() < 2 * self.window { return; }
+        self.text = self.text[self.window..].to_vec();
+        self.places.slide(self.window);
+    }
+
+    /// Write what waits, with more to come.
+    fn on(&mut self, output: &mut Vec<u8>)
+        requires { self.old.head ≡ [] }
+        ensures on { specs.Fills_on self.old self.new [] output.old output.new }
+        ensures none { (self.new.wait ≡ []) × (self.new.head ≡ []) }
+    {
+        self.block(output, false);
+        self.slide();
+    }
+
+    /// Give out the header.
+    fn begin(&mut self, output: &mut Vec<u8>)
+        ensures on { specs.Fills_on self.old self.new [] output.old output.new }
+        ensures none { self.new.head ≡ [] }
+    {
+        output.extend_from_slice(&self.head);
+        self.head = Vec::new();
+    }
+
+    /// Take more input. The output gets what is ready.
+    pub fn write(&mut self, input: &[u8], output: &mut Vec<u8>)
+        ensures { specs.Fills_on self.old self.new input.now output.old output.new }
+    {
+        self.begin(output);
+        let mut rest = input;
+        while !rest.is_empty() {
+            if self.wait.len() == MAX_BLOCK { self.on(output); }
+            let (part, after) = rest.split_at(rest.len().min(MAX_BLOCK - self.wait.len()));
+            self.add(part);
+            rest = after;
+        }
+    }
+
+    /// Take input for which there is room.
+    fn add(&mut self, part: &[u8])
+        requires { length self.old.wait + length part.now ≤ 131072 }
+        ensures on { (out : List ℕ) → specs.Fills_on self.old self.new part.now out out }
+        ensures head { self.new.head ≡ self.old.head }
+    {
+        if self.summed { self.hash.add(part); }
+        self.wait.extend_from_slice(part);
+    }
+
+    /// Give out so much that a reader can get all input so far.
+    pub fn flush(&mut self, output: &mut Vec<u8>)
+        ensures on { specs.Fills_on self.old self.new [] output.old output.new }
+        ensures all { (out text : List ℕ) → specs.Fills out text self.new → specs.Seen out text }
+    {
+        self.begin(output);
+        if !self.wait.is_empty() { self.on(output); }
+    }
+
+    /// Write what is left and end the frame.
+    pub fn finish(mut self, output: &mut Vec<u8>)
+        ensures { specs.Finishes self output.old output.new }
+    {
+        self.begin(output);
+        self.block(output, true);
+        if self.summed { output.extend_from_slice(&self.hash.end().to_le_bytes()); }
+    }
+}

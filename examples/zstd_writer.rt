@@ -1,0 +1,33 @@
+use compression::zstd::{Reader, Writer};
+use compression::Progress;
+
+fn main() {
+    // One day of readings, which never are in memory all at once.
+    let mut writer = Writer::with_checksum(3);
+    let mut file = Vec::new();
+    let mut size = 0;
+    for second in 0..86400 {
+        let line = format!("{:05},north,{}.{}\n", second, 12 + second / 9000 % 7, second * 7 % 10);
+        writer.write(line.as_bytes(), &mut file);
+        size += line.len();
+        // After each hour, a reader of the file can get everything so far.
+        if second % 3600 == 3599 { writer.flush(&mut file); }
+    }
+    writer.finish(&mut file);
+
+    // Count the lines with a small buffer.
+    let mut reader = Reader::new(size, 2 * 1024 * 1024);
+    let mut buffer = Vec::with_capacity(4096);
+    let mut lines = 0;
+    for piece in file.chunks(1000) {
+        let mut progress = reader.read(piece, &mut buffer, 4096);
+        loop {
+            lines += buffer.iter().filter(|byte| **byte == b'\n').count();
+            buffer.clear();
+            if progress != Progress::Output { break; }
+            progress = reader.read(&[], &mut buffer, 4096);
+        }
+        assert!(progress != Progress::Failed, "damaged");
+    }
+    println!("{} lines, {} bytes from {}", lines, size, file.len());
+}

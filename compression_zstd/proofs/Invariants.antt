@@ -430,3 +430,17 @@ pieces-impl-Reader-read = record {
   loop-step = λ now. specs.Sound now.self.old × (now.start ≡ length now.args.output.old) × pieces.Reads (specs.zstd_to_come now.args.self.old) (specs.zstd_to_come now.self.old) now.input.now now.args.output.old now.output.old now.room;
   loop-step-measure = λ now. specs.ahead_now now.self;
 }
+
+abbrev pub search-lower : goal.search-lower-given {0}
+search-lower = record {
+  loop-i = λ now. (length now.places.old ≡ length now.args.places.old)
+    × ((j : ℕ) → get_or now.places.old j 0 ≡ cond (ltb j now.i) (get_or now.args.places.old j 0 - now.cut) (get_or now.args.places.old j 0));
+  loop-i-measure = λ now. length now.places - now.i;
+}
+
+abbrev pub pour-impl-Writer-write : goal.pour-impl-Writer-write-given {0}
+pour-impl-Writer-write = record {
+  loop-rest = λ now. (done : List ℕ) × (now.input.now ≡ done ++ now.rest.now) × (now.self.old.head ≡ [])
+    × specs.Fills_on now.args.self.old now.self.old done now.args.output.old now.output.old;
+  loop-rest-measure = λ now. length now.rest;
+}

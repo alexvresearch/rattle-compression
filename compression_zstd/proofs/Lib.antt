@@ -22,6 +22,8 @@ pub mod Steps
 pub mod Hashing
 pub mod Chunks
 pub mod Sliding
+pub mod Rooms
+pub mod Pouring
 pub mod Heading
 pub mod Stepping
 pub mod Piecewise

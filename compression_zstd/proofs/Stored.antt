@@ -16,10 +16,10 @@ from std.Logic use inl, inr
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-not-less : (a b : ℕ) → b ≤ a → ltb a b ≡ false
+pub not-less : (a b : ℕ) → b ≤ a → ltb a b ≡ false
 not-less a b is = grind only is
 
-taken-front : (part rest : List ℕ) (n : ℕ) → n ≡ length part → taken n (part ++ rest) ≡ some (part, rest)
+pub taken-front : (part rest : List ℕ) (n : ℕ) → n ≡ length part → taken n (part ++ rest) ≡ some (part, rest)
 taken-front part rest n is =
   ap (λ n. taken n (part ++ rest)) is
     ∙ ap (λ it. cond it none (some (take (length part) (part ++ rest), drop (length part) (part ++ rest)))) (not-less (length (part ++ rest)) (length part) (let long = length-append part rest in omega only long))
@@ -32,7 +32,7 @@ taken-front part rest n is =
     back [] _ = refl
     back (_ ∷ a) b = back a b
 
-number-front : (part rest : List ℕ) (n value : ℕ) → n ≡ length part → of_little_endian part ≡ value → number_in n (part ++ rest) ≡ some (value, rest)
+pub number-front : (part rest : List ℕ) (n value : ℕ) → n ≡ length part → of_little_endian part ≡ value → number_in n (part ++ rest) ≡ some (value, rest)
 number-front part rest n value is same = ap (λ it. on_some it (λ it. some (of_little_endian it.0, it.1))) (taken-front part rest n is) ∙ ap (λ value. some (value, rest)) same
 
 -- A block of stored bytes, by the number in its header.

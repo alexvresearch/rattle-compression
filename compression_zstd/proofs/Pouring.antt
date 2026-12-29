@@ -1,0 +1,545 @@
+from RattleGenerated.Prelude use ThisTarget
+-- A frame written in pieces reads back as all of the input.
+mod Pouring {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.compression_zstd.crate.proofs.Chunks {𝓁} use Longer, chunk-more, chunk-rest, chunk-short, chunks-same
+from Rattle.compression_zstd.crate.proofs.Decoding {𝓁} use chunks-step
+from Rattle.compression_zstd.crate.proofs.Listing use joined, list-same, no-more
+from Rattle.compression_zstd.crate.proofs.Rooms {𝓁} use chunk-wide
+from Rattle.compression_zstd.crate.proofs.Sliding {𝓁} use Block, chunk-grows, chunk-past, grown-long
+from Rattle.compression_zstd.crate.proofs.Stored {𝓁} use not-less, number-front, taken-front
+from Rattle.compression_zstd.specs.Pour use Fills, Fills_on, Fills_up, Finishes, Frame_for, Full, Knows, Lowered, Reaches, Seen, Sums, Window, opening
+from Rattle.compression_zstd.specs use Chunk, Header, Past, checked, chunk_in, chunk_whole, chunk_with, chunks_in, decoded, frame_in, frame_step, frames_in, fresh, hash_end, header_in, number_in, on_some, one_frame, past_now, payload_in, size_in, taken, trailer, xxh64, xxh64_low
+from Rattle.compression_zstd.types use pour-Writer
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, length-append, length-drop, set, take, take-append-drop
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+use Rattle.compression_zstd.crate.needs as needs
+
+-- ---- One more block
+
+-- The block reads as the content that `new` has after `done`, with any limit that has room for it.
+abbrev Fits : (bytes : List ℕ) → (last : Bool) → (past after : Past) → (done new : List ℕ) → (window : ℕ) → Type 0
+Fits bytes last past after done new window = (end : ℕ) → length new ≤ end → chunk_in bytes past done 0 window end ≡ some ((last, after, new), [])
+
+is-whole : (bytes : List ℕ) (past : Past) (done : List ℕ) (window end : ℕ) (it : Chunk × List ℕ) → chunk_in bytes past done 0 window end ≡ some it → chunk_whole bytes window ≡ true
+is-whole bytes past done window end it is = by (chunk_whole bytes window) refl
+  where
+    by : (whole : Bool) → chunk_whole bytes window ≡ whole → whole ≡ true
+    by true _ = refl
+    by false short = absurd (let gone = sym (chunk-short bytes past done 0 window end short) ∙ is in grind only gone)
+
+one-more : (body bytes : List ℕ) (last : Bool) (past after : Past) (done new : List ℕ) (window : ℕ) → Reaches body done past window → Fits bytes last past after done new window → length done ≤ length new
+  → (more : List ℕ) (end : ℕ) → length new ≤ end
+  → chunks_in (length ((body ++ bytes) ++ more)) ((body ++ bytes) ++ more) fresh [] 0 window end ≡ cond last (some (new, more)) (chunks_in (length more) more after new 0 window end)
+unfolding Reaches
+one-more body bytes last past after done new window reach fits grows more end room =
+  let here = fits end room in
+  let some-bytes = chunk-rest bytes past done 0 window end ((last, after, new), []) here in
+  let long = length-append bytes more in
+  let chunk : chunk_in (bytes ++ more) past done 0 window end ≡ some ((last, after, new), more) =
+        chunk-more bytes more past done 0 window end (is-whole bytes past done window end ((last, after, new), []) here) ∙ ap (λ it. on_some it (Longer more)) here in
+  (λ i. chunks_in (length (joined body bytes more i)) (joined body bytes more i) fresh [] 0 window end)
+    ∙ reach (bytes ++ more) end (omega (grows, room))
+    ∙ chunks-step (length (bytes ++ more)) (bytes ++ more) past done 0 window end last after new more (omega (some-bytes, long)) chunk
+    ∙ ap (cond last (some (new, more))) (chunks-same (length more) (length (bytes ++ more) - 1) (length more) more after new 0 window end (omega) (omega (some-bytes, long)) (omega))
+
+-- ---- Blocks that are stored
+
+abbrev Front : (head : ℕ) → List ℕ
+Front head = head % 256 ∷ (head / 256 % 256 ∷ (head / 65536 ∷ []))
+
+odd-is : (n : ℕ) (last : Bool) → (eqb ((n * 8 + cond last 1 0) % 2) 1 ≡ last) × ((n * 8 + cond last 1 0) / 8 ≡ n) × ((n * 8 + cond last 1 0) / 2 % 4 ≡ 0)
+odd-is n true = ((let it : (n * 8 + 1) % 2 ≡ 1 = omega in ap (λ it. eqb it 1) it), (omega), (omega))
+odd-is n false = ((let it : (n * 8 + 0) % 2 ≡ 0 = omega in ap (λ it. eqb it 1) it), (omega), (omega))
+
+stored-fits : (part : List ℕ) (last : Bool) (past : Past) (done : List ℕ) (window : ℕ) → 131072 ≤ window → length part ≤ 131072
+  → Fits (Front (length part * 8 + cond last 1 0) ++ part) last past past done (done ++ part) window
+stored-fits part last past done window wide few end room =
+  let head = length part * 8 + cond last 1 0 in let (final, size, kind) = odd-is (length part) last in let long = length-append done part in
+  let number : number_in 3 (Front head ++ part) ≡ some (head, part) = number-front (Front head) part 3 head refl (let it : head % 256 + 256 * (head / 256 % 256 + 256 * (head / 65536 + 256 * 0)) ≡ head = omega in it) in
+  let most : min window 131072 ≡ 131072 = omega only wide in
+  let whole : taken (length part) part ≡ some (part, []) = ap (taken (length part)) (sym (no-more part)) ∙ taken-front part [] (length part) refl in
+  ap (λ it. on_some it (λ head. cond (ltb (min window 131072) (head.0 / 8)) none (chunk_with head.1 (head.0 / 2 % 4) (head.0 / 8) (eqb (head.0 % 2) 1) past done 0 window end))) number
+    ∙ (λ i. cond (ltb (most i) (size i)) none (chunk_with part (kind i) (size i) (final i) past done 0 window end))
+    ∙ ap (λ it. cond it none (chunk_with part 0 (length part) last past done 0 window end)) (not-less 131072 (length part) few)
+    ∙ ap (λ it. cond it none (on_some (taken (length part) part) (λ it. some ((last, past, done ++ it.0), it.1)))) (not-less (end - length done) (length part) (omega only (room, long)))
+    ∙ ap (λ it. on_some it (λ it. some ((last, past, done ++ it.0), it.1))) whole
+
+-- ---- Blocks that a reader got back
+
+back-fits : (bytes part : List ℕ) (last : Bool) (after : Past) (gone text : List ℕ) (past : Past) (window : ℕ) → (gone ≡ []) ⊎ (window ≤ length text)
+  → chunk_in bytes past text 0 window (length text + length part) ≡ some ((last, after, text ++ part), []) → Fits bytes last past after (gone ++ text) ((gone ++ text) ++ part) window
+back-fits bytes part last after gone text past window (inl none-gone) is end room =
+  let same : gone ++ text ≡ text = ap (λ it. it ++ text) none-gone in let long = length-append text part in let size = ap (λ it. length (it ++ part)) same in
+  (λ i. chunk_in bytes past (same i) 0 window end)
+    ∙ chunk-wide bytes past text window (length text + length part) end ((last, after, text ++ part), []) (omega only (room, long, size)) is
+    ∙ ap (λ it. some ((last, after, it ++ part), [])) (sym same)
+back-fits bytes part last after gone text past window (inr enough) is end room =
+  let long = length-append (gone ++ text) part in let both = length-append gone text in
+  let there = chunk-past bytes past gone text window (length text + length part) enough ∙ ap (λ it. on_some it (Block gone)) is in
+  chunk-wide bytes past (gone ++ text) window (length gone + (length text + length part)) end ((last, after, gone ++ (text ++ part)), []) (omega only (room, long, both)) there
+    ∙ ap (λ it. some ((last, after, it), [])) (sym (joined gone text part))
+
+-- ---- The writer
+
+-- What stays the same when a block goes out.
+abbrev Stays : (old new : pour-Writer) → Type 0
+Stays old new = (new.window ≡ old.window) × (new.summed ≡ old.summed) × (new.hash ≡ old.hash) × (old.head ≡ []) × (new.head ≡ []) × (new.wait ≡ [])
+
+-- Whatever a reader has before, it gets what waited, and the writer still knows what it has.
+abbrev Block_for : (old new : pour-Writer) → (bytes : List ℕ) → (last : Bool) → Type 0
+Block_for old new bytes last = (done : List ℕ) (past : Past) → Knows done past old → (after : Past) × Fits bytes last past after done (done ++ old.wait) old.window × Knows (done ++ old.wait) after new
+
+sums-on : (old new : pour-Writer) (text : List ℕ) → new.summed ≡ old.summed → new.hash ≡ old.hash → Sums text old → Sums text new
+sums-on old new text summed hash sums on more = ap (λ it. hash_end it more) hash ∙ sums (sym summed ∙ on) more
+
+block-on : (old new : pour-Writer) (bytes before after : List ℕ) → after ≡ before ++ bytes → Stays old new → Block_for old new bytes false → Fills_on old new [] before after
+unfolding Fills Fills_on Reaches
+block-on old new bytes before after grown (window, summed, hash, no-head, none-now, no-wait) block =
+  (bytes, grown, λ out text (code, body, done, past, wide, out-is, text-is, reach, knows, sums).
+    let (next, fits, still) = block done past knows in let longer = length-append done old.wait in
+    ( code, body ++ bytes, done ++ old.wait, next, subst (λ it. Window it code) (sym window) wide
+    , ap (λ it. (out ++ bytes) ++ it) none-now ∙ no-more (out ++ bytes) ∙ ap (λ it. it ++ bytes) (sym (ap (λ it. out ++ it) no-head ∙ no-more out) ∙ out-is) ∙ joined (opening old.summed code) body bytes ∙ ap (λ it. opening it code ++ (body ++ bytes)) (sym summed)
+    , no-more text ∙ text-is ∙ sym (ap (λ it. (done ++ old.wait) ++ it) no-wait ∙ no-more (done ++ old.wait))
+    , subst (λ it. Reaches (body ++ bytes) (done ++ old.wait) next it) (sym window) (one-more body bytes false past next done (done ++ old.wait) old.window reach fits (omega longer))
+    , still
+    , sums-on old new (text ++ []) summed hash (subst (λ it. Sums it old) (sym (no-more text)) sums) ))
+
+block-up : (old new : pour-Writer) (bytes before after : List ℕ) → after ≡ before ++ bytes → Stays old new → Block_for old new bytes true → Fills_up old new before after
+unfolding Fills Fills_up Full
+block-up old new bytes before after grown (window, summed, hash, no-head, _, _) block =
+  (bytes, grown, λ out text (code, body, done, past, wide, out-is, text-is, reach, knows, sums).
+    let (next, fits, _) = block done past knows in let longer = length-append done old.wait in
+    ( code, body ++ bytes, subst (λ it. Window it code) (sym window) wide
+    , ap (λ it. it ++ bytes) (sym (ap (λ it. out ++ it) no-head ∙ no-more out) ∙ out-is) ∙ joined (opening old.summed code) body bytes ∙ ap (λ it. opening it code ++ (body ++ bytes)) (sym summed)
+    , (λ more end room. (λ i. chunks_in (length ((body ++ bytes) ++ more)) ((body ++ bytes) ++ more) fresh [] 0 (window i) end)
+        ∙ one-more body bytes true past next done (done ++ old.wait) old.window reach fits (omega longer) more end (subst (λ it. length it ≤ end) text-is room)
+        ∙ ap (λ it. some (it, more)) (sym text-is))
+    , sums-on old new text summed hash sums ))
+
+-- One thing after another.
+then-on : (a b c : pour-Writer) (x y one two three : List ℕ) → Fills_on a b x one two → Fills_on b c y two three → Fills_on a c (x ++ y) one three
+unfolding Fills_on
+then-on a b c x y one two three (m, first, on) (n, second, next) =
+  ( m ++ n, second ∙ ap (λ it. it ++ n) first ∙ joined one m n
+  , λ out text filled. subst (λ (it : List ℕ × List ℕ). Fills it.0 it.1 c) (λ i. (joined out m n i, joined text x y i)) (next (out ++ m) (text ++ x) (on out text filled)) )
+
+-- The writer changed, but stands for the same.
+same-on : (a b : pour-Writer) (first : List ℕ) → ((out text : List ℕ) → Fills out text a → Fills out text b) → Fills_on a b [] first first
+unfolding Fills_on
+same-on a b first same = ([], sym (no-more first), λ out text filled. subst (λ (it : List ℕ × List ℕ). Fills it.0 it.1 b) (λ i. (sym (no-more out) i, sym (no-more text) i)) (same out text filled))
+
+-- Only the header went out, or nothing changed.
+moved : (old new : pour-Writer) (out now text : List ℕ) → (new.window ≡ old.window) × (new.text ≡ old.text) × (new.wait ≡ old.wait) × (new.plain ≡ old.plain) × (new.history ≡ old.history) × (new.summed ≡ old.summed) × (new.hash ≡ old.hash)
+  → now ++ new.head ≡ out ++ old.head → Fills out text old → Fills now text new
+unfolding Fills
+moved old new out now text (window, kept, wait, plain, history, summed, hash) same (code, body, done, past, wide, out-is, text-is, reach, knows, sums) =
+  ( code, body, done, past, subst (λ it. Window it code) (sym window) wide
+  , same ∙ out-is ∙ ap (λ it. opening it code ++ body) (sym summed)
+  , text-is ∙ ap (λ it. done ++ it) (sym wait)
+  , subst (λ it. Reaches body done past it) (sym window) reach
+  , (λ on. let (past-is, (gone, done-is, enough)) = knows (sym plain ∙ on) in
+      (past-is ∙ ap past_now (sym history), (gone, done-is ∙ ap (λ it. gone ++ it) (sym kept), subst (λ (it : ℕ × List ℕ). (gone ≡ []) ⊎ (it.0 ≤ length it.1)) (λ i. (sym window i, sym kept i)) enough)))
+  , sums-on old new text summed hash sums )
+
+begun : (old new : pour-Writer) (before after : List ℕ) → (new.window ≡ old.window) × (new.text ≡ old.text) × (new.wait ≡ old.wait) × (new.plain ≡ old.plain) × (new.history ≡ old.history) × (new.summed ≡ old.summed) × (new.hash ≡ old.hash)
+  → new.head ≡ [] → after ≡ before ++ old.head → Fills_on old new [] before after
+unfolding Fills_on
+begun old new before after same none-now grown =
+  (old.head, grown, λ out text filled. subst (λ it. Fills (out ++ old.head) it new) (sym (no-more text)) (moved old new out (out ++ old.head) text same (ap (λ it. (out ++ old.head) ++ it) none-now ∙ no-more (out ++ old.head)) filled))
+
+-- Content that no copy can reach is gone.
+slid : (old new : pour-Writer) → (new.window ≡ old.window) × (new.wait ≡ old.wait) × (new.plain ≡ old.plain) × (new.history ≡ old.history) × (new.summed ≡ old.summed) × (new.hash ≡ old.hash) × (new.head ≡ old.head)
+  → new.text ≡ drop old.window old.text → 2 * old.window ≤ length old.text → (out text : List ℕ) → Fills out text old → Fills out text new
+unfolding Fills
+slid old new (window, wait, plain, history, summed, hash, head) kept much out text (code, body, done, past, wide, out-is, text-is, reach, knows, sums) =
+  ( code, body, done, past, subst (λ it. Window it code) (sym window) wide
+  , ap (λ it. out ++ it) head ∙ out-is ∙ ap (λ it. opening it code ++ body) (sym summed)
+  , text-is ∙ ap (λ it. done ++ it) (sym wait)
+  , subst (λ it. Reaches body done past it) (sym window) reach
+  , (λ on. let (past-is, (gone, done-is, _)) = knows (sym plain ∙ on) in let cut = take old.window old.text in
+      ( past-is ∙ ap past_now (sym history), (gone ++ cut
+      , done-is ∙ ap (λ it. gone ++ it) (sym (take-append-drop old.window old.text) ∙ ap (λ it. cut ++ it) (sym kept)) ∙ sym (joined gone cut new.text)
+      , inr (let long = ap length kept ∙ length-drop old.window old.text in omega only (long, much, window))) ))
+  , sums-on old new text summed hash sums )
+
+added : (old new : pour-Writer) (part same : List ℕ) → (new.window ≡ old.window) × (new.text ≡ old.text) × (new.plain ≡ old.plain) × (new.history ≡ old.history) × (new.summed ≡ old.summed) × (new.head ≡ old.head)
+  → new.wait ≡ old.wait ++ part → (old.summed ≡ true → (more : List ℕ) → hash_end old.hash (part ++ more) ≡ hash_end new.hash more) → Fills_on old new part same same
+unfolding Fills Fills_on
+added old new part same (window, kept, plain, history, summed, head) wait hashed =
+  ([], sym (no-more same), λ out text (code, body, done, past, wide, out-is, text-is, reach, knows, sums).
+    ( code, body, done, past, subst (λ it. Window it code) (sym window) wide
+    , ap (λ it. it ++ new.head) (no-more out) ∙ ap (λ it. out ++ it) head ∙ out-is ∙ ap (λ it. opening it code ++ body) (sym summed)
+    , ap (λ it. it ++ part) text-is ∙ joined done old.wait part ∙ ap (λ it. done ++ it) (sym wait)
+    , subst (λ it. Reaches body done past it) (sym window) reach
+    , (λ on. let (past-is, (gone, done-is, enough)) = knows (sym plain ∙ on) in
+        (past-is ∙ ap past_now (sym history), (gone, done-is ∙ ap (λ it. gone ++ it) (sym kept), subst (λ (it : ℕ × List ℕ). (gone ≡ []) ⊎ (it.0 ≤ length it.1)) (λ i. (sym window i, sym kept i)) enough)))
+    , (λ on more. sym (hashed (sym summed ∙ on) more) ∙ sums (sym summed ∙ on) (part ++ more) ∙ ap xxh64 (sym (joined text part more))) ))
+
+seen : (it : pour-Writer) → it.head ≡ [] → it.wait ≡ [] → (out text : List ℕ) → Fills out text it → Seen out text
+unfolding Fills Seen
+seen it head wait out text (code, body, done, past, wide, out-is, text-is, reach, _, _) =
+  ( it.summed, code, it.window, body, past, wide
+  , sym (ap (λ it. out ++ it) head ∙ no-more out) ∙ out-is
+  , subst (λ text. Reaches body text past it.window) (sym (text-is ∙ ap (λ it. done ++ it) wait ∙ no-more done)) reach )
+
+-- ---- The whole frame
+
+head-back : (summed : Bool) (window code : ℕ) → Window window code → (rest : List ℕ) (limit : ℕ) → header_in (cond summed 4 0 ∷ (code ∷ rest)) 0 limit ≡ some ((window, false, limit, summed), rest)
+head-back summed window code wide rest limit = by summed wide
+  where
+    Rest : (summed : Bool) → (window : ℕ) → ℕ × List ℕ → Option (Header × List ℕ)
+    Rest summed window id = cond (eqb id.0 0) (size_in id.1 0 window false summed 0 limit) none
+    from : (summed : Bool) (window : ℕ) → on_some (number_in 0 rest) (Rest summed window) ≡ some ((window, false, limit, summed), rest)
+    from summed window = ap (λ it. on_some it (Rest summed window)) (number-front [] rest 0 0 refl refl)
+    by : (summed : Bool) → Window window code → header_in (cond summed 4 0 ∷ (code ∷ rest)) 0 limit ≡ some ((window, false, limit, summed), rest)
+    by true (inl (size, is)) = (λ i. header_in (4 ∷ (is i ∷ rest)) 0 limit) ∙ from true 524288 ∙ ap (λ it. some ((it, false, limit, true), rest)) (sym size)
+    by true (inr (inl (size, is))) = (λ i. header_in (4 ∷ (is i ∷ rest)) 0 limit) ∙ from true 2097152 ∙ ap (λ it. some ((it, false, limit, true), rest)) (sym size)
+    by true (inr (inr (size, is))) = (λ i. header_in (4 ∷ (is i ∷ rest)) 0 limit) ∙ from true 4194304 ∙ ap (λ it. some ((it, false, limit, true), rest)) (sym size)
+    by false (inl (size, is)) = (λ i. header_in (0 ∷ (is i ∷ rest)) 0 limit) ∙ from false 524288 ∙ ap (λ it. some ((it, false, limit, false), rest)) (sym size)
+    by false (inr (inl (size, is))) = (λ i. header_in (0 ∷ (is i ∷ rest)) 0 limit) ∙ from false 2097152 ∙ ap (λ it. some ((it, false, limit, false), rest)) (sym size)
+    by false (inr (inr (size, is))) = (λ i. header_in (0 ∷ (is i ∷ rest)) 0 limit) ∙ from false 4194304 ∙ ap (λ it. some ((it, false, limit, false), rest)) (sym size)
+
+few-bytes : (window code : ℕ) → Window window code → window ≤ 4194304
+few-bytes window code (inl (is, _)) = omega only is
+few-bytes window code (inr (inl (is, _))) = omega only is
+few-bytes window code (inr (inr (is, _))) = omega only is
+
+checked-on : (window limit : ℕ) (summed : Bool) (text more : List ℕ) → checked (window, false, limit, summed) 0 text (trailer summed text ++ more) ≡ some (text, more)
+checked-on window limit false text more = refl
+checked-on window limit true text more =
+  let value = xxh64_low text in let bytes = little_endian 4 value in
+  let small : value < 2 ^ 32 = omega in let fits : of_little_endian bytes ≡ value = omega only small in
+  ap (λ it. on_some it (λ (sum : ℕ × List ℕ). cond (eqb sum.0 value) (some (text, sum.1)) none)) (number-front bytes more 4 value refl fits)
+    ∙ ap (λ it. cond it (some (text, more)) none) (let it : eqb value value ≡ true = grind in it)
+
+-- All blocks and the checksum, after the magic number.
+abbrev Behind : (summed : Bool) → (code : ℕ) → (body text more : List ℕ) → List ℕ
+Behind summed code body text more = cond summed 4 0 ∷ (code ∷ (body ++ (trailer summed text ++ more)))
+
+abbrev Blocks_for : (body text : List ℕ) → (window : ℕ) → Type 0
+Blocks_for body text window = (more : List ℕ) (end : ℕ) → length text ≤ end → chunks_in (length (body ++ more)) (body ++ more) fresh [] 0 window end ≡ some (text, more)
+
+payload-on : (summed : Bool) (window : ℕ) (body text more : List ℕ) (limit : ℕ) → Blocks_for body text window → length text ≤ limit
+  → payload_in (body ++ (trailer summed text ++ more)) [] (window, false, limit, summed) ≡ some (text, more)
+payload-on summed window body text more limit blocks room =
+  ap (λ it. on_some it (λ (body : List ℕ × List ℕ). checked (window, false, limit, summed) 0 body.0 body.1)) (blocks (trailer summed text ++ more) limit room) ∙ checked-on window limit summed text more
+
+abbrev Alone : List ℕ × List ℕ → Option (List ℕ × Option (ℕ × List ℕ) × List ℕ)
+Alone body = some (body.0, none, body.1)
+
+frame-for : (summed : Bool) (window code : ℕ) (body text : List ℕ) → Window window code → Blocks_for body text window → Frame_for ((opening summed code ++ body) ++ trailer summed text) text
+unfolding Frame_for
+frame-for summed window code body text wide blocks =
+  let size = length text in
+  let start = 40 ∷ (181 ∷ (47 ∷ (253 ∷ []))) in
+  let shape = λ (more : List ℕ). (let it : ((opening summed code ++ body) ++ trailer summed text) ++ more ≡ start ++ Behind summed code body text more = ap (λ it. it ++ more) (joined (opening summed code) body (trailer summed text)) ∙ joined (opening summed code) (body ++ trailer summed text) more ∙ ap (λ it. opening summed code ++ it) (joined body (trailer summed text) more) in it) in
+  let steps = length (181 ∷ (47 ∷ (253 ∷ Behind summed code body text []))) in
+  let whole : frame_in (Behind summed code body text []) [] size ≡ some (text, []) =
+        ap (λ it. on_some it (λ (header : Header × List ℕ). payload_in header.1 [] header.0)) (head-back summed window code wide (body ++ (trailer summed text ++ [])) size)
+          ∙ payload-on summed window body text [] size blocks (omega) in
+  let all : frames_in (suc steps) (start ++ Behind summed code body text []) false [] size ≡ some text =
+        ap (λ it. on_some it (λ (magic : ℕ × List ℕ). cond (eqb magic.0 4247762216) (on_some (frame_in magic.1 [] size) (λ after. frames_in steps after.1 true after.0 size))
+            (cond (eqb (magic.0 / 16) 25481893) (on_some (number_in 4 magic.1) (λ long. on_some (taken long.0 long.1) (λ it. frames_in steps it.1 false [] size))) none)))
+          (number-front start (Behind summed code body text []) 4 4247762216 refl refl)
+          ∙ ap (λ it. on_some it (λ (after : List ℕ × List ℕ). frames_in steps after.1 true after.0 size)) whole in
+  ( ap (λ it. decoded it size) (sym (no-more ((opening summed code ++ body) ++ trailer summed text)) ∙ shape [])
+      ∙ ap (λ it. on_some it (λ out. cond (eqb (length out) size) (some out) none)) all
+      ∙ ap (λ it. cond it (some text) none) (let it : eqb size size ≡ true = grind in it)
+  , (λ more limit most room enough.
+      let near : ltb (min most 536870912) window ≡ false = not-less (min most 536870912) window (let few = few-bytes window code wide in omega only (few, enough)) in
+      ap (λ it. frame_step it limit most) (shape more)
+        ∙ ap (λ it. on_some (on_some it (λ (magic : ℕ × List ℕ). cond (eqb magic.0 4247762216)
+              (on_some (header_in magic.1 0 limit) (λ head. cond (ltb (min most 536870912) head.0.0) none (on_some (payload_in head.1 [] head.0) (λ body. Alone body))))
+              (cond (eqb (magic.0 / 16) 25481893) (on_some (number_in 4 magic.1) (λ long. on_some (taken long.0 long.1) (λ it. some ([], some (magic.0 % 16, it.0), it.1)))) none))) (λ it. some (it.0, it.2)))
+            (number-front start (Behind summed code body text more) 4 4247762216 refl refl)
+        ∙ ap (λ it. on_some (on_some it (λ (head : Header × List ℕ). cond (ltb (min most 536870912) head.0.0) none (on_some (payload_in head.1 [] head.0) (λ body. Alone body)))) (λ it. some (it.0, it.2)))
+            (head-back summed window code wide (body ++ (trailer summed text ++ more)) limit)
+        ∙ ap (λ it. on_some (cond it none (on_some (payload_in (body ++ (trailer summed text ++ more)) [] (window, false, limit, summed)) (λ body. Alone body))) (λ it. some (it.0, it.2))) near
+        ∙ ap (λ it. on_some (on_some it (λ (body : List ℕ × List ℕ). Alone body)) (λ it. some (it.0, it.2))) (payload-on summed window body text more limit blocks room)) )
+
+-- What the writer adds behind the last block.
+abbrev End_bytes : pour-Writer → List ℕ
+End_bytes it = cond it.summed (little_endian 4 (hash_end it.hash [] % 2 ^ 32)) []
+
+end-is : (it : pour-Writer) (text : List ℕ) → Sums text it → End_bytes it ≡ trailer it.summed text
+end-is it text sums = by it.summed refl
+  where
+    by : (on : Bool) → it.summed ≡ on → cond on (little_endian 4 (hash_end it.hash [] % 2 ^ 32)) [] ≡ trailer on text
+    by true is = ap (λ value. little_endian 4 (value % 2 ^ 32)) (sums is [] ∙ ap xxh64 (no-more text))
+    by false _ = refl
+
+finished : (old mid new : pour-Writer) (one two three four : List ℕ) → Fills_on old mid [] one two → Fills_up mid new two three → four ≡ three ++ End_bytes new → Finishes old one four
+unfolding Fills_on Fills_up Finishes Full
+finished old mid new one two three four (head, first, on) (rest, second, up) last =
+  ( head ++ (rest ++ End_bytes new)
+  , last ∙ ap (λ it. it ++ End_bytes new) (second ∙ ap (λ it. it ++ rest) first ∙ joined one head rest) ∙ joined one (head ++ rest) (End_bytes new) ∙ ap (λ it. one ++ it) (joined head rest (End_bytes new))
+  , λ out text filled.
+      let all = text ++ [] in
+      let (code, body, wide, out-is, blocks, sums) = up (out ++ head) all (on out text filled) in
+      let same : (opening new.summed code ++ body) ++ trailer new.summed all ≡ out ++ (head ++ (rest ++ End_bytes new)) =
+            ap (λ it. it ++ trailer new.summed all) (sym out-is) ∙ ap (λ it. ((out ++ head) ++ rest) ++ it) (sym (end-is new all sums))
+              ∙ joined (out ++ head) rest (End_bytes new) ∙ joined out head (rest ++ End_bytes new) in
+      subst (λ (it : List ℕ × List ℕ). Frame_for it.0 it.1) (λ i. (same i, no-more text i)) (frame-for new.summed new.window code body all wide blocks) )
+
+-- ---- Places
+
+set-long : (list : List ℕ) (i value : ℕ) → length (set list i value) ≡ length list
+set-long [] _ _ = refl
+set-long (_ ∷ _) zero _ = refl
+set-long (_ ∷ list) (suc i) value = ap suc (set-long list i value)
+
+set-got : (list : List ℕ) (i value j : ℕ) → i < length list → get_or (set list i value) j 0 ≡ cond (eqb j i) value (get_or list j 0)
+set-got [] _ _ _ inside = absurd (omega inside)
+set-got (_ ∷ _) zero _ zero _ = refl
+set-got (_ ∷ list) zero value (suc j) _ = ap (λ it. cond it value (get_or list j 0)) (let it : false ≡ eqb (suc j) 0 = grind in it)
+set-got (x ∷ _) (suc i) value zero _ = ap (λ it. cond it value x) (let it : false ≡ eqb 0 (suc i) = grind in it)
+set-got (_ ∷ list) (suc i) value (suc j) inside = set-got list i value j (omega inside) ∙ ap (λ it. cond it value (get_or list j 0)) (let it : eqb j i ≡ eqb (suc j) (suc i) = grind in it)
+
+drop-front : (n : ℕ) (a b : List ℕ) → n ≡ length a → drop n (a ++ b) ≡ b
+drop-front n a b is = ap (λ it. drop it (a ++ b)) is ∙ by a
+  where
+    by : (a : List ℕ) → drop (length a) (a ++ b) ≡ b
+    by [] = refl
+    by (_ ∷ a) = by a
+
+take-front : (n : ℕ) (a b : List ℕ) → n ≡ length a → take n (a ++ b) ≡ a
+take-front n a b is = ap (λ it. take it (a ++ b)) is ∙ by a
+  where
+    by : (a : List ℕ) → take (length a) (a ++ b) ≡ a
+    by [] = refl
+    by (x ∷ a) = ap (λ it. x ∷ it) (by a)
+
+-- The next place is lower too.
+lower-next : (old list : List ℕ) (i cut : ℕ) → ((j : ℕ) → get_or list j 0 ≡ cond (ltb j i) (get_or old j 0 - cut) (get_or old j 0))
+  → (j : ℕ) → cond (eqb j i) (get_or list i 0 - cut) (get_or list j 0) ≡ cond (ltb j (suc i)) (get_or old j 0 - cut) (get_or old j 0)
+lower-next old list i cut each j = by (eqb j i) refl
+  where
+    by : (here : Bool) → eqb j i ≡ here → cond here (get_or list i 0 - cut) (get_or list j 0) ≡ cond (ltb j (suc i)) (get_or old j 0 - cut) (get_or old j 0)
+    by true is =
+      let same : j ≡ i = grind only is in
+      ap (λ it. it - cut) (each i ∙ ap (λ it. cond it (get_or old i 0 - cut) (get_or old i 0)) (let it : ltb i i ≡ false = grind in it))
+        ∙ ap (λ j. get_or old j 0 - cut) (sym same) ∙ ap (λ it. cond it (get_or old j 0 - cut) (get_or old j 0)) (let it : true ≡ ltb j (suc i) = grind only same in it)
+    by false is = each j ∙ ap (λ it. cond it (get_or old j 0 - cut) (get_or old j 0)) (let it : ltb j i ≡ ltb j (suc i) = grind only is in it)
+
+nothing-there : (list : List ℕ) (i : ℕ) → length list ≤ i → get_or list i 0 ≡ 0
+nothing-there [] _ _ = refl
+nothing-there (_ ∷ _) zero less = absurd (omega less)
+nothing-there (_ ∷ list) (suc i) less = nothing-there list i (omega less)
+
+pub search-lower-loop-i-init : needs.search-lower-loop-i-init-goal {𝓁}
+search-lower-loop-i-init known = (refl, λ j. ap (λ it. cond it (get_or known.args.places.old j 0 - known.args.cut) (get_or known.args.places.old j 0)) (let it : false ≡ ltb j 0 = grind in it))
+
+pub search-lower-loop-i-preserved : needs.search-lower-loop-i-preserved-goal {𝓁}
+search-lower-loop-i-preserved known =
+  let (size, each) = known.loop-i.invariant in let list = known.loop-i.places in let i = known.loop-i.i in
+  let inside : i < length list = grind auto in
+  let value : known.borrow-put.new ≡ set list i (get_or list i 0 - known.args.cut) = grind auto in
+  let next : known.i.result ≡ suc i = grind auto in
+  ( ap length value ∙ set-long list i (get_or list i 0 - known.args.cut) ∙ size
+  , λ j. ap (λ it. get_or it j 0) value ∙ set-got list i (get_or list i 0 - known.args.cut) j inside ∙ lower-next known.args.places.old list i known.args.cut each j ∙ ap (λ it. cond (ltb j it) (get_or known.args.places.old j 0 - known.args.cut) (get_or known.args.places.old j 0)) (sym next) )
+
+pub search-lower-returns : needs.search-lower-returns-goal {𝓁}
+search-lower-returns known =
+  let (size, each) = known.loop-i.invariant in let old = known.args.places.old in let cut = known.args.cut in
+  let over : length old ≤ known.loop-i.i = grind (auto, size) in
+  let ends : known.args.places.new ≡ known.loop-i.places = known.end-places in
+  (ap length ends ∙ size, λ j. ap (λ it. get_or it j 0) ends ∙ each j ∙ by j (ltb j known.loop-i.i) refl over)
+  where
+    by : (j : ℕ) (below : Bool) → ltb j known.loop-i.i ≡ below → length known.args.places.old ≤ known.loop-i.i
+      → cond below (get_or known.args.places.old j 0 - known.args.cut) (get_or known.args.places.old j 0) ≡ get_or known.args.places.old j 0 - known.args.cut
+    by _ true _ _ = refl
+    by j false is over = let past : length known.args.places.old ≤ j = (let far : known.loop-i.i ≤ j = grind only is in omega only (far, over)) in let gone = nothing-there known.args.places.old j past in gone ∙ (let it : 0 ≡ 0 - known.args.cut = omega in it) ∙ ap (λ it. it - known.args.cut) (sym gone)
+
+-- ---- Each function
+
+pub pour-impl-Writer-start-returns : needs.pour-impl-Writer-start-returns-goal {𝓁}
+unfolding Fills Reaches
+pour-impl-Writer-start-returns known =
+  let window = known.if-level-lt3.value-field-0 in let code = known.if-level-lt3.value-field-1 in let summed = known.args.summed in
+  let wide : Window window code = grind auto in
+  let head : known.vec!from_array.result ≡ opening summed code = grind auto in
+  let no-text : known.new.result ≡ [] = grind auto in let no-wait : known.new-2.result ≡ [] = grind auto in
+  ( code, [], [], fresh, wide, head ∙ sym (no-more (opening summed code)), sym no-wait
+  , (λ more end _. refl)
+  , (λ _. (sym known.new-4.ensures.value, ([], sym no-text, inl refl)))
+  , (λ _ more. known.new-5.ensures.value more) )
+
+pub pour-impl-Writer-packed-index-requires : needs.pour-impl-Writer-packed-index-requires-goal {𝓁}
+pour-impl-Writer-packed-index-requires known =
+  let old = known.args.self.old in let text = known.borrow-truncate.new in
+  let exact = known.block-found.ensures.exact in
+  let is : chunk_in known.deref-2.result.now (past_now old.history) text 0 old.window known.end.result ≡ some ((known.in_ok-found.field-0, past_now known.borrow-block-4.new, known.borrow-block-5.new), known.borrow-block-3.new.rest.now) = grind (auto, exact, known.in_ok-found.is) in
+  let longer = grown-long text known.borrow-block-5.new (chunk-grows known.deref-2.result.now (past_now old.history) text old.window known.end.result ((known.in_ok-found.field-0, past_now known.borrow-block-4.new, known.borrow-block-5.new), known.borrow-block-3.new.rest.now) is) in
+  let cut : length text ≡ length old.text = grind (auto, known.truncate.ensures) in
+  let there : length old.text ≤ length known.borrow-block-5.new = omega (longer, cut) in
+  grind (auto, there)
+
+pub pour-impl-Writer-packed-returns-clause-back : needs.pour-impl-Writer-packed-returns-clause-back-goal {𝓁}
+pour-impl-Writer-packed-returns-clause-back known bytes is = elim known.after-if-found-last.branch [
+    inl way ↦
+      let old = known.args.self.old in let new = known.args.self.new in let text = known.borrow-truncate.new in let part = known.args.part.now in
+      let grown = known.borrow-block-5.new in let input = known.deref-2.result.now in
+      let bytes-is : bytes ≡ input = grind (auto, is, way.value-is, known.deref-2.ensures) in
+      let longer : known.borrow-extend_from_slice.new ≡ old.text ++ part = grind (auto, with_exact_clones, known.extend_from_slice.ensures.value) in
+      let short : text ≡ take (length old.text) known.borrow-extend_from_slice.new = grind (auto, known.truncate.ensures) in
+      let text-is : text ≡ old.text = short ∙ ap (take (length old.text)) longer ∙ take-front (length old.text) old.text part refl in
+      let end-is : known.end.result ≡ length old.text + length part = grind auto in
+      let found-is : known.in_ok-found.field-0 ≡ known.args.last = grind only way.if-found-last.is in
+      let rest-is : known.borrow-block-3.new.rest.now ≡ [] = grind (auto, way.if-is_empty.is, way.is_empty.ensures.value) in
+      let exact = known.block-found.ensures.exact in
+      let there : chunk_in input (past_now old.history) text 0 old.window known.end.result ≡ some ((known.in_ok-found.field-0, past_now known.borrow-block-4.new, grown), known.borrow-block-3.new.rest.now) = grind (auto, exact, known.in_ok-found.is) in
+      let (more, more-is) = chunk-grows input (past_now old.history) text old.window known.end.result ((known.in_ok-found.field-0, past_now known.borrow-block-4.new, grown), known.borrow-block-3.new.rest.now) there in
+      let same : way.index.result.now ≡ part = list-same _ (λ x y is. grind (auto, is)) way.index.result.now part (sym way.eq.ensures.value ∙ way.if-eq.is) in
+      let cut : drop (length old.text) grown ≡ part = grind (auto, same, way.index.ensures.value, way.deref-then-is_empty.ensures.value) in
+      let last-is : more ≡ part = sym (drop-front (length old.text) old.text more refl) ∙ ap (drop (length old.text)) (ap (λ it. it ++ more) (sym text-is) ∙ sym more-is) ∙ cut in
+      let whole : grown ≡ old.text ++ part = more-is ∙ (λ i. text-is i ++ last-is i) in
+      let new-text : new.text ≡ grown = grind auto in let new-history : new.history ≡ known.borrow-block-4.new = grind auto in
+      ( new-text ∙ whole
+      , (λ i. chunk_in (bytes-is i) (past_now old.history) (sym text-is i) 0 old.window (sym end-is i)) ∙ there
+          ∙ (λ i. some ((found-is i, past_now (sym new-history i), whole i), rest-is i)) )
+  | inr way ↦ absurd (let no : none ≡ some bytes = grind only (is, way.value-is) in grind only no) ]
+
+packed-for : (old new : pour-Writer) (bytes : List ℕ) (last : Bool)
+  → new.text ≡ old.text ++ old.wait → new.window ≡ old.window
+  → chunk_in bytes (past_now old.history) old.text 0 old.window (length old.text + length old.wait) ≡ some ((last, past_now new.history, old.text ++ old.wait), [])
+  → old.plain ≡ false → Block_for old new bytes last
+packed-for old new bytes last text window is on done past knows =
+  let (past-is, (gone, done-is, enough)) = knows on in let long = length-append old.text old.wait in
+  ( past_now new.history
+  , subst (λ (it : List ℕ × Past). Fits bytes last it.1 (past_now new.history) it.0 (it.0 ++ old.wait) old.window) (λ i. (sym done-is i, sym past-is i)) (back-fits bytes old.wait last (past_now new.history) gone old.text (past_now old.history) old.window enough is)
+  , (λ _. (refl, (gone, ap (λ it. it ++ old.wait) done-is ∙ joined gone old.text old.wait ∙ ap (λ it. gone ++ it) (sym text), reach gone enough (let size = ap length text ∙ long in omega only (size, window))))) )
+  where
+    reach : (gone : List ℕ) → (gone ≡ []) ⊎ (old.window ≤ length old.text) → length old.text + new.window ≤ length new.text + old.window → (gone ≡ []) ⊎ (new.window ≤ length new.text)
+    reach gone (inl it) _ = inl it
+    reach gone (inr it) less = inr (omega only (it, less))
+
+stored-for : (old new : pour-Writer) (last : Bool) → 131072 ≤ old.window → length old.wait ≤ 131072 → new.plain ≡ true → Block_for old new (Front (length old.wait * 8 + cond last 1 0) ++ old.wait) last
+stored-for old new last wide few plain done past _ = (past, stored-fits old.wait last past done old.window wide few, λ on. absurd (let both = sym plain ∙ on in grind only both))
+
+pub pour-impl-Writer-block-returns-in-Some-clause-on : needs.pour-impl-Writer-block-returns-in-Some-clause-on-goal {𝓁}
+pour-impl-Writer-block-returns-in-Some-clause-on known on =
+  let old = known.args.self.old in let new = known.borrow-packed.new in let bytes = known.in-Some.field-0 in
+  let (text, is) = known.packed.ensures.back bytes known.in-Some.is in let kept = known.packed.ensures.kept in
+  let part-is : known.deref.result.now ≡ old.wait = grind auto in
+  subst (λ it. Fills_on old it [] known.args.output.old known.args.output.new) (sym known.end-self) (block-on old new bytes known.args.output.old known.args.output.new (grind (auto, known.extend_from_slice.ensures.value))
+    (grind (auto, kept), grind (auto, kept), grind (auto, kept), known.requires, grind (auto, kept), grind (auto, kept))
+    (packed-for old new bytes false (text ∙ ap (λ it. old.text ++ it) part-is) (grind (auto, kept))
+      (subst (λ (it : Bool × List ℕ). chunk_in bytes (past_now old.history) old.text 0 old.window (length old.text + length it.1) ≡ some ((it.0, past_now new.history, old.text ++ it.1), [])) (λ i. (on i, part-is i)) is)
+      known.if-not-plain.is))
+
+pub pour-impl-Writer-block-returns-clause-on : needs.pour-impl-Writer-block-returns-clause-on-goal {𝓁}
+pour-impl-Writer-block-returns-clause-on known on =
+  let old = known.args.self.old in let new = known.args.self.new in let head = length old.wait * 8 + cond false 1 0 in
+  let head-is : known.head.result ≡ head = grind (auto, on) in
+  let self = known.if-not-plain.self in
+  let kept : (self.plain ≡ true) × (self.window ≡ old.window) × (self.summed ≡ old.summed) × (self.hash ≡ old.hash) × (self.head ≡ old.head) × (self.wait ≡ []) = elim known.if-not-plain.branch [
+      inl way ↦ let same = way.packed.ensures.kept in (grind auto, grind (auto, same), grind (auto, same), grind (auto, same), grind (auto, same), grind (auto, same))
+    | inr way ↦ (grind auto, grind auto, grind auto, grind auto, grind auto, grind auto) ] in
+  let ends : new ≡ self = known.end-self in
+  block-on old new (Front head ++ old.wait) known.args.output.old known.args.output.new
+    (let last : known.args.output.new ≡ known.borrow-extend_from_slice-2.new ++ old.wait = grind (auto, known.extend_from_slice-3.ensures.value) in
+     let first : known.borrow-extend_from_slice-2.new ≡ known.args.output.old ++ Front known.head.result = grind (auto, known.extend_from_slice-2.ensures.value) in
+     last ∙ ap (λ it. it ++ old.wait) (first ∙ ap (λ it. known.args.output.old ++ Front it) head-is) ∙ joined known.args.output.old (Front head) old.wait)
+    (grind (ends, kept), grind (ends, kept), grind (ends, kept), known.requires, grind (ends, kept, known.requires), grind (ends, kept))
+    (stored-for old new false (grind auto) (grind auto) (grind (ends, kept)))
+
+pub pour-impl-Writer-block-returns-in-Some-clause-up : needs.pour-impl-Writer-block-returns-in-Some-clause-up-goal {𝓁}
+pour-impl-Writer-block-returns-in-Some-clause-up known on =
+  let old = known.args.self.old in let new = known.borrow-packed.new in let bytes = known.in-Some.field-0 in
+  let (text, is) = known.packed.ensures.back bytes known.in-Some.is in let kept = known.packed.ensures.kept in
+  let part-is : known.deref.result.now ≡ old.wait = grind auto in
+  subst (λ it. Fills_up old it known.args.output.old known.args.output.new) (sym known.end-self) (block-up old new bytes known.args.output.old known.args.output.new (grind (auto, known.extend_from_slice.ensures.value))
+    (grind (auto, kept), grind (auto, kept), grind (auto, kept), known.requires, grind (auto, kept), grind (auto, kept))
+    (packed-for old new bytes true (text ∙ ap (λ it. old.text ++ it) part-is) (grind (auto, kept))
+      (subst (λ (it : Bool × List ℕ). chunk_in bytes (past_now old.history) old.text 0 old.window (length old.text + length it.1) ≡ some ((it.0, past_now new.history, old.text ++ it.1), [])) (λ i. (on i, part-is i)) is)
+      known.if-not-plain.is))
+
+pub pour-impl-Writer-block-returns-clause-up : needs.pour-impl-Writer-block-returns-clause-up-goal {𝓁}
+pour-impl-Writer-block-returns-clause-up known on =
+  let old = known.args.self.old in let new = known.args.self.new in let head = length old.wait * 8 + cond true 1 0 in
+  let head-is : known.head.result ≡ head = grind (auto, on) in
+  let self = known.if-not-plain.self in
+  let kept : (self.plain ≡ true) × (self.window ≡ old.window) × (self.summed ≡ old.summed) × (self.hash ≡ old.hash) × (self.head ≡ old.head) × (self.wait ≡ []) = elim known.if-not-plain.branch [
+      inl way ↦ let same = way.packed.ensures.kept in (grind auto, grind (auto, same), grind (auto, same), grind (auto, same), grind (auto, same), grind (auto, same))
+    | inr way ↦ (grind auto, grind auto, grind auto, grind auto, grind auto, grind auto) ] in
+  let ends : new ≡ self = known.end-self in
+  block-up old new (Front head ++ old.wait) known.args.output.old known.args.output.new
+    (let last : known.args.output.new ≡ known.borrow-extend_from_slice-2.new ++ old.wait = grind (auto, known.extend_from_slice-3.ensures.value) in
+     let first : known.borrow-extend_from_slice-2.new ≡ known.args.output.old ++ Front known.head.result = grind (auto, known.extend_from_slice-2.ensures.value) in
+     last ∙ ap (λ it. it ++ old.wait) (first ∙ ap (λ it. known.args.output.old ++ Front it) head-is) ∙ joined known.args.output.old (Front head) old.wait)
+    (grind (ends, kept), grind (ends, kept), grind (ends, kept), known.requires, grind (ends, kept, known.requires), grind (ends, kept))
+    (stored-for old new true (grind auto) (grind auto) (grind (ends, kept)))
+
+pub pour-impl-Writer-slide-returns-clause-same : needs.pour-impl-Writer-slide-returns-clause-same-goal {𝓁}
+pour-impl-Writer-slide-returns-clause-same known =
+  let old = known.args.self.old in let new = known.args.self.new in
+  slid old new (grind auto, grind auto, grind auto, grind auto, grind auto, grind auto, grind auto) (grind (auto, with_exact_clones)) (grind auto)
+
+pub pour-impl-Writer-on-returns-clause-on : needs.pour-impl-Writer-on-returns-clause-on-goal {𝓁}
+pour-impl-Writer-on-returns-clause-on known =
+  let mid = known.borrow-block-2.new in
+  then-on known.args.self.old mid known.args.self.new [] [] known.args.output.old known.args.output.new known.args.output.new (known.block.ensures.on refl) (same-on mid known.args.self.new known.args.output.new known.slide.ensures.same)
+
+pub pour-impl-Writer-begin-returns-clause-on : needs.pour-impl-Writer-begin-returns-clause-on-goal {𝓁}
+pour-impl-Writer-begin-returns-clause-on known =
+  begun known.args.self.old known.args.self.new known.args.output.old known.args.output.new (grind auto, grind auto, grind auto, grind auto, grind auto, grind auto, grind auto) (grind auto) (grind (auto, known.extend_from_slice.ensures.value))
+
+pub pour-impl-Writer-add-returns-clause-on : needs.pour-impl-Writer-add-returns-clause-on-goal {𝓁}
+pour-impl-Writer-add-returns-clause-on known out =
+  let old = known.args.self.old in let new = known.args.self.new in
+  added old new known.args.part.now out (grind auto, grind auto, grind auto, grind auto, grind auto, grind auto) (grind (auto, with_exact_clones, known.extend_from_slice.ensures.value))
+    (λ on more. elim known.if-summed.branch [
+      inl way ↦ way.add.ensures.value more ∙ ap (λ it. hash_end it more) (let it : way.borrow-add.new ≡ new.hash = grind auto in it)
+    | inr way ↦ absurd (let both = sym way.if-summed.is ∙ on in grind only both) ])
+
+pub pour-impl-Writer-write-loop-rest-preserved : needs.pour-impl-Writer-write-loop-rest-preserved-goal {𝓁}
+pour-impl-Writer-write-loop-rest-preserved known =
+  let (done, input-is, no-head, on) = known.loop-rest.invariant in
+  let self = known.if-len-eq131072.self in let output = known.if-len-eq131072.output in let new = known.borrow-add.new in
+  let part = known.split_at-part.result.0.now in let after = known.split_at-part.result.1.now in
+  let split : known.loop-rest.rest.now ≡ part ++ after = sym ((λ i. known.split_at-part.ensures.front i ++ known.split_at-part.ensures.rest i) ∙ take-append-drop known.min.result known.loop-rest.rest.now) in
+  let block : (self.head ≡ []) × Fills_on known.loop-rest.self self [] known.loop-rest.output output = elim known.if-len-eq131072.branch [
+      inl way ↦
+        subst (λ (it : pour-Writer × List ℕ). (it.0.head ≡ []) × Fills_on known.loop-rest.self it.0 [] known.loop-rest.output it.1) (λ i. (sym way.self-is i, sym way.output-is i)) (way.on.ensures.none.1, way.on.ensures.on)
+    | inr way ↦
+        subst (λ (it : pour-Writer × List ℕ). (it.0.head ≡ []) × Fills_on known.loop-rest.self it.0 [] known.loop-rest.output it.1) (λ i. (sym way.self-is i, sym way.output-is i))
+          (no-head, same-on known.loop-rest.self known.loop-rest.self known.loop-rest.output (λ _ _ it. it)) ] in
+  ( done ++ part, input-is ∙ ap (λ it. done ++ it) split ∙ sym (joined done part after), known.add.ensures.head ∙ block.0
+  , then-on known.args.self.old known.loop-rest.self new done part known.args.output.old known.loop-rest.output output on
+      (then-on known.loop-rest.self self new [] part known.loop-rest.output output output block.1 (known.add.ensures.on output)) )
+
+pub pour-impl-Writer-write-returns : needs.pour-impl-Writer-write-returns-goal {𝓁}
+pour-impl-Writer-write-returns known =
+  let (done, input-is, _, on) = known.loop-rest.invariant in
+  let ended : known.loop-rest.rest.now ≡ [] = grind auto in
+  let all : known.args.input.now ≡ done = input-is ∙ ap (λ it. done ++ it) ended ∙ no-more done in
+  subst (λ (it : List ℕ × pour-Writer × List ℕ). Fills_on known.args.self.old it.1 it.0 known.args.output.old it.2) (λ i. (sym all i, sym known.end-self i, sym known.end-output i)) on
+
+pub pour-impl-Writer-flush-returns-clause-on : needs.pour-impl-Writer-flush-returns-clause-on-goal {𝓁}
+pour-impl-Writer-flush-returns-clause-on known =
+  let start = known.borrow-begin-2.new in let first = known.borrow-begin.new in
+  elim known.if-not-is_empty.branch [
+    inl way ↦ then-on known.args.self.old start known.args.self.new [] [] known.args.output.old first known.args.output.new known.begin.ensures.on way.on.ensures.on
+  | inr way ↦ subst (λ (it : pour-Writer × List ℕ). Fills_on known.args.self.old it.0 [] known.args.output.old it.1) (λ i. (sym way.end-self i, sym way.end-output i)) known.begin.ensures.on ]
+
+pub pour-impl-Writer-flush-returns-clause-all : needs.pour-impl-Writer-flush-returns-clause-all-goal {𝓁}
+pour-impl-Writer-flush-returns-clause-all known = seen known.args.self.new (grind auto) (grind auto)
+
+pub pour-impl-Writer-finish-returns : needs.pour-impl-Writer-finish-returns-goal {𝓁}
+pour-impl-Writer-finish-returns known =
+  let old = known.args.self in let mid = known.borrow-begin-2.new in let new = known.borrow-block-2.new in
+  let sum : known.args.output.new ≡ known.borrow-block.new ++ End_bytes new = elim known.if-summed.branch [
+      inl way ↦
+        let grown : known.args.output.new ≡ known.borrow-block.new ++ way.to_le_bytes.result = grind (auto, way.extend_from_slice.ensures.value) in
+        grown ∙ ap (λ it. known.borrow-block.new ++ it) (way.to_le_bytes.ensures.value ∙ ap (little_endian 4) way.end.ensures.value ∙ ap (λ it. cond it (little_endian 4 (hash_end new.hash [] % 2 ^ 32)) []) (sym way.if-summed.is))
+    | inr way ↦ way.end-output ∙ sym (no-more known.borrow-block.new) ∙ ap (λ it. known.borrow-block.new ++ cond it (little_endian 4 (hash_end new.hash [] % 2 ^ 32)) []) (sym way.if-summed.is) ] in
+  finished old mid new known.args.output.old known.borrow-begin.new known.borrow-block.new known.args.output.new known.begin.ensures.on (known.block.ensures.up refl) sum

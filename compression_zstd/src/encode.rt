@@ -357,12 +357,12 @@ fn uniform(data: &[u8]) -> bool
 }
 
 /// Write a block in the shortest of its three forms.
-fn block(out: &mut Vec<u8>, places: &mut Places, input: &[u8], start: usize, end: usize) -> Option<()>
+pub(crate) fn block(out: &mut Vec<u8>, places: &mut Places, input: &[u8], start: usize, end: usize, last: bool) -> Option<()>
     requires { end ≤ start + 131072 }
     ensures { result ≡ Some tt → specs.Follows 3 out.old out.new }
 {
     let data = input.get(start..end)?;
-    let last = if end == input.len() { 1 } else { 0 };
+    let last = if last { 1 } else { 0 };
     let size = data.len() % 0x20_0000;
     if data.len() > 3 && uniform(data) {
         number(out, size * 8 + 2 + last, 3);
@@ -420,7 +420,7 @@ fn frame(out: &mut Vec<u8>, input: &[u8], level: u32, summed: bool) -> Option<()
     let mut start = 0usize;
     loop {
         let end = start.saturating_add(MAX_BLOCK).min(input.len());
-        block(out, &mut places, input, start, end)?;
+        block(out, &mut places, input, start, end, end == input.len())?;
         if end == input.len() {
             finish(out, input, summed);
             return Some(());
