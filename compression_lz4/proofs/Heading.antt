@@ -1,0 +1,202 @@
+from RattleGenerated.Prelude use ThisTarget
+-- A header with more input after it, or with a part missing.
+mod Heading {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.compression_lz4.crate.proofs.Blocks {𝓁} use got-drop, got-take, long-drop, no-more
+from Rattle.compression_lz4.crate.proofs.Chunks {𝓁} use Ends, Longer, ends-on, held, inside, later, right, same-end, taken-all, taken-ends, taken-fits, taken-here, taken-short, through, when, word-ends, word-on, word-rest, word-short
+from Rattle.compression_lz4.crate.proofs.Hashing {𝓁} use drop-start, take-start
+from Rattle.compression_lz4.specs use Read, after_sum, checked_header, chunks_after, declared, frame_prefix, header_in, lz4_step, max_of, on, on_some, prefix_within, same_bytes, skipped, taken, word_in, xxh32
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_or, length, length-append, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+never : {A : Type 0} {it : A} → none ≡ some it → ⊥
+never is = grind only is
+
+-- What the flags ask for after the magic number and before the checksum.
+abbrev pub Fields : ℕ → ℕ
+Fields flags = cond (on flags 8) 10 2
+
+-- All of the header is here.
+abbrev pub Enough : List ℕ → Type 0
+Enough text = 5 + Fields (get_or text 4 0) ≤ length text
+
+abbrev pub Head : Type 0
+Head = (ℕ × ℕ) × List ℕ
+
+abbrev Sum : (flags expected : ℕ) → List ℕ × List ℕ → Option Head
+Sum flags expected fields = checked_header flags expected fields.0 fields.1
+
+abbrev After : (expected magic : ℕ) → List ℕ → Option Head
+After expected magic text = elim text as (λ _. Option Head) [
+    [] ↦ none
+  | flags ∷ rest ↦ cond (eqb magic 407708164 && (eqb (flags / 64) 1 && eqb (flags % 4) 0)) (on_some (taken (Fields flags) (flags ∷ rest)) (Sum flags expected)) none
+  ]
+
+abbrev Tag : (expected : ℕ) → ℕ × List ℕ → Option Head
+Tag expected magic = After expected magic.0 magic.1
+
+abbrev Bad : (flags expected : ℕ) → (fields : List ℕ) → (sum : ℕ) → Bool
+Bad flags expected fields sum = on flags 8 && not (same_bytes (drop 2 fields) (little_endian 8 expected)) || not (eqb sum (xxh32 fields / 256 % 256))
+
+sum-more : (flags expected : ℕ) (fields text more : List ℕ) → 1 ≤ length text → checked_header flags expected fields (text ++ more) ≡ on_some (checked_header flags expected fields text) (Longer more)
+sum-more _ _ _ [] _ some-it = absurd (omega some-it)
+sum-more flags expected fields (sum ∷ rest) more _ =
+  let Max : (rest : List ℕ) → ℕ → Option Head = λ rest max. some ((flags, max), rest) in
+  ap (cond (Bad flags expected fields sum) none) (sym (later (max_of (get_or fields 1 0)) (Max rest) (Longer more))) ∙ sym (inside (Bad flags expected fields sum) none (on_some (max_of (get_or fields 1 0)) (Max rest)) (Longer more))
+
+after-more : (expected magic : ℕ) (text more : List ℕ) → 1 + Fields (get_or text 0 0) ≤ length text → After expected magic (text ++ more) ≡ on_some (After expected magic text) (Longer more)
+after-more _ _ [] _ enough = absurd (omega enough)
+after-more expected magic (flags ∷ rest) more enough =
+  let n = Fields flags in let text = flags ∷ rest in let short = long-drop text n in
+  let good = eqb magic 407708164 && (eqb (flags / 64) 1 && eqb (flags % 4) 0) in
+  ap (λ it. cond good it none)
+      (ap (λ it. on_some it (Sum flags expected)) (taken-here n text more (omega enough)) ∙ sum-more flags expected (take n text) (drop n text) more (omega (short, enough))
+        ∙ sym (ap (λ it. on_some (on_some it (Sum flags expected)) (Longer more)) (taken-all n text (omega enough))))
+    ∙ sym (inside good (on_some (taken n text) (Sum flags expected)) none (Longer more))
+
+first-of : (text : List ℕ) → get_or (drop 4 text) 0 0 ≡ get_or text 4 0
+first-of text = got-drop text 4 0
+
+pub header-more : (expected : ℕ) (text more : List ℕ) → Enough text → header_in expected (text ++ more) ≡ on_some (header_in expected text) (Longer more)
+header-more expected text more enough =
+  ap (λ it. on_some it (Tag expected)) (word-on text more (omega enough)) ∙ later (word_in text) (Longer more) (Tag expected)
+    ∙ through (word_in text) (λ magic. Tag expected (magic.0, magic.1 ++ more)) (λ magic. on_some (Tag expected magic) (Longer more)) (λ magic is.
+        let (_, rest) = word-rest text magic is in let short = long-drop text 4 in
+        after-more expected magic.0 magic.1 more (let flags : Fields (get_or magic.1 0 0) ≡ Fields (get_or text 4 0) = ap Fields (ap (λ it. get_or it 0 0) rest ∙ first-of text) in omega (flags, enough, ap length rest, short)))
+    ∙ sym (later (word_in text) (Tag expected) (Longer more))
+
+after-short : (expected magic : ℕ) (text : List ℕ) → length text < 1 + Fields (get_or text 0 0) → After expected magic text ≡ none
+after-short _ _ [] _ = refl
+after-short expected magic (flags ∷ rest) short =
+  let n = Fields flags in let text = flags ∷ rest in let less = long-drop text n in
+  ap (λ it. cond (eqb magic 407708164 && (eqb (flags / 64) 1 && eqb (flags % 4) 0)) it none) (by (leb n (length text)) refl less) ∙ neither (eqb magic 407708164 && (eqb (flags / 64) 1 && eqb (flags % 4) 0))
+  where
+    neither : (it : Bool) → cond {A = Option Head} it none none ≡ none
+    neither true = refl
+    neither false = refl
+    no-sum : (fields text : List ℕ) → length text ≤ 0 → checked_header flags expected fields text ≡ none
+    no-sum _ [] _ = refl
+    no-sum _ (_ ∷ _) some-it = absurd (omega some-it)
+    by : (fits : Bool) → leb (Fields flags) (length (flags ∷ rest)) ≡ fits → length (drop (Fields flags) (flags ∷ rest)) ≡ length (flags ∷ rest) - Fields flags → on_some (taken (Fields flags) (flags ∷ rest)) (Sum flags expected) ≡ none
+    by false is _ = ap (λ it. on_some it (Sum flags expected)) (taken-short (Fields flags) (flags ∷ rest) (grind only is))
+    by true is less = (let fits : Fields flags ≤ length (flags ∷ rest) = grind only is in
+      ap (λ it. on_some it (Sum flags expected)) (taken-all (Fields flags) (flags ∷ rest) fits) ∙ no-sum (take (Fields flags) (flags ∷ rest)) (drop (Fields flags) (flags ∷ rest)) (omega (less, short)))
+
+pub header-short : (expected : ℕ) (text : List ℕ) → length text < 5 + Fields (get_or text 4 0) → header_in expected text ≡ none
+header-short expected text short = by (word_in text) refl
+  where
+    by : (it : Option (ℕ × List ℕ)) → word_in text ≡ it → header_in expected text ≡ none
+    by none is = ap (λ it. on_some it (Tag expected)) is
+    by (some magic) is =
+      let (fits, rest) = word-rest text magic is in let less = long-drop text 4 in
+      ap (λ it. on_some it (Tag expected)) is
+        ∙ after-short expected magic.0 magic.1 (let flags : Fields (get_or magic.1 0 0) ≡ Fields (get_or text 4 0) = ap Fields (ap (λ it. get_or it 0 0) rest ∙ first-of text) in omega (flags, short, ap length rest, less, fits))
+
+-- Where the header ends, and its flags.
+after-is : (expected magic : ℕ) (text : List ℕ) (it : Head) → After expected magic text ≡ some it → Ends text it.1 × (it.0.0 ≡ get_or text 0 0)
+after-is _ _ [] _ is = absurd (never is)
+after-is expected magic (flags ∷ rest) it is =
+  let (_, one) = when (eqb magic 407708164 && (eqb (flags / 64) 1 && eqb (flags % 4) 0)) (on_some (taken (Fields flags) (flags ∷ rest)) (Sum flags expected)) is in
+  let (fields, fields-is, two) = held (taken (Fields flags) (flags ∷ rest)) (Sum flags expected) one in
+  let (ends, same) = by fields.0 fields.1 two in
+  (ends-on (flags ∷ rest) fields.1 it.1 (taken-ends (Fields flags) (flags ∷ rest) fields fields-is) ends, same)
+  where
+    by : (fields text : List ℕ) → checked_header flags expected fields text ≡ some it → Ends text it.1 × (it.0.0 ≡ flags)
+    by _ [] is = absurd (never is)
+    by fields (sum ∷ rest) is =
+      let (_, one) = right (Bad flags expected fields sum) (on_some (max_of (get_or fields 1 0)) (λ max. some ((flags, max), rest))) is in
+      let (max, _, two) = held (max_of (get_or fields 1 0)) (λ max. some ((flags, max), rest)) one in
+      (same-end (sum ∷ rest) rest it.1 ([ sum ], refl) (grind only two), grind only two)
+
+pub header-is : (expected : ℕ) (text : List ℕ) (it : Head) → header_in expected text ≡ some it → Ends text it.1 × (it.0.0 ≡ get_or text 4 0)
+header-is expected text it is =
+  let (magic, magic-is, one) = held (word_in text) (Tag expected) is in
+  let (_, rest) = word-rest text magic magic-is in let (ends, same) = after-is expected magic.0 magic.1 it one in
+  (ends-on text magic.1 it.1 (word-ends text magic magic-is) ends, same ∙ ap (λ it. get_or it 0 0) rest ∙ first-of text)
+
+-- ---- The declared size
+
+abbrev Bare : List ℕ → Bool
+Bare text = ltb (length text) 14 || not (on (get_or text 4 0) 8)
+
+got-more : (text more : List ℕ) (i : ℕ) → i < length text → get_or (text ++ more) i 0 ≡ get_or text i 0
+got-more [] _ _ none-left = absurd (omega none-left)
+got-more (_ ∷ _) _ zero _ = refl
+got-more (_ ∷ text) more (suc i) less = got-more text more i (omega less)
+
+bare-is : (text : List ℕ) → Enough text → Bare text ≡ not (on (get_or text 4 0) 8)
+bare-is text = by (on (get_or text 4 0) 8)
+  where
+    by : (sized : Bool) → 5 + cond sized 10 2 ≤ length text → ltb (length text) 14 || not sized ≡ not sized
+    by true enough = grind only enough
+    by false _ = grind only []
+
+pub declared-more : (text more : List ℕ) → Enough text → declared (text ++ more) ≡ declared text
+unfolding declared
+declared-more text more enough =
+  let both = length-append text more in let flags = got-more text more 4 (omega enough) in
+  let still : Enough (text ++ more) = (let same = ap Fields flags in omega (both, same, enough)) in
+  ap (λ it. cond it none (some (of_little_endian (take 8 (drop 6 (text ++ more)))))) (bare-is (text ++ more) still ∙ ap (λ it. not (on it 8)) flags ∙ sym (bare-is text enough))
+    ∙ by (on (get_or text 4 0) 8) refl
+  where
+    by : (sized : Bool) → on (get_or text 4 0) 8 ≡ sized → cond (Bare text) none (some (of_little_endian (take 8 (drop 6 (text ++ more))))) ≡ cond (Bare text) none (some (of_little_endian (take 8 (drop 6 text))))
+    by true is =
+      let long : 15 ≤ length text = (let same : Fields (get_or text 4 0) ≡ 10 = ap (λ it. cond it 10 2) is in omega (same, enough)) in let less = long-drop text 6 in
+      ap (λ it. cond (Bare text) none (some (of_little_endian it))) (ap (take 8) (drop-start 6 text more (omega long)) ∙ take-start 8 (drop 6 text) more (omega (less, long)))
+    by false is = (let bare : Bare text ≡ true = bare-is text enough ∙ ap not is in (λ i. cond (bare i) none (some (of_little_endian (take 8 (drop 6 (text ++ more)))))) ∙ sym (ap (λ it. cond it none (some (of_little_endian (take 8 (drop 6 text))))) bare))
+
+pub declared-is : (text : List ℕ) (it : Option ℕ) → Enough text → declared text ≡ it → on (get_or text 4 0) 8 ≡ elim it [ none ↦ false | some _ ↦ true ]
+unfolding declared
+declared-is text it enough is = by (on (get_or text 4 0) 8) it (ap (λ it. cond it none (some (of_little_endian (take 8 (drop 6 text))))) (sym (bare-is text enough)) ∙ is)
+  where
+    by : (sized : Bool) (it : Option ℕ) → cond (not sized) none (some (of_little_endian (take 8 (drop 6 text)))) ≡ it → sized ≡ elim it [ none ↦ false | some _ ↦ true ]
+    by true none is = absurd (never (sym is))
+    by true (some _) _ = refl
+    by false none _ = refl
+    by false (some _) is = absurd (never is)
+
+-- ---- A frame
+
+abbrev Later : (any : Bool) → (expected : ℕ) → Head → Read
+Later any expected head = on_some (chunks_after (length head.1) head.0.0 head.0.1 expected [] head.1) (λ last.
+  cond (any || eqb (length last.0) expected) (on_some {B = List ℕ × List ℕ} (after_sum (on head.0.0 4) last.0 last.1) (λ rest. some (last.0, rest))) none)
+
+pub within-short : (limit : ℕ) (text : List ℕ) → length text < 5 + Fields (get_or text 4 0) → prefix_within limit text ≡ none
+within-short limit text short = by (declared text)
+  where
+    nothing : (bad : Bool) → cond {A = Read} bad none none ≡ none
+    nothing true = refl
+    nothing false = refl
+    no-prefix : (any : Bool) (expected : ℕ) → frame_prefix any expected text ≡ none
+    no-prefix any expected = ap (λ it. on_some it (Later any expected)) (header-short expected text short)
+    by : (it : Option ℕ) → elim it as (λ _. Read) [ some size ↦ cond (ltb limit size) none (frame_prefix false size text) | none ↦ frame_prefix true limit text ] ≡ none
+    by none = no-prefix true limit
+    by (some size) = ap (cond (ltb limit size) none) (no-prefix false size) ∙ nothing (ltb limit size)
+
+-- ---- The magic number
+
+abbrev Kind : (limit : ℕ) → (text : List ℕ) → ℕ × List ℕ → Read
+Kind limit text magic = cond (eqb (magic.0 / 16) 25481893) (on_some (word_in magic.1) (λ n. skipped n.0 n.1)) (prefix_within limit text)
+
+pub step-is : (text more : List ℕ) (limit magic : ℕ) (rest : List ℕ) → word_in text ≡ some (magic, rest) → lz4_step (text ++ more) limit ≡ Kind limit (text ++ more) (magic, rest ++ more)
+step-is text more limit magic rest is = (let (fits, _) = word-rest text (magic, rest) is in ap (λ it. on_some it (Kind limit (text ++ more))) (word-on text more fits ∙ ap (λ it. on_some it (Longer more)) is))
+
+pub step-skip : (text more : List ℕ) (limit magic : ℕ) (rest : List ℕ) (size : ℕ) (after : List ℕ) → word_in text ≡ some (magic, rest) → eqb (magic / 16) 25481893 ≡ true → word_in rest ≡ some (size, after)
+  → lz4_step (text ++ more) limit ≡ skipped size (after ++ more)
+step-skip text more limit magic rest size after is skips size-is =
+  let (fits, _) = word-rest rest (size, after) size-is in
+  step-is text more limit magic rest is ∙ ap (λ it. cond it (on_some (word_in (rest ++ more)) (λ n. skipped n.0 n.1)) (prefix_within limit (text ++ more))) skips
+    ∙ ap (λ it. on_some it (λ n. skipped n.0 n.1)) (word-on rest more fits ∙ ap (λ it. on_some it (Longer more)) size-is)
+
+pub step-part : (text : List ℕ) (limit magic : ℕ) (rest : List ℕ) → word_in text ≡ some (magic, rest) → word_in rest ≡ none → eqb (magic / 16) 25481893 ≡ true → lz4_step (text ++ []) limit ≡ none
+step-part text limit magic rest is short skips =
+  step-is text [] limit magic rest is ∙ ap (λ it. cond it (on_some (word_in (rest ++ [])) (λ n. skipped n.0 n.1)) (prefix_within limit (text ++ []))) skips
+    ∙ ap (λ it. on_some it (λ n. skipped n.0 n.1)) (ap word_in (no-more rest) ∙ short)

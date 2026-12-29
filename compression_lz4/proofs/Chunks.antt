@@ -1,0 +1,296 @@
+from RattleGenerated.Prelude use ThisTarget
+-- Blocks of a frame with more input after them.
+mod Chunks {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.compression_codecs.specs use ByteList
+from Rattle.compression_lz4.crate.proofs.Blocks {𝓁} use joined, long-drop, no-more, take-all
+from Rattle.compression_lz4.crate.proofs.Hashing {𝓁} use drop-start, take-start
+from Rattle.compression_lz4.specs use after_sum, block_out, chunk_after, chunk_in, chunk_whole, chunks_after, on, on_some, taken, word_in, xxh32
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, length, length-append, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Options
+
+pub never : {A : Type 0} {it : A} → none ≡ some it → ⊥
+never is = grind only is
+
+pub held : {A B : Type 0} (it : Option A) (next : A → Option B) {end : B} → on_some it next ≡ some end → (first : A) × (it ≡ some first) × (next first ≡ some end)
+held none _ is = absurd (never is)
+held (some first) _ is = (first, refl, is)
+
+pub through : {A B : Type 0} (it : Option A) (one two : A → Option B) → ((first : A) → it ≡ some first → one first ≡ two first) → on_some it one ≡ on_some it two
+through none _ _ _ = refl
+through (some first) _ _ same = same first refl
+
+pub later : {A B C : Type 0} (it : Option A) (next : A → Option B) (last : B → Option C) → on_some (on_some it next) last ≡ on_some it (λ first. on_some (next first) last)
+later none _ _ = refl
+later (some _) _ _ = refl
+
+pub inside : {A B : Type 0} (bad : Bool) (one two : Option A) (next : A → Option B) → on_some (cond bad one two) next ≡ cond bad (on_some one next) (on_some two next)
+inside true _ _ _ = refl
+inside false _ _ _ = refl
+
+pub either-way : {A : Type 0} (bad : Bool) (one two three four : A) → (bad ≡ true → one ≡ three) → (bad ≡ false → two ≡ four) → cond bad one two ≡ cond bad three four
+either-way true _ _ _ _ first _ = first refl
+either-way false _ _ _ _ _ second = second refl
+
+-- What comes out if nothing is wrong.
+pub right : {A : Type 0} (bad : Bool) (it : Option A) {end : A} → cond bad none it ≡ some end → (bad ≡ false) × (it ≡ some end)
+right true _ is = absurd (never is)
+right false _ is = (refl, is)
+
+pub when : {A : Type 0} (good : Bool) (it : Option A) {end : A} → cond good it none ≡ some end → (good ≡ true) × (it ≡ some end)
+when true _ is = (refl, is)
+when false _ is = absurd (never is)
+
+nothing : {A : Type 0} (bad : Bool) → (let it : Option A = cond bad none none in it) ≡ none
+nothing true = refl
+nothing false = refl
+
+-- ---- What is left is the end of what there was
+
+abbrev pub Ends : (text rest : List ℕ) → Type 0
+Ends text rest = (front : List ℕ) × (text ≡ front ++ rest)
+
+pub ends-on : (a b c : List ℕ) → Ends a b → Ends b c → Ends a c
+ends-on a b c (x, one) (y, two) = (x ++ y, one ∙ ap (λ it. x ++ it) two ∙ sym (joined x y c))
+
+pub ends-drop : (n : ℕ) (text : List ℕ) → Ends text (drop n text)
+ends-drop n text = (take n text, sym (take-all text n))
+
+pub drop-front : (front rest : List ℕ) → drop (length front) (front ++ rest) ≡ rest
+drop-front [] _ = refl
+drop-front (_ ∷ front) rest = drop-front front rest
+
+pub ends-place : (text rest : List ℕ) → Ends text rest → drop (length text - length rest) text ≡ rest
+ends-place text rest (front, is) = (let both = length-append front rest in let n : length text - length rest ≡ length front = omega (ap length is, both) in λ i. drop (n i) (is i)) ∙ drop-front front rest
+
+pub same-end : (text a b : List ℕ) → Ends text a → a ≡ b → Ends text b
+same-end text _ _ ends is = subst (Ends text) is ends
+
+bytes-front : (front rest : List ℕ) → ByteList (front ++ rest) → ByteList rest
+bytes-front [] _ small = small
+bytes-front (_ ∷ front) rest small = bytes-front front rest (λ i. small (suc i))
+
+pub bytes-end : (text rest : List ℕ) → Ends text rest → ByteList text → ByteList rest
+bytes-end text rest (front, is) small = bytes-front front rest (subst ByteList is small)
+
+bytes-one : (one : ℕ) (rest : List ℕ) → ((byte : ℕ) → get_elem? (one ∷ rest) 0 ≡ some byte → byte < 256) → ByteList rest → ByteList (one ∷ rest)
+bytes-one _ _ first _ zero = first
+bytes-one _ _ _ others (suc i) = others i
+
+pub bytes-take : (n : ℕ) (text : List ℕ) → ByteList text → ByteList (take n text)
+bytes-take zero _ _ = λ i byte is. absurd (never is)
+bytes-take (suc _) [] _ = λ i byte is. absurd (never is)
+bytes-take (suc n) (one ∷ text) small = bytes-one one (take n text) (small zero) (bytes-take n text (λ i. small (suc i)))
+
+pub bytes-both : (a b : List ℕ) → ByteList a → ByteList b → ByteList (a ++ b)
+bytes-both [] _ _ small = small
+bytes-both (one ∷ a) b first small = bytes-one one (a ++ b) (first zero) (bytes-both a b (λ i. first (suc i)) small)
+
+-- ---- More input after
+
+abbrev pub Longer : {A : Type 0} → (more : List ℕ) → A × List ℕ → Option (A × List ℕ)
+Longer more it = some (it.0, it.1 ++ more)
+
+pub taken-all : (n : ℕ) (text : List ℕ) → n ≤ length text → taken n text ≡ some (take n text, drop n text)
+taken-all n text enough = ap (λ it. cond it (some (take n text, drop n text)) none) (let it : leb n (length text) ≡ true = grind only enough in it)
+
+pub taken-here : (n : ℕ) (text more : List ℕ) → n ≤ length text → taken n (text ++ more) ≡ some (take n text, drop n text ++ more)
+taken-here n text more enough =
+  taken-all n (text ++ more) (let both = length-append text more in omega (both, enough))
+    ∙ (λ i. some (take-start n text more enough i, drop-start n text more enough i))
+
+pub taken-short : (n : ℕ) (text : List ℕ) → length text < n → taken n text ≡ none
+taken-short n text short = ap (λ it. cond it (some (take n text, drop n text)) none) (let it : leb n (length text) ≡ false = grind only short in it)
+
+pub taken-fits : (n : ℕ) (text : List ℕ) (it : List ℕ × List ℕ) → taken n text ≡ some it → (n ≤ length text) × (it ≡ (take n text, drop n text))
+taken-fits n text it is = by (leb n (length text)) refl is
+  where
+    by : (fits : Bool) → leb n (length text) ≡ fits → cond fits (some (take n text, drop n text)) none ≡ some it → (n ≤ length text) × (it ≡ (take n text, drop n text))
+    by false _ is = absurd (never is)
+    by true fits is = (grind only fits, grind only is)
+
+pub taken-ends : (n : ℕ) (text : List ℕ) (it : List ℕ × List ℕ) → taken n text ≡ some it → Ends text it.1
+taken-ends n text it is = (let (_, parts) = taken-fits n text it is in same-end text (drop n text) it.1 (ends-drop n text) (ap (λ it. it.1) (sym parts)))
+
+abbrev Word : List ℕ × List ℕ → Option (ℕ × List ℕ)
+Word it = some (of_little_endian it.0, it.1)
+
+pub word-on : (text more : List ℕ) → 4 ≤ length text → word_in (text ++ more) ≡ on_some (word_in text) (Longer more)
+word-on text more enough = ap (λ it. on_some it Word) (taken-here 4 text more enough) ∙ sym (ap (λ it. on_some (on_some it Word) (Longer more)) (taken-all 4 text enough))
+
+pub word-short : (text : List ℕ) → length text < 4 → word_in text ≡ none
+word-short text short = ap (λ it. on_some it Word) (taken-short 4 text short)
+
+pub word-rest : (text : List ℕ) (it : ℕ × List ℕ) → word_in text ≡ some it → (4 ≤ length text) × (it.1 ≡ drop 4 text)
+word-rest text it is =
+  let (first, one, two) = held (taken 4 text) Word is in let (fits, is) = taken-fits 4 text first one in
+  (fits, (let it : it.1 ≡ first.1 = grind only two in it) ∙ ap (λ it. it.1) is)
+
+pub word-ends : (text : List ℕ) (it : ℕ × List ℕ) → word_in text ≡ some it → Ends text it.1
+word-ends text it is = (let (_, rest) = word-rest text it is in same-end text (drop 4 text) it.1 (ends-drop 4 text) (sym rest))
+
+-- ---- The checksum of a block
+
+abbrev Checked : (body : List ℕ) → ℕ × List ℕ → Option (List ℕ)
+Checked body sum = cond (eqb sum.0 (xxh32 body)) (some sum.1) none
+
+sum-more : (summed : Bool) (body text more : List ℕ) → cond summed 4 0 ≤ length text → after_sum summed body (text ++ more) ≡ on_some (after_sum summed body text) (λ it. some (it ++ more))
+sum-more false _ _ _ _ = refl
+sum-more true body text more enough =
+  ap (λ it. on_some it (Checked body)) (word-on text more enough) ∙ later (word_in text) (Longer more) (Checked body)
+    ∙ through (word_in text) (λ sum. Checked body (sum.0, sum.1 ++ more)) (λ sum. on_some (Checked body sum) (λ it. some (it ++ more))) (λ sum _. sym (inside (eqb sum.0 (xxh32 body)) (some sum.1) none (λ it. some (it ++ more))))
+    ∙ sym (later (word_in text) (Checked body) (λ it. some (it ++ more)))
+
+sum-short : (summed : Bool) (body text : List ℕ) → length text < cond summed 4 0 → after_sum summed body text ≡ none
+sum-short false _ _ short = absurd (omega short)
+sum-short true body text short = ap (λ it. on_some it (Checked body)) (word-short text short)
+
+sum-ends : (summed : Bool) (body text rest : List ℕ) → after_sum summed body text ≡ some rest → Ends text rest
+sum-ends false _ text rest is = ([], (let it : text ≡ rest = grind only is in it))
+sum-ends true body text rest is =
+  let (sum, one, two) = held (word_in text) (Checked body) is in let (_, last) = when (eqb sum.0 (xxh32 body)) (some sum.1) two in
+  same-end text sum.1 rest (word-ends text sum one) (grind only last)
+
+-- ---- One block
+
+-- The output after a block with a tag that is not zero.
+abbrev pub Stood : (flags max end tag : ℕ) → (out block : List ℕ) → Option (List ℕ)
+Stood flags max end tag out block = cond (leb 2147483648 tag) (cond (ltb (end - length out) (length block)) none (some (out ++ block)))
+  (block_out (cond (on flags 32) (length out) 0) (min end (length out + max)) out block)
+
+abbrev pub And : List ℕ → List ℕ → Option (Option (List ℕ) × List ℕ)
+And rest after = some (some after, rest)
+
+pub stood-is : (flags max end tag : ℕ) (out block rest : List ℕ) → chunk_after flags max end tag out block rest ≡ on_some (Stood flags max end tag out block) (And rest)
+stood-is flags max end tag out block rest = by (leb 2147483648 tag) (ltb (end - length out) (length block))
+  where
+    by : (stored much : Bool) → cond stored (cond much none (some (some (out ++ block), rest))) (on_some (block_out (cond (on flags 32) (length out) 0) (min end (length out + max)) out block) (And rest))
+      ≡ on_some (cond stored (cond much none (some (out ++ block))) (block_out (cond (on flags 32) (length out) 0) (min end (length out + max)) out block)) (And rest)
+    by true true = refl
+    by true false = refl
+    by false _ = refl
+
+-- A block after its tag.
+abbrev pub Sized : (flags max end tag : ℕ) → (out : List ℕ) → List ℕ × List ℕ → Option (Option (List ℕ) × List ℕ)
+Sized flags max end tag out block = on_some (after_sum (on flags 16) block.0 block.1) (λ rest. chunk_after flags max end tag out block.0 rest)
+
+abbrev pub Tagged : (flags max end : ℕ) → (out : List ℕ) → ℕ × List ℕ → Option (Option (List ℕ) × List ℕ)
+Tagged flags max end out tag = cond (eqb tag.0 0) (some (none, tag.1)) (cond (ltb max (tag.0 % 2147483648)) none (on_some (taken (tag.0 % 2147483648) tag.1) (Sized flags max end tag.0 out)))
+
+sized-more : (flags max end tag size : ℕ) (out text more : List ℕ) → size + cond (on flags 16) 4 0 ≤ length text
+  → on_some (taken size (text ++ more)) (Sized flags max end tag out) ≡ on_some (on_some (taken size text) (Sized flags max end tag out)) (Longer more)
+sized-more flags max end tag size out text more enough =
+  let block = take size text in let rest = drop size text in let less = long-drop text size in
+  let After : List ℕ → Option (Option (List ℕ) × List ℕ) = λ rest. chunk_after flags max end tag out block rest in
+  ap (λ it. on_some it (Sized flags max end tag out)) (taken-here size text more (omega enough))
+    ∙ ap (λ it. on_some it After) (sum-more (on flags 16) block rest more (omega (less, enough)))
+    ∙ later (after_sum (on flags 16) block rest) (λ it. some (it ++ more)) After
+    ∙ through (after_sum (on flags 16) block rest) (λ it. After (it ++ more)) (λ it. on_some (After it) (Longer more)) (λ it _.
+        stood-is flags max end tag out block (it ++ more) ∙ sym (ap (λ it. on_some it (Longer more)) (stood-is flags max end tag out block it) ∙ later (Stood flags max end tag out block) (And it) (Longer more)))
+    ∙ sym (later (after_sum (on flags 16) block rest) After (Longer more))
+    ∙ sym (ap (λ it. on_some (on_some it (Sized flags max end tag out)) (Longer more)) (taken-all size text (omega enough)))
+
+sized-short : (flags max end tag size : ℕ) (out text : List ℕ) → length text < size + cond (on flags 16) 4 0 → on_some (taken size text) (Sized flags max end tag out) ≡ none
+sized-short flags max end tag size out text short = by (leb size (length text)) refl
+  where
+    by : (fits : Bool) → leb size (length text) ≡ fits → on_some (taken size text) (Sized flags max end tag out) ≡ none
+    by false is = ap (λ it. on_some it (Sized flags max end tag out)) (taken-short size text (grind only is))
+    by true is = let fits : size ≤ length text = grind only is in let less = long-drop text size in
+      ap (λ it. on_some it (Sized flags max end tag out)) (taken-all size text fits)
+        ∙ ap (λ it. on_some it (λ rest. chunk_after flags max end tag out (take size text) rest)) (sum-short (on flags 16) (take size text) (drop size text) (omega (less, short, fits)))
+
+abbrev Whole : (flags max long : ℕ) → Option (ℕ × List ℕ) → Bool
+Whole flags max long it = elim it [ none ↦ false | some tag ↦ eqb tag.0 0 || (ltb max (tag.0 % 2147483648) || leb (tag.0 % 2147483648 + cond (on flags 16) 4 0) (long - 4)) ]
+
+-- All of a block is here, so what follows doesn't matter.
+pub chunk-more : (flags max end : ℕ) (out text more : List ℕ) → chunk_whole text flags max ≡ true → chunk_in flags max end out (text ++ more) ≡ on_some (chunk_in flags max end out text) (Longer more)
+chunk-more flags max end out text more whole = by (word_in text) refl whole
+  where
+    by : (it : Option (ℕ × List ℕ)) → word_in text ≡ it → Whole flags max (length text) it ≡ true → chunk_in flags max end out (text ++ more) ≡ on_some (chunk_in flags max end out text) (Longer more)
+    by none _ no-one = absurd (grind only no-one)
+    by (some tag) is whole =
+      let (fits, rest) = word-rest text tag is in let short = long-drop text 4 in let long = ap length rest in let size = tag.0 % 2147483648 in
+      let Next : List ℕ → Option (Option (List ℕ) × List ℕ) = λ text. on_some (taken size text) (Sized flags max end tag.0 out) in
+      ap (λ it. on_some it (Tagged flags max end out)) (word-on text more fits ∙ ap (λ it. on_some it (Longer more)) is)
+        ∙ either-way (eqb tag.0 0) (some (none, tag.1 ++ more)) (cond (ltb max size) none (Next (tag.1 ++ more))) (some (none, tag.1 ++ more)) (cond (ltb max size) none (on_some (Next tag.1) (Longer more))) (λ _. refl) (λ some-tag.
+            either-way (ltb max size) none (Next (tag.1 ++ more)) none (on_some (Next tag.1) (Longer more)) (λ _. refl) (λ small.
+              sized-more flags max end tag.0 size out tag.1 more (let enough : size + cond (on flags 16) 4 0 ≤ length text - 4 = grind only (some-tag, small, whole) in omega (enough, long, short))))
+        ∙ sym (ap (λ it. on_some (on_some it (Tagged flags max end out)) (Longer more)) is
+          ∙ inside (eqb tag.0 0) (some (none, tag.1)) (cond (ltb max size) none (Next tag.1)) (Longer more)
+          ∙ ap (cond (eqb tag.0 0) (some (none, tag.1 ++ more))) (inside (ltb max size) none (Next tag.1) (Longer more)))
+
+pub chunk-short : (flags max end : ℕ) (out text : List ℕ) → chunk_whole text flags max ≡ false → chunk_in flags max end out text ≡ none
+chunk-short flags max end out text part = by (word_in text) refl part
+  where
+    by : (it : Option (ℕ × List ℕ)) → word_in text ≡ it → Whole flags max (length text) it ≡ false → chunk_in flags max end out text ≡ none
+    by none is _ = ap (λ it. on_some it (Tagged flags max end out)) is
+    by (some tag) is part =
+      let (fits, rest) = word-rest text tag is in let short = long-drop text 4 in let long = ap length rest in let size = tag.0 % 2147483648 in
+      let some-tag : eqb tag.0 0 ≡ false = grind only part in let small : ltb max size ≡ false = grind only (some-tag, part) in
+      let less : length text - 4 < size + cond (on flags 16) 4 0 = grind only (some-tag, small, part) in
+      ap (λ it. on_some it (Tagged flags max end out)) is
+        ∙ (λ i. cond (some-tag i) (some (none, tag.1)) (cond (small i) none (on_some (taken size tag.1) (Sized flags max end tag.0 out))))
+        ∙ sized-short flags max end tag.0 size out tag.1 (omega (less, long, short))
+
+-- What a block is: the end mark, or a part of the input that stands for more output.
+abbrev pub Block : (flags max end : ℕ) → (out text : List ℕ) → Option (List ℕ) × List ℕ → Type 0
+Block flags max end out text it = Ends text it.1 × (length it.1 < length text)
+  × ((after : List ℕ) → it.0 ≡ some after → (tag : ℕ) × (block : List ℕ) × (Stood flags max end tag out block ≡ some after))
+
+pub chunk-is : (flags max end : ℕ) (out text : List ℕ) (it : Option (List ℕ) × List ℕ) → chunk_in flags max end out text ≡ some it → Block flags max end out text it
+chunk-is flags max end out text it is =
+  let (tag, one, two) = held (word_in text) (Tagged flags max end out) is in
+  let (fits, rest) = word-rest text tag one in let short = long-drop text 4 in
+  by (eqb tag.0 0) tag (word-ends text tag one) (omega (fits, ap length rest, short)) two
+  where
+    by : (last : Bool) (tag : ℕ × List ℕ) → Ends text tag.1 → length tag.1 < length text
+      → cond last (some (none, tag.1)) (cond (ltb max (tag.0 % 2147483648)) none (on_some (taken (tag.0 % 2147483648) tag.1) (Sized flags max end tag.0 out))) ≡ some it → Block flags max end out text it
+    by true tag ends less is =
+      let same : tag.1 ≡ it.1 = grind only is in let mark : none ≡ it.0 = grind only is in
+      (same-end text tag.1 it.1 ends same, omega (less, ap length same), λ after some-is. absurd (never (mark ∙ some-is)))
+    by false tag ends less is =
+      let size = tag.0 % 2147483648 in
+      let (_, one) = right (ltb max size) (on_some (taken size tag.1) (Sized flags max end tag.0 out)) is in
+      let (block, block-is, two) = held (taken size tag.1) (Sized flags max end tag.0 out) one in
+      let (rest, rest-is, three) = held (after_sum (on flags 16) block.0 block.1) (λ rest. chunk_after flags max end tag.0 out block.0 rest) two in
+      let (after, stood, four) = held (Stood flags max end tag.0 out block.0) (And rest) (sym (stood-is flags max end tag.0 out block.0 rest) ∙ three) in
+      let same : rest ≡ it.1 = grind only four in
+      let far = ends-on tag.1 block.1 it.1 (taken-ends size tag.1 block block-is) (same-end block.1 rest it.1 (sum-ends (on flags 16) block.0 block.1 rest rest-is) same) in
+      ( ends-on text tag.1 it.1 ends far
+      , (let (front, front-is) = far in let both = length-append front it.1 in omega (less, ap length front-is, both))
+      , λ other other-is. (tag.0, block.0, stood ∙ (let it : some after ≡ some other = grind only (four, other-is) in it)) )
+
+-- ---- All blocks
+
+abbrev pub Next : (steps flags max end : ℕ) → (out : List ℕ) → Option (List ℕ) × List ℕ → Option (List ℕ × List ℕ)
+Next steps flags max end out it = elim it.0 as (λ _. Option (List ℕ × List ℕ)) [ none ↦ some (out, it.1) | some after ↦ chunks_after steps flags max end after it.1 ]
+
+none-at : (flags max end : ℕ) (out text : List ℕ) → length text ≤ 0 → chunk_in flags max end out text ≡ none
+none-at flags max end out text one = ap (λ it. on_some it (Tagged flags max end out)) (word-short text (omega one))
+
+-- More steps than are needed change nothing.
+pub chunks-same : (most steps other flags max end : ℕ) (out text : List ℕ) → length text ≤ most → length text ≤ steps → length text ≤ other
+  → chunks_after steps flags max end out text ≡ chunks_after other flags max end out text
+chunks-same most zero zero _ _ _ _ _ _ _ _ = refl
+chunks-same most zero (suc other) flags max end out text _ one _ = sym (ap (λ it. on_some it (Next other flags max end out)) (none-at flags max end out text one))
+chunks-same most (suc steps) zero flags max end out text _ _ two = ap (λ it. on_some it (Next steps flags max end out)) (none-at flags max end out text two)
+chunks-same zero (suc steps) (suc other) flags max end out text small _ _ =
+  ap (λ it. on_some it (Next steps flags max end out)) (none-at flags max end out text small) ∙ sym (ap (λ it. on_some it (Next other flags max end out)) (none-at flags max end out text small))
+chunks-same (suc most) (suc steps) (suc other) flags max end out text small one two =
+  through (chunk_in flags max end out text) (Next steps flags max end out) (Next other flags max end out) (λ it is.
+    let (_, less, _) = chunk-is flags max end out text it is in by it.0 it.1 less (λ after rest less. chunks-same most steps other flags max end after rest (omega (less, small)) (omega (less, one)) (omega (less, two))))
+  where
+    by : (it : Option (List ℕ)) (rest : List ℕ) → length rest < length text → ((after rest : List ℕ) → length rest < length text → chunks_after steps flags max end after rest ≡ chunks_after other flags max end after rest)
+      → Next steps flags max end out (it, rest) ≡ Next other flags max end out (it, rest)
+    by none _ _ _ = refl
+    by (some after) rest less same = same after rest less

@@ -10,8 +10,8 @@ ghost { from std.Bool use Bool, cond, false, true };
 ghost { from std.List use List, [], ◌++◌, ◌∷◌ };
 
 #[derive(Drop)]
-struct Cursor<'a> {
-    rest: &'a [u8],
+pub(crate) struct Cursor<'a> {
+    pub(crate) rest: &'a [u8],
 }
 
 impl<'a> Cursor<'a> {
@@ -41,7 +41,7 @@ impl<'a> Cursor<'a> {
         Some(self.take(1)?[0])
     }
 
-    fn number(&mut self) -> Option<u32>
+    pub(crate) fn number(&mut self) -> Option<u32>
         ensures shorter { length self.new.rest.now ≤ length self.old.rest.now }
         ensures read { (it : _) → result ≡ Some it → self.old.rest.now ≡ specs.bits_of 4 it ++ self.new.rest.now }
         ensures exact { elim result [ Some it ↦ specs.word_in self.old.rest.now ≡ Some (it, self.new.rest.now) | None ↦ specs.word_in self.old.rest.now ≡ None ] }
@@ -181,7 +181,7 @@ fn max_of(code: u8) -> Option<usize>
     }
 }
 
-fn on(flags: u8, bit: u8) -> bool
+pub(crate) fn on(flags: u8, bit: u8) -> bool
     requires bit { 1 ≤ bit }
     ensures { result ≡ specs.on flags bit }
 {
@@ -189,7 +189,7 @@ fn on(flags: u8, bit: u8) -> bool
 }
 
 /// The flags of a frame and the most bytes in a block of it.
-fn header(src: &mut Cursor<'_>, expected: usize) -> Option<(u8, usize)>
+pub(crate) fn header(src: &mut Cursor<'_>, expected: usize) -> Option<(u8, usize)>
     ensures shorter { (it : _) → result ≡ Some it → length src.new.rest.now ≤ length src.old.rest.now }
     ensures read {
         (flags max : _) → result ≡ Some (flags, max) → specs.IsFlags flags
@@ -209,7 +209,7 @@ fn header(src: &mut Cursor<'_>, expected: usize) -> Option<(u8, usize)>
 }
 
 /// Read one block of a frame, or false at the end mark.
-fn chunk(src: &mut Cursor<'_>, out: &mut Vec<u8>, flags: u8, max: usize, expected: usize) -> Option<bool>
+pub(crate) fn chunk(src: &mut Cursor<'_>, out: &mut Vec<u8>, flags: u8, max: usize, expected: usize) -> Option<bool>
     requires room { length out.old ≤ expected }
     ensures room { (it : _) → result ≡ Some it → length out.new ≤ expected }
     ensures more {
@@ -266,7 +266,7 @@ pub fn decode_frame(input: &[u8], expected: usize) -> Option<Vec<u8>>
 }
 
 /// The size that a frame's header gives for its content, if it gives one.
-fn declared(input: &[u8]) -> Option<usize>
+pub(crate) fn declared(input: &[u8]) -> Option<usize>
     ensures { result ≡ specs.declared input.now }
 {
     if input.len() < 14 || !on(input[4], 8) { return None; }

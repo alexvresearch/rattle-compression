@@ -165,7 +165,7 @@ got-after : (before out : List ℕ) (i : ℕ) → get_or (before ++ out) (length
 got-after [] out i = ap (λ n. get_or out n 0) (let it : 0 + i ≡ i = omega in it)
 got-after (x ∷ before) out i = ap (λ n. get_or (x ∷ (before ++ out)) n 0) (let it : length (x ∷ before) + i ≡ suc (length before + i) = omega in it) ∙ got-after before out i
 
-copied-after : (before : List ℕ) (offset count : ℕ) (out : List ℕ) → offset ≤ length out → copied offset count (before ++ out) ≡ before ++ copied offset count out
+pub copied-after : (before : List ℕ) (offset count : ℕ) (out : List ℕ) → offset ≤ length out → copied offset count (before ++ out) ≡ before ++ copied offset count out
 copied-after _ _ zero _ _ = refl
 copied-after before offset (suc count) out inside =
   let last = get_or out (length out - offset) 0 in

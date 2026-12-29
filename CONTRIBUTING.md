@@ -27,7 +27,7 @@ it runs. If it ends with `No space left on device`, that is the reason.
 | --- | --- |
 | [src](src/lib.rt) | `compression`, which passes on the rest |
 | [compression_codecs](compression_codecs/src/lib.rt) | GZIP, zlib, DEFLATE, Snappy, checksums, and Parquet's run-length encoding |
-| [compression_lz4](compression_lz4/src/lib.rt), [compression_zstd](compression_zstd/src/lib.rt) | One format each. Zstandard's reader in pieces takes `Progress` from compression_codecs |
+| [compression_lz4](compression_lz4/src/lib.rt), [compression_zstd](compression_zstd/src/lib.rt) | One format each. Their readers in pieces take `Progress` from compression_codecs |
 | [compression_pages](compression_pages/src/lib.rt) | Pages, limits and Parquet |
 
 ## Change or add something
@@ -47,7 +47,7 @@ bad indices, integer overflow, endless loops and panics.
 | Part | What is proved |
 | --- | --- |
 | Readers of [DEFLATE](compression_codecs/specs/Deflate.antt), [GZIP](compression_codecs/specs/Gzip.antt), [zlib](compression_codecs/specs/Zlib.antt), [Snappy](compression_codecs/specs/Snappy.antt), [LZ4](compression_lz4/specs/Lib.antt) and [Zstandard](compression_zstd/specs) | The result is what the format's rules give, and `None` exactly if they give nothing, the size is wrong or a limit is passed |
-| Reading [DEFLATE](compression_codecs/specs/Flow.antt), [zlib and GZIP](compression_codecs/specs/Sealed.antt) and [Zstandard](compression_zstd/specs/Pieces.antt) in pieces, and writing [DEFLATE](compression_codecs/specs/Pour.antt), [zlib and GZIP](compression_codecs/specs/Wrap.antt) in pieces | Any way of cutting the input and the output gives what the whole stream gives. The reader asks for input only if it has none to go on with |
+| Reading [DEFLATE](compression_codecs/specs/Flow.antt), [zlib and GZIP](compression_codecs/specs/Sealed.antt), [Zstandard](compression_zstd/specs/Pieces.antt) and [LZ4](compression_lz4/specs/Lib.antt) in pieces, and writing [DEFLATE](compression_codecs/specs/Pour.antt), [zlib and GZIP](compression_codecs/specs/Wrap.antt) in pieces | Any way of cutting the input and the output gives what the whole stream gives. The reader asks for input only if it has none to go on with |
 | Writers | Decoding the result by those same rules gives the input back, for every input and level. A Snappy block needs less than 4 GiB |
 | [Matches and tables](compression_zstd/specs/Writing.antt) | A match names bytes that really are the same. Tables fit their format. Writing only adds bytes |
 | [Checksums](compression_codecs/specs) | The value, by its definition bit by bit or byte by byte |

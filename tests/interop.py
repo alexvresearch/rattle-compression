@@ -281,6 +281,24 @@ fn main() {
     }}
     assert!(whole == original);
 """
+    # LZ4 frames with linked and independent blocks, and with each checksum.
+    for flags in (["-1", "-B4", "-BD", "-BX"], ["-9", "-B4", "-BD"], ["-9", "-B5"], ["-12", "-B7", "--no-frame-crc"]):
+        frame = subprocess.check_output(["lz4", "-q", "-c", *flags], input=DATA)
+        source += f"""
+    let packed: Vec<u8> = vec!{list(frame)};
+    let mut reader = lz4::Reader::new(original.len());
+    let mut whole = Vec::new();
+    let mut at = 0;
+    loop {{
+        let end = (at + 997).min(packed.len());
+        match reader.read(&packed[at..end], &mut whole, 5000) {{
+            Progress::Done => break,
+            Progress::Failed => panic!("failed"),
+            _ => at = end,
+        }}
+    }}
+    assert!(whole == original);
+"""
     # Extract the one compressed raw block produced by the LZ4 CLI.
     # Cross-check the frame using the same external dictionary.
     history = bytes(range(251)) * 12

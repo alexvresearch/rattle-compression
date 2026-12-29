@@ -1,0 +1,244 @@
+from RattleGenerated.Prelude use ThisTarget
+-- Blocks that follow other content.
+mod Sliding {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.compression_codecs.specs use ByteList
+from Rattle.compression_lz4.crate.proofs.Blocks {𝓁} use joined, no-more
+from Rattle.compression_lz4.crate.proofs.Chunks {𝓁} use And, Ends, Next, Sized, Stood, Tagged, bytes-end, bytes-take, chunk-is, either-way, ends-on, held, inside, later, never, right, same-end, stood-is, taken-ends, taken-fits, through, when, word-ends
+from Rattle.compression_lz4.crate.proofs.Frames {𝓁} use copied-after
+from Rattle.compression_lz4.crate.proofs.Reading {𝓁} use copied-keeps, copied-long
+from Rattle.compression_lz4.specs use Again, after_sum, block_after, block_out, chunk_after, chunk_in, chunks_after, copied, copy_after, ends_well, length_in, literals_after, literals_then, on, on_some, plus, sum_in, taken, word_in
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, length-append, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Content only grows
+
+abbrev pub Grown : (before after : List ℕ) → Type 0
+Grown before after = (rest : List ℕ) × (after ≡ before ++ rest)
+
+pub grown-on : (a b c : List ℕ) → Grown a b → Grown b c → Grown a c
+grown-on a b c (x, one) (y, two) = (x ++ y, two ∙ ap (λ it. it ++ y) one ∙ joined a x y)
+
+pub grown-long : (a b : List ℕ) → Grown a b → length a ≤ length b
+grown-long a b (rest, is) = (let both = length-append a rest in omega (ap length is, both))
+
+abbrev Goes : Again → Type 0
+Goes again = (last : Option ℕ) (out text it : List ℕ) → again last out text ≡ some it → Grown out it
+
+-- What follows the length of a copy.
+abbrev Moved : (again : Again) → (history limit offset : ℕ) → (out : List ℕ) → ℕ × List ℕ → Option (List ℕ)
+Moved again history limit offset out more = cond (eqb offset 0 || (ltb (length out - history) offset || ltb (limit - length out) (more.0 + 4))) none (again (some (length out)) (copied offset (more.0 + 4) out) more.1)
+
+abbrev Copying : (again : Again) → (history limit token : ℕ) → (out : List ℕ) → List ℕ × List ℕ → Option (List ℕ)
+Copying again history limit token out back = on_some (length_in (token % 16) back.1) (Moved again history limit (of_little_endian back.0) out)
+
+copy-grows : (again : Again) → Goes again → (history limit token : ℕ) (out text it : List ℕ) → copy_after again history limit token out text ≡ some it → Grown out it
+copy-grows again goes history limit token out text it is =
+  let (back, _, one) = held (taken 2 text) (Copying again history limit token out) is in
+  let offset = of_little_endian back.0 in
+  let (more, _, two) = held (length_in (token % 16) back.1) (Moved again history limit offset out) one in
+  let (_, three) = right (eqb offset 0 || (ltb (length out - history) offset || ltb (limit - length out) (more.0 + 4))) (again (some (length out)) (copied offset (more.0 + 4) out) more.1) two in
+  grown-on out (copied offset (more.0 + 4) out) it (copied-keeps offset (more.0 + 4) out) (goes (some (length out)) (copied offset (more.0 + 4) out) more.1 it three)
+
+abbrev Then : (again : Again) → (history limit token : ℕ) → Option ℕ → (out : List ℕ) → List ℕ × List ℕ → Option (List ℕ)
+Then again history limit token last out it = literals_then again history limit token last out it.0 it.1
+
+then-grows : (again : Again) → Goes again → (history limit token : ℕ) (last : Option ℕ) (out literals text it : List ℕ) → literals_then again history limit token last out literals text ≡ some it → Grown out it
+then-grows again _ history limit token last out literals [] it is = (let (_, same) = when (ends_well last (length literals) (length (out ++ literals))) (some (out ++ literals)) is in (literals, grind only same))
+then-grows again goes history limit token last out literals (byte ∷ rest) it is = grown-on out (out ++ literals) it (literals, refl) (copy-grows again goes history limit token (out ++ literals) (byte ∷ rest) it is)
+
+abbrev Literals : (again : Again) → (history limit token : ℕ) → Option ℕ → (out : List ℕ) → ℕ × List ℕ → Option (List ℕ)
+Literals again history limit token last out size = cond (ltb (limit - length out) size.0) none (on_some (taken size.0 size.1) (Then again history limit token last out))
+
+block-goes : (steps history limit : ℕ) → Goes (block_after steps history limit)
+block-goes zero _ _ _ _ _ _ is = absurd (never is)
+block-goes (suc _) _ _ _ _ [] _ is = absurd (never is)
+block-goes (suc steps) history limit last out (token ∷ text) it is =
+  let again = block_after steps history limit in
+  let (size, _, one) = held (length_in (token / 16) text) (Literals again history limit token last out) is in
+  let (_, two) = right (ltb (limit - length out) size.0) (on_some (taken size.0 size.1) (Then again history limit token last out)) one in
+  let (part, _, three) = held (taken size.0 size.1) (Then again history limit token last out) two in
+  then-grows again (block-goes steps history limit) history limit token last out part.0 part.1 it three
+
+stood-grows : (flags max end tag : ℕ) (out block it : List ℕ) → Stood flags max end tag out block ≡ some it → Grown out it
+stood-grows flags max end tag out block it = by (leb 2147483648 tag)
+  where
+    by : (stored : Bool) → cond stored (cond (ltb (end - length out) (length block)) none (some (out ++ block))) (block_out (cond (on flags 32) (length out) 0) (min end (length out + max)) out block) ≡ some it → Grown out it
+    by true is = (let (_, same) = right (ltb (end - length out) (length block)) (some (out ++ block)) is in (block, grind only same))
+    by false is = block-goes (length block) (cond (on flags 32) (length out) 0) (min end (length out + max)) none out block it is
+
+pub chunk-grows : (flags max end : ℕ) (out text after rest : List ℕ) → chunk_in flags max end out text ≡ some (some after, rest) → Grown out after
+chunk-grows flags max end out text after rest is = (let (_, _, stood) = chunk-is flags max end out text (some after, rest) is in let (tag, block, it) = stood after refl in stood-grows flags max end tag out block after it)
+
+pub chunks-grow : (steps flags max end : ℕ) (out text : List ℕ) (it : List ℕ × List ℕ) → chunks_after steps flags max end out text ≡ some it → Grown out it.0
+chunks-grow zero _ _ _ _ _ _ is = absurd (never is)
+chunks-grow (suc steps) flags max end out text it is =
+  let ((more, rest), one, two) = held (chunk_in flags max end out text) (Next steps flags max end out) is in
+  by more rest one two (λ after rest. chunks-grow steps flags max end after rest it)
+  where
+    by : (more : Option (List ℕ)) (rest : List ℕ) → chunk_in flags max end out text ≡ some (more, rest) → Next steps flags max end out (more, rest) ≡ some it
+      → ((after rest : List ℕ) → chunks_after steps flags max end after rest ≡ some it → Grown after it.0) → Grown out it.0
+    by none rest _ two _ = ([], (let same : out ≡ it.0 = grind only two in sym same ∙ sym (no-more out)))
+    by (some after) rest one two goes = grown-on out after it.0 (chunk-grows flags max end out text after rest one) (goes after rest two)
+
+-- ---- Lengths leave the end of the input
+
+sum-ends : (text : List ℕ) (it : ℕ × List ℕ) → sum_in text ≡ some it → Ends text it.1
+sum-ends [] _ is = absurd (never is)
+sum-ends (byte ∷ rest) it is = by (eqb byte 255) is (sum-ends rest)
+  where
+    by : (more : Bool) → cond more (plus 255 (sum_in rest)) (some (byte, rest)) ≡ some it → ((it : ℕ × List ℕ) → sum_in rest ≡ some it → Ends rest it.1) → Ends (byte ∷ rest) it.1
+    by false is _ = same-end (byte ∷ rest) rest it.1 ([ byte ], refl) (grind only is)
+    by true is goes = (let (more, one, two) = held (sum_in rest) (λ it. some (255 + it.0, it.1)) is in ends-on (byte ∷ rest) rest it.1 ([ byte ], refl) (same-end rest more.1 it.1 (goes more one) (grind only two)))
+
+length-ends : (field : ℕ) (text : List ℕ) (it : ℕ × List ℕ) → length_in field text ≡ some it → Ends text it.1
+length-ends field text it = by (ltb field 15)
+  where
+    by : (few : Bool) → cond few (some (field, text)) (plus 15 (sum_in text)) ≡ some it → Ends text it.1
+    by true is = same-end text text it.1 ([], refl) (grind only is)
+    by false is = (let (more, one, two) = held (sum_in text) (λ it. some (15 + it.0, it.1)) is in same-end text more.1 it.1 (sum-ends text more one) (grind only two))
+
+-- ---- Content that no copy can reach
+
+-- Both histories stop a copy at the same place, or neither can stop one.
+abbrev Near : (gone keep : List ℕ) → (far near : ℕ) → Type 0
+Near gone keep far near = (far ≡ length gone + near) ⊎ ((far ≡ 0) × (near ≡ 0) × (65535 ≤ length keep))
+
+near-more : (gone keep more : List ℕ) (far near : ℕ) → Near gone keep far near → Near gone (keep ++ more) far near
+near-more _ _ _ _ _ (inl same) = inl same
+near-more _ keep more _ _ (inr (a, b, long)) = inr (a, b, (let both = length-append keep more in omega (both, long)))
+
+abbrev First : List ℕ → List ℕ → Option (List ℕ)
+First gone it = some (gone ++ it)
+
+abbrev moved : (more : ℕ) → Option ℕ → Option ℕ
+moved more it = elim it [ none ↦ none | some start ↦ some (more + start) ]
+
+abbrev Shifts : (far near : Again) → (gone : List ℕ) → (H h : ℕ) → Type 0
+Shifts far near gone H h = (last : Option ℕ) (keep text : List ℕ) → Near gone keep H h → ByteList text → far (moved (length gone) last) (gone ++ keep) text ≡ on_some (near last keep text) (First gone)
+
+two-small : (text : List ℕ) → ByteList text → of_little_endian (take 2 text) ≤ 65535
+two-small [] _ = omega
+two-small (a ∷ []) small = (let one = small 0 a refl in omega one)
+two-small (a ∷ (b ∷ _)) small = (let one = small 0 a refl in let two = small 1 b refl in omega (one, two))
+
+copy-past : (far near : Again) (gone : List ℕ) (H h limit token : ℕ) (keep text : List ℕ) → Shifts far near gone H h → Near gone keep H h → ByteList text
+  → copy_after far H (length gone + limit) token (gone ++ keep) text ≡ on_some (copy_after near h limit token keep text) (First gone)
+copy-past far near gone H h limit token keep text shifts close small =
+  let all = length-append gone keep in
+  through (taken 2 text) (Copying far H (length gone + limit) token (gone ++ keep)) (λ back. on_some (Copying near h limit token keep back) (First gone)) (λ back back-is.
+      let offset = of_little_endian back.0 in
+      let few : offset ≤ 65535 = (let (_, parts) = taken-fits 2 text back back-is in subst (λ it. of_little_endian it ≤ 65535) (ap (λ it. it.0) (sym parts)) (two-small text small)) in
+      let after = bytes-end text back.1 (taken-ends 2 text back back-is) small in
+      through (length_in (token % 16) back.1) (Moved far H (length gone + limit) offset (gone ++ keep)) (λ more. on_some (Moved near h limit offset keep more) (First gone)) (λ more more-is.
+          let rest = bytes-end back.1 more.1 (length-ends (token % 16) back.1 more more-is) after in
+          let room : ltb (length gone + limit - length (gone ++ keep)) (more.0 + 4) ≡ ltb (limit - length keep) (more.0 + 4) = ap (λ n. ltb n (more.0 + 4)) (let it : length gone + limit - length (gone ++ keep) ≡ limit - length keep = omega all in it) in
+          let reach : ltb (length (gone ++ keep) - H) offset ≡ ltb (length keep - h) offset = elim close [
+              inl same ↦ ap (λ n. ltb n offset) (let it : length (gone ++ keep) - H ≡ length keep - h = omega (all, same) in it)
+            | inr (a, b, long) ↦ (let one : offset ≤ length (gone ++ keep) - H = omega (all, a, long, few) in let two : offset ≤ length keep - h = omega (b, long, few) in grind only (one, two))
+            ] in
+          let bad = eqb offset 0 || (ltb (length keep - h) offset || ltb (limit - length keep) (more.0 + 4)) in
+          ap (λ it. cond it none (far (some (length (gone ++ keep))) (copied offset (more.0 + 4) (gone ++ keep)) more.1)) (λ i. eqb offset 0 || (reach i || room i))
+            ∙ either-way bad none (far (some (length (gone ++ keep))) (copied offset (more.0 + 4) (gone ++ keep)) more.1) none (on_some (near (some (length keep)) (copied offset (more.0 + 4) keep) more.1) (First gone)) (λ _. refl) (λ fine.
+                let inside : offset ≤ length keep = (let it : ltb (length keep - h) offset ≡ false = grind only fine in let fits : offset ≤ length keep - h = grind only it in omega fits) in
+                let (new, kept) = copied-keeps offset (more.0 + 4) keep in
+                (λ i. far (some (all i)) (copied-after gone offset (more.0 + 4) keep inside i) more.1)
+                  ∙ shifts (some (length keep)) (copied offset (more.0 + 4) keep) more.1 (subst (λ it. Near gone it H h) (sym kept) (near-more gone keep new H h close)) rest)
+            ∙ sym (inside bad none (near (some (length keep)) (copied offset (more.0 + 4) keep) more.1) (First gone)))
+        ∙ sym (later (length_in (token % 16) back.1) (Moved near h limit offset keep) (First gone)))
+    ∙ sym (later (taken 2 text) (Copying near h limit token keep) (First gone))
+
+ends-moved : (more : ℕ) (last : Option ℕ) (literals total : ℕ) → ends_well (moved more last) literals (more + total) ≡ ends_well last literals total
+ends-moved _ none _ _ = refl
+ends-moved more (some start) literals total = ap (λ n. not (ltb literals 5) && not (ltb n 12)) (let it : more + total - (more + start) ≡ total - start = omega in it)
+
+then-past : (far near : Again) (gone : List ℕ) (H h limit token : ℕ) (last : Option ℕ) (keep literals text : List ℕ) → Shifts far near gone H h → Near gone keep H h → ByteList text
+  → literals_then far H (length gone + limit) token (moved (length gone) last) (gone ++ keep) literals text ≡ on_some (literals_then near h limit token last keep literals text) (First gone)
+then-past far near gone H h limit token last keep literals [] _ _ _ =
+  let same = joined gone keep literals in let long = length-append gone (keep ++ literals) in
+  (λ i. cond (ends_well (moved (length gone) last) (length literals) ((ap length same ∙ long) i)) (some (same i)) none)
+    ∙ ap (λ it. cond it (some (gone ++ (keep ++ literals))) none) (ends-moved (length gone) last (length literals) (length (keep ++ literals)))
+    ∙ sym (inside (ends_well last (length literals) (length (keep ++ literals))) (some (keep ++ literals)) none (First gone))
+then-past far near gone H h limit token last keep literals (byte ∷ rest) shifts close small =
+  ap (λ it. copy_after far H (length gone + limit) token it (byte ∷ rest)) (joined gone keep literals)
+    ∙ copy-past far near gone H h limit token (keep ++ literals) (byte ∷ rest) shifts (near-more gone keep literals H h close) small
+
+block-past : (steps H h limit : ℕ) (gone : List ℕ) → Shifts (block_after steps H (length gone + limit)) (block_after steps h limit) gone H h
+block-past zero _ _ _ _ _ _ _ _ _ = refl
+block-past (suc _) _ _ _ _ _ _ [] _ _ = refl
+block-past (suc steps) H h limit gone last keep (token ∷ text) close small =
+  let far = block_after steps H (length gone + limit) in let near = block_after steps h limit in let all = length-append gone keep in
+  let after = bytes-end (token ∷ text) text ([ token ], refl) small in
+  through (length_in (token / 16) text) (Literals far H (length gone + limit) token (moved (length gone) last) (gone ++ keep)) (λ size. on_some (Literals near h limit token last keep size) (First gone)) (λ size size-is.
+      let sized = bytes-end text size.1 (length-ends (token / 16) text size size-is) after in
+      let room : length gone + limit - length (gone ++ keep) ≡ limit - length keep = omega all in
+      ap (λ n. cond (ltb n size.0) none (on_some (taken size.0 size.1) (Then far H (length gone + limit) token (moved (length gone) last) (gone ++ keep)))) room
+        ∙ ap (cond (ltb (limit - length keep) size.0) none) (through (taken size.0 size.1) (Then far H (length gone + limit) token (moved (length gone) last) (gone ++ keep)) (λ part. on_some (Then near h limit token last keep part) (First gone)) (λ part part-is.
+              then-past far near gone H h limit token last keep part.0 part.1 (block-past steps H h limit gone) close (bytes-end size.1 part.1 (taken-ends size.0 size.1 part part-is) sized))
+            ∙ sym (later (taken size.0 size.1) (Then near h limit token last keep) (First gone)))
+        ∙ sym (inside (ltb (limit - length keep) size.0) none (on_some (taken size.0 size.1) (Then near h limit token last keep)) (First gone)))
+    ∙ sym (later (length_in (token / 16) text) (Literals near h limit token last keep) (First gone))
+
+stood-past : (flags max end tag : ℕ) (gone keep block : List ℕ) → 65535 ≤ length keep → ByteList block → Stood flags max (length gone + end) tag (gone ++ keep) block ≡ on_some (Stood flags max end tag keep block) (First gone)
+stood-past flags max end tag gone keep block long small = by (leb 2147483648 tag)
+  where
+    all : length (gone ++ keep) ≡ length gone + length keep
+    all = length-append gone keep
+    limit : min (length gone + end) (length (gone ++ keep) + max) ≡ length gone + min end (length keep + max)
+    limit = omega all
+    close : (alone : Bool) → Near gone keep (cond alone (length (gone ++ keep)) 0) (cond alone (length keep) 0)
+    close true = inl all
+    close false = inr (refl, refl, long)
+    by : (stored : Bool) → cond stored (cond (ltb (length gone + end - length (gone ++ keep)) (length block)) none (some ((gone ++ keep) ++ block))) (block_out (cond (on flags 32) (length (gone ++ keep)) 0) (min (length gone + end) (length (gone ++ keep) + max)) (gone ++ keep) block)
+      ≡ on_some (cond stored (cond (ltb (end - length keep) (length block)) none (some (keep ++ block))) (block_out (cond (on flags 32) (length keep) 0) (min end (length keep + max)) keep block)) (First gone)
+    by true = (λ i. cond (ltb ((let it : length gone + end - length (gone ++ keep) ≡ end - length keep = omega all in it) i) (length block)) none (some (joined gone keep block i)))
+      ∙ sym (inside (ltb (end - length keep) (length block)) none (some (keep ++ block)) (First gone))
+    by false = ap (λ n. block_out (cond (on flags 32) (length (gone ++ keep)) 0) n (gone ++ keep) block) limit
+      ∙ block-past (length block) (cond (on flags 32) (length (gone ++ keep)) 0) (cond (on flags 32) (length keep) 0) (min end (length keep + max)) gone none keep block (close (on flags 32)) small
+
+abbrev Prefixed : List ℕ → Option (List ℕ) × List ℕ → Option (Option (List ℕ) × List ℕ)
+Prefixed gone it = some (on_some it.0 (First gone), it.1)
+
+chunk-past : (flags max end : ℕ) (gone keep text : List ℕ) → 65535 ≤ length keep → ByteList text → chunk_in flags max (length gone + end) (gone ++ keep) text ≡ on_some (chunk_in flags max end keep text) (Prefixed gone)
+chunk-past flags max end gone keep text long small =
+  through (word_in text) (Tagged flags max (length gone + end) (gone ++ keep)) (λ tag. on_some (Tagged flags max end keep tag) (Prefixed gone)) (λ tag tag-is.
+      let size = tag.0 % 2147483648 in let after = bytes-end text tag.1 (word-ends text tag tag-is) small in
+      let S = Sized flags max (length gone + end) tag.0 (gone ++ keep) in let s = Sized flags max end tag.0 keep in
+      ap (λ it. cond (eqb tag.0 0) (some (none, tag.1)) (cond (ltb max size) none it)) (through (taken size tag.1) S (λ block. on_some (s block) (Prefixed gone)) (λ block block-is.
+            let bytes : ByteList block.0 = (let (_, parts) = taken-fits size tag.1 block block-is in subst ByteList (ap (λ it. it.0) (sym parts)) (bytes-take size tag.1 after)) in
+            through (after_sum (on flags 16) block.0 block.1) (λ rest. chunk_after flags max (length gone + end) tag.0 (gone ++ keep) block.0 rest) (λ rest. on_some (chunk_after flags max end tag.0 keep block.0 rest) (Prefixed gone)) (λ rest _.
+                stood-is flags max (length gone + end) tag.0 (gone ++ keep) block.0 rest ∙ ap (λ it. on_some it (And rest)) (stood-past flags max end tag.0 gone keep block.0 long bytes)
+                  ∙ later (Stood flags max end tag.0 keep block.0) (First gone) (And rest) ∙ sym (later (Stood flags max end tag.0 keep block.0) (And rest) (Prefixed gone))
+                  ∙ sym (ap (λ it. on_some it (Prefixed gone)) (stood-is flags max end tag.0 keep block.0 rest)))
+              ∙ sym (later (after_sum (on flags 16) block.0 block.1) (λ rest. chunk_after flags max end tag.0 keep block.0 rest) (Prefixed gone)))
+          ∙ sym (later (taken size tag.1) s (Prefixed gone)))
+        ∙ sym (inside (eqb tag.0 0) (some (none, tag.1)) (cond (ltb max size) none (on_some (taken size tag.1) s)) (Prefixed gone) ∙ ap (cond (eqb tag.0 0) (some (none, tag.1))) (inside (ltb max size) none (on_some (taken size tag.1) s) (Prefixed gone))))
+    ∙ sym (later (word_in text) (Tagged flags max end keep) (Prefixed gone))
+
+abbrev pub Under : List ℕ → List ℕ × List ℕ → Option (List ℕ × List ℕ)
+Under gone it = some (gone ++ it.0, it.1)
+
+pub chunks-past : (steps flags max end : ℕ) (gone keep text : List ℕ) → 65535 ≤ length keep → ByteList text → chunks_after steps flags max (length gone + end) (gone ++ keep) text ≡ on_some (chunks_after steps flags max end keep text) (Under gone)
+chunks-past zero _ _ _ _ _ _ _ _ = refl
+chunks-past (suc steps) flags max end gone keep text long small =
+  ap (λ it. on_some it (Next steps flags max (length gone + end) (gone ++ keep))) (chunk-past flags max end gone keep text long small)
+    ∙ later (chunk_in flags max end keep text) (Prefixed gone) (Next steps flags max (length gone + end) (gone ++ keep))
+    ∙ through (chunk_in flags max end keep text) (λ it. Next steps flags max (length gone + end) (gone ++ keep) (on_some it.0 (First gone), it.1)) (λ it. on_some (Next steps flags max end keep it) (Under gone)) (λ it is.
+        by it.0 it.1 is (λ after rest. chunks-past steps flags max end gone after rest))
+    ∙ sym (later (chunk_in flags max end keep text) (Next steps flags max end keep) (Under gone))
+  where
+    by : (more : Option (List ℕ)) (rest : List ℕ) → chunk_in flags max end keep text ≡ some (more, rest)
+      → ((after rest : List ℕ) → 65535 ≤ length after → ByteList rest → chunks_after steps flags max (length gone + end) (gone ++ after) rest ≡ on_some (chunks_after steps flags max end after rest) (Under gone))
+      → Next steps flags max (length gone + end) (gone ++ keep) (on_some more (First gone), rest) ≡ on_some (Next steps flags max end keep (more, rest)) (Under gone)
+    by none _ _ _ = refl
+    by (some after) rest is goes =
+      let (ends, _, _) = chunk-is flags max end keep text (some after, rest) is in
+      goes after rest (let more = grown-long keep after (chunk-grows flags max end keep text after rest is) in omega (more, long)) (bytes-end text rest ends small)

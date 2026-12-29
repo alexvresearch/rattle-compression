@@ -1,0 +1,109 @@
+//! LZ4 frames read in pieces have to give what reading them whole gives.
+
+use compression::{Progress, lz4};
+
+#[derive(Drop)]
+struct Dice { seed: u64 }
+
+impl Dice {
+    fn next(&mut self, below: usize) -> usize {
+        self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((self.seed >> 33) as usize) % below
+    }
+}
+
+/// Text with runs, noise and far repeats.
+fn text(dice: &mut Dice, size: usize) -> Vec<u8> {
+    let mut output = Vec::with_capacity(size);
+    while output.len() < size {
+        match dice.next(4) {
+            0 => { let byte = dice.next(256) as u8; for _ in 0..dice.next(300) { output.push(byte); } }
+            1 => { for _ in 0..dice.next(200) { output.push(dice.next(256) as u8); } }
+            2 => { for _ in 0..dice.next(200) { output.push(b'a' + dice.next(5) as u8); } }
+            _ => {
+                if output.len() > 0 {
+                    let far = 1 + dice.next(output.len().min(40000));
+                    for _ in 0..dice.next(400) { let byte = output[output.len() - far]; output.push(byte); }
+                }
+            }
+        }
+    }
+    output.truncate(size);
+    output
+}
+
+/// Read all frames, with pieces and rooms of random sizes. None if one fails, or no data frame is there.
+fn read(dice: &mut Dice, limit: usize, input: &[u8], piece: usize, room: usize) -> Option<Vec<u8>> {
+    let mut output = Vec::new();
+    let mut left = input.to_vec();
+    let mut found = false;
+    while !left.is_empty() {
+        // A frame to skip starts with these bytes.
+        if left[1..4.min(left.len())] != [0x2a, 0x4d, 0x18][..3.min(left.len() - 1)] { found = true; }
+        let mut reader = lz4::Reader::new(limit - output.len());
+        let mut at = 0;
+        let mut progress = Progress::Input;
+        loop {
+            let size = if progress == Progress::Input {
+                if at == left.len() { return None; }
+                (1 + dice.next(piece)).min(left.len() - at)
+            } else { 0 };
+            let room = dice.next(room + 1);
+            let before = output.len();
+            progress = reader.read(&left[at..at + size], &mut output, room);
+            assert!(output.len() - before <= room);
+            if progress == Progress::Output { assert!(output.len() - before == room); }
+            at += size;
+            if progress == Progress::Done { break; }
+            if progress == Progress::Failed { return None; }
+        }
+        let mut rest = reader.rest().to_vec();
+        rest.extend_from_slice(&left[at..]);
+        left = rest;
+    }
+    if found { Some(output) } else { None }
+}
+
+fn main() {
+    let mut dice = Dice { seed: 5 };
+    let mut readable = 0;
+    let mut round = 0;
+    while round < 600 {
+        let size = dice.next([4, 300, 3000, 400000][if round % 40 == 0 { 3 } else { round % 3 }]);
+        let input = text(&mut dice, size);
+        let mut frame = lz4::encode_frame_at(&input, 1 + (round % 9) as u32);
+        if round % 7 == 0 {
+            // A frame to skip comes first.
+            let mut both = vec![0x53, 0x2a, 0x4d, 0x18, 9, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+            both.extend_from_slice(&frame);
+            frame = both;
+        }
+        if round % 4 == 0 {
+            // One without a declared size comes last.
+            let mut writer = lz4::FrameWriter::new(&mut frame, usize::MAX).unwrap();
+            let mut at = 0;
+            while at < input.len() { at += writer.write(&input[at..], &mut frame).unwrap(); }
+            assert!(writer.finish(&mut frame));
+        }
+        if round % 3 == 2 {
+            let place = dice.next(frame.len());
+            frame[place] ^= 1u8 << (dice.next(8) as u32);
+        }
+        if round % 13 == 0 { frame.truncate(dice.next(frame.len())); }
+        let limit = if round % 5 == 4 { size.saturating_sub(1) } else { 2 * size + dice.next(9) };
+        let (piece, room) = if size > 5000 { (30000, 70000) } else { ([1, 7, 5000][round / 3 % 3], [1, 40, 9000][round / 9 % 3]) };
+        let whole = lz4::decode_frames_within(&frame, limit);
+        let parts = read(&mut dice, limit, &frame, piece, room);
+        if whole.is_some() { readable += 1; }
+        if whole != parts { println!("round {}: whole {}, pieces {}", round, whole.is_some(), parts.is_some()); panic!("differs"); }
+        round += 1;
+    }
+    println!("{} of 600 readable, all the same as whole", readable);
+
+    // More content than the reader keeps.
+    let input = text(&mut dice, 30000000);
+    let frame = lz4::encode_frame(&input);
+    let output = read(&mut dice, input.len(), &frame, 100000, 300000).unwrap();
+    assert!(output == input);
+    println!("a long frame ok");
+}

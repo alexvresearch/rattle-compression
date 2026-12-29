@@ -43,7 +43,7 @@ decode-impl-Cursor-a-sum-loop-more-preserved known =
 -- ---- Copies
 
 -- The bytes so far stay, and more follow them.
-copied-keeps : (offset count : ℕ) (out : List ℕ) → (rest : List ℕ) × (copied offset count out ≡ out ++ rest)
+pub copied-keeps : (offset count : ℕ) (out : List ℕ) → (rest : List ℕ) × (copied offset count out ≡ out ++ rest)
 copied-keeps _ zero out = ([], sym (no-more out))
 copied-keeps offset (suc count) out =
   let last = get_or out (length out - offset) 0 in

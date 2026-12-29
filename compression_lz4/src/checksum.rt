@@ -4,6 +4,9 @@ use crate::word;
 
 ghost { from native.List use drop, length };
 ghost { from std.Path use ◌≡◌ };
+ghost { from Prim.Native.Nat use ◌≤◌, ◌<◌ };
+ghost { from std.Bool use true };
+ghost { from std.List use List, [], ◌++◌ };
 
 const P1: u32 = 0x9e37_79b1;
 const P2: u32 = 0x85eb_ca77;
@@ -88,4 +91,67 @@ pub(crate) fn checksum(bytes: &[u8]) -> u32
 {
     let (h, pos) = stripes(bytes);
     finish(rest(bytes, pos, h.wrapping_add((bytes.len() % (1 << 32)) as u32)))
+}
+
+/// The checksum of bytes that come in pieces.
+#[derive(Drop)]
+pub(crate) struct Hash {
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    /// Whether the lanes have had a round.
+    long: bool,
+    size: u32,
+    /// The bytes after the last round.
+    held: Vec<u8>,
+    ghost few: { length held < 16 },
+}
+
+impl Hash {
+    pub(crate) fn new() -> Hash
+        ensures { (more : List _) → specs.hash_end result more ≡ specs.xxh32 more }
+    {
+        Hash { a: P1.wrapping_add(P2), b: P2, c: 0, d: 0u32.wrapping_sub(P1), long: false, size: 0, held: Vec::new() }
+    }
+
+    /// One round. What is held doesn't matter to it.
+    fn round(&mut self, bytes: &[u8])
+        requires { 16 ≤ length bytes.now }
+        ensures { specs.lanes_now self.new ≡ specs.xxh_stripe bytes.now (specs.lanes_now self.old) }
+        ensures same { (self.new.long ≡ true) × (self.new.size ≡ self.old.size) × (self.new.held ≡ self.old.held) }
+    {
+        self.a = mix(self.a, word(bytes, 0));
+        self.b = mix(self.b, word(bytes, 4));
+        self.c = mix(self.c, word(bytes, 8));
+        self.d = mix(self.d, word(bytes, 12));
+        self.long = true;
+    }
+
+    pub(crate) fn add(&mut self, bytes: &[u8])
+        ensures { (more : List _) → specs.hash_end self.old (bytes.now ++ more) ≡ specs.hash_end self.new more }
+    {
+        self.size = self.size.wrapping_add((bytes.len() % (1 << 32)) as u32);
+        let missing = 16 - self.held.len();
+        if bytes.len() < missing {
+            self.held.extend_from_slice(bytes);
+            return;
+        }
+        let mut first = core::mem::replace(&mut self.held, Vec::new());
+        first.extend_from_slice(&bytes[..missing]);
+        self.round(&first);
+        let mut left = &bytes[missing..];
+        while left.len() >= 16 {
+            self.round(left);
+            left = &left[16..];
+        }
+        self.held = left.to_vec();
+    }
+
+    pub(crate) fn end(&self) -> u32
+        ensures { result ≡ specs.hash_end self.now [] }
+    {
+        let sum = if self.long { merge(self.a, self.b, self.c, self.d) } else { P5 };
+        finish(rest(&self.held, 0, sum.wrapping_add(self.size)))
+    }
 }

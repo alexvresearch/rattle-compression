@@ -6,6 +6,8 @@
   with the output in pieces too. The result is proved to be the same as for the whole.
 - [Read Zstandard frames in pieces](API.md#zstandard-in-pieces), with a limit on the window. It is as fast as
   reading the whole frame, and proved to give the same.
+- [Read LZ4 frames in pieces](API.md#lz4-in-pieces), with linked blocks and content checksums. It is as
+  fast as reading the whole frame, and proved to give the same.
 - [Write DEFLATE, zlib and GZIP in pieces](API.md#writing-in-pieces-unreleased-on-main), with a flush that
   shows a reader all input so far.
 

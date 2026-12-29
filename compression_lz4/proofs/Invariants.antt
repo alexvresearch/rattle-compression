@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.compression_lz4.crate.given {𝓁} as goal
 use Rattle.compression_lz4.specs as specs
+use Rattle.compression_codecs.specs as pieces
 from Prim.Native.Nat use max, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌≤◌, ◌<◌
 from RattleGenerated.Prelude use Some, ⊤
 from native.List use drop, length, replicate, take
@@ -153,4 +154,18 @@ decode-seeded_blocks = record {
     × (specs.seeded_chunks (length now.input.now) now.flags now.max now.limit now.seed.now now.seed.now now.input.now
          ≡ specs.seeded_chunks steps now.flags now.max now.limit now.seed.now now.out now.src.rest.now);
   loop-src-measure = λ now. length now.src.rest.now;
+}
+
+abbrev pub checksum-impl-Hash-add : goal.checksum-impl-Hash-add-given {0}
+checksum-impl-Hash-add = record {
+  loop-left = λ now. (now.self.old.long ≡ true) × ((more : List ℕ) → specs.hash_end now.args.self.old (now.bytes.now ++ more)
+    ≡ specs.ended_with true (specs.lanes_now now.self.old) (now.self.old.size + length more) (now.left.now ++ more));
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub pieces-impl-Reader-read : goal.pieces-impl-Reader-read-given {0}
+pieces-impl-Reader-read = record {
+  loop-step = λ now. specs.Sound now.self.old × (now.start ≡ length now.args.output.old)
+    × pieces.Reads (specs.lz4_to_come now.args.self.old) (specs.lz4_to_come now.self.old) now.input.now now.args.output.old now.output.old now.room;
+  loop-step-measure = λ now. specs.ahead_now now.self;
 }

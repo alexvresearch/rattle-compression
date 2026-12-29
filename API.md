@@ -40,13 +40,14 @@ except where noted below.
 `raw::Reader`, `zlib::Reader` and `gzip::Reader` take the input in pieces of any
 size and give as much output as you have room for. They keep the last 32 KiB of
 output and little else, so a stream can be larger than memory. `zstd::Reader`
-works the same way, [with a window of its own](#zstandard-in-pieces).
+and `lz4::Reader` work the same way, [with a window of their own](#zstandard-in-pieces).
 
 | Call | What it does |
 | --- | --- |
 | `Reader::new(limit)` | A reader for one stream or member of at most `limit` bytes |
 | `Reader::with(dictionary, limit)` | The same with a dictionary, for `raw` and `zlib` |
 | `zstd::Reader::new(limit, window_limit)` | A reader for one Zstandard frame |
+| `lz4::Reader::new(limit)` | A reader for one LZ4 frame |
 | `read(input, output, room)` | Take a piece, and add at most `room` bytes to `output` |
 | `rest()` | The input after the end of the stream |
 
@@ -69,7 +70,7 @@ whole. A name, comment or extra field in a GZIP header can have any size without
 using memory. `gzip::Reader` reads one member. If `rest()` isn't empty, start
 another reader with it.
 
-[A small buffer](examples/raw_reader.rt) · [A file with two GZIP members](examples/gzip_pieces.rt) · [Zstandard frames](examples/zstd_pieces.rt)
+[A small buffer](examples/raw_reader.rt) · [A file with two GZIP members](examples/gzip_pieces.rt) · [Zstandard frames](examples/zstd_pieces.rt) · [LZ4 frames](examples/lz4_pieces.rt)
 
 ### Zstandard in pieces
 
@@ -83,6 +84,18 @@ block of input that isn't complete yet.
 A frame to skip gives `Done` without output, and its payload is never stored.
 Use `decode_frame` if you need the payload. If `rest()` isn't empty, start
 another reader with it.
+
+### LZ4 in pieces
+
+`lz4::Reader` reads one frame of the LZ4 frame format. Together, the readers for
+the frames of a file are proved to give what `lz4::decode_frames_within` gives
+for the whole. Blocks can be linked or independent, and all checksums are
+checked. It keeps the last 64 KiB, up to 256 KiB more, one block of output and one
+block of input that isn't complete yet. Blocks have at most 4 MiB, and 64 KiB in
+the frames of `FrameWriter`.
+
+A frame to skip gives `Done` without output, and its payload is never stored. Frames that
+name a dictionary fail. Read them whole with `lz4::decode_frame_with`.
 
 ## Writing in pieces (unreleased on main)
 

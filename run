@@ -21,10 +21,10 @@ compile() {
             for dep in core os access heap global alloc std; do
                 set -- "$@" "$dep=$RATTLE_HOME/lib/std/$dep/$dep.rti"
             done
-            for dep in compression_lz4 compression_codecs; do
-                set -- "$@" "$dep=$PWD/$dep/src/lib.rt,core,os,std"
+            set -- "$@" "compression_codecs=$PWD/compression_codecs/src/lib.rt,core,os,std"
+            for dep in compression_lz4 compression_zstd; do
+                set -- "$@" "$dep=$PWD/$dep/src/lib.rt,core,os,std,compression_codecs"
             done
-            set -- "$@" "compression_zstd=$PWD/compression_zstd/src/lib.rt,core,os,std,compression_codecs"
             parts=compression_lz4,compression_zstd,compression_codecs
             rattle "$@" "compression_pages=$PWD/compression_pages/src/lib.rt,core,os,std,$parts" \
                 "compression=$PWD/src/lib.rt,core,os,std,$parts,compression_pages" \
