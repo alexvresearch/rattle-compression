@@ -9,9 +9,9 @@ pub mod ContextMap
 pub mod Command
 pub mod Switches
 pub mod Compressed
-pub mod Text
 pub mod Postfix
 pub mod Stream
+pub mod Text
 use Rattle.compression_brotli.crate.needs {𝓁} as needs
 from Rattle.compression_brotli.specs use Prefix, Pushes, decoded, ending, header, inputs, outputs, read, size, step
 from Rattle.compression_brotli.types use Phase

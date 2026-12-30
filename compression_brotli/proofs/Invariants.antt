@@ -133,6 +133,12 @@ text-literals = record {
         ≡ 8 * length now.args.initial.out + now.args.initial.used + 7 * length now.input.now);
 }
 
+abbrev pub text-same : goal.text-same-given {0}
+text-same = record {
+  loop-byte = λ now. txtspec.same now.ok now.byte-iterator now.rest.now
+    ≡ txtspec.same true now.input.now now.decoded.now;
+}
+
 abbrev pub stream-insert : goal.stream-insert-given {0}
 stream-insert = record {
   loop-left-measure = λ now. now.left;

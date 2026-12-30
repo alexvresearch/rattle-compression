@@ -1,11 +1,12 @@
 mod Text where
 
 use Rattle.compression_brotli.specs.Command as cmd
+use Rattle.compression_brotli.specs.Stream as br
 from Rattle.compression_brotli.types use text-Bits
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from native.Bool use eqb, leb, ltb
-from native.List use length
-from std.Bool use Bool, cond, true, ◌&&◌
+from native.List use length, drop, get_elem?
+from std.Bool use Bool, cond, true, false, ◌&&◌
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -84,8 +85,36 @@ stored input limit =
   cond (eqb limit 0) none (cond (eqb n 0) (some [ 59 ])
     (cond (ltb limit (n + 4)) none (some ((head ++ input) ++ [ 3 ]))))
 
+-- The comparison consumes one readback byte per input byte. The final
+-- test also rules out an unmatched suffix.
+unfoldable pub same : Bool → List ℕ → List ℕ → Bool
+same ok [] ys = ok && eqb (length ys) 0
+same ok (x ∷ xs) ys =
+  cond (eqb (length ys) 0) (same false xs ys)
+    (elim (get_elem? ys 0) [
+        none ↦ false
+      | some y ↦ same (ok && eqb x y) xs (drop 1 ys)
+      ])
+
+abbrev pub verified : List ℕ → List ℕ → Bool
+verified input wire = elim (br.decode wire [] (length input)) [
+    none ↦ false
+  | some bytes ↦ same true input bytes
+  ]
+
+abbrev fallback : List ℕ → ℕ → Option (List ℕ)
+fallback input limit = elim (stored input limit) [
+    none ↦ none
+  | some wire ↦ cond (verified input wire) (some wire) none
+  ]
+
 abbrev pub encoded : List ℕ → ℕ → Option (List ℕ)
 encoded input limit =
   let n = length input in
   cond (ltb 65536 n) none
-    (cond (leb 130 n && ascii true input) (packed input limit) (stored input limit))
+    (cond (leb 130 n && ascii true input)
+      (elim (packed input limit) [
+          none ↦ none
+        | some wire ↦ cond (verified input wire) (some wire) (fallback input limit)
+        ])
+      (fallback input limit))

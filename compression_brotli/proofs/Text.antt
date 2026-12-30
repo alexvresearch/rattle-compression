@@ -2,8 +2,14 @@ from RattleGenerated.Prelude use ThisTarget
 mod Text {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.compression_brotli.crate.needs {𝓁} as needs
-from Rattle.compression_brotli.specs.Text use ascii, literals
+from Rattle.compression_brotli.specs.Text use ascii, literals, same
 from Rattle.core.specs.Lemmas.Auto use auto
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, true, false, cond, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
 
 pub text-ascii-loop-byte-preserved : needs.text-ascii-loop-byte-preserved-goal
 unfolding ascii
@@ -20,3 +26,32 @@ text-literals-loop-byte-preserved known = grind auto
 pub text-literals-returns-clause-exact : needs.text-literals-returns-clause-exact-goal
 unfolding literals
 text-literals-returns-clause-exact known = grind auto
+
+-- A true accumulator at the end entails that every pair matched and
+-- that both lists ended together, including the empty-input case.
+same-sound : (ok : Bool) (xs ys : List ℕ) →
+  same ok xs ys ≡ true → (ok ≡ true) × (xs ≡ ys)
+unfolding same
+same-sound ok [] [] good = (grind only good, refl)
+same-sound ok [] (_ ∷ _) good = absurd (grind only good)
+same-sound ok (_ ∷ xs) [] good =
+  let bad = same-sound false xs [] good in absurd (grind only bad.0)
+same-sound ok (x ∷ xs) (y ∷ ys) good =
+  let nonempty : eqb (length (y ∷ ys)) 0 ≡ false = grind auto in
+  let tail : same (ok && eqb x y) xs ys ≡ true =
+    sym (ap (λ empty. cond empty (same false xs (y ∷ ys)) (same (ok && eqb x y) xs ys)) nonempty) ∙ good in
+  let rest = same-sound (ok && eqb x y) xs ys tail in
+  grind only (rest.0, rest.1)
+
+pub text-same-loop-byte-preserved : needs.text-same-loop-byte-preserved-goal
+unfolding same
+text-same-loop-byte-preserved known = grind auto
+
+pub text-same-returns-clause-exact : needs.text-same-returns-clause-exact-goal
+unfolding same
+text-same-returns-clause-exact known = grind auto
+
+pub text-same-returns-clause-back : needs.text-same-returns-clause-back-goal
+unfolding same
+text-same-returns-clause-back known good =
+  (same-sound true known.args.input.now known.args.decoded.now (grind (auto, good))).1

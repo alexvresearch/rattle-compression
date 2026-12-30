@@ -2,6 +2,9 @@
 //! A complete depth-seven literal tree covers every ASCII byte.
 
 use crate::add;
+use crate::stream;
+ghost { use Rattle.compression_brotli.specs.Stream as br };
+ghost { from std.List use [] };
 ghost { use Rattle.compression_brotli.specs.Text as txtspec };
 ghost { from Prim.Native.Nat use ◌<◌, ◌≤◌, ◌+◌, ◌*◌, ◌/◌ };
 ghost { from RattleGenerated.Prelude use Some };
@@ -153,16 +156,57 @@ fn stored(input: &[u8], limit: usize) -> Option<Vec<u8>>
     Some(out)
 }
 
-/// Encode up to 65536 bytes. Return None for a larger asset or if the
-/// selected stream would exceed limit bytes. Check the size before writing.
-/// ASCII of at least 130 bytes takes 12 + ceil((insert bits + 7*n)/8)
-/// bytes, strictly less than n. Short or non-ASCII assets use n+4 bytes
+// Compare the entire readback. Equal lengths alone cannot detect a
+// corrupted literal or an incorrect code assignment.
+fn same(input: &[u8], decoded: &[u8]) -> bool
+    ensures exact { result ≡ txtspec.same true input.now decoded.now }
+    ensures back { result ≡ true → input.now ≡ decoded.now }
+{
+    let mut rest = decoded;
+    let mut ok = true;
+    for byte in input {
+        if rest.is_empty() {
+            ok = false;
+        } else {
+            let actual = rest[0];
+            ok = ok && *byte == actual;
+            let (_, after) = rest.split_at(1);
+            rest = after;
+        }
+    }
+    ok && rest.is_empty()
+}
+
+fn verified(input: &[u8], wire: &[u8]) -> bool
+    ensures exact { result ≡ txtspec.verified input.now wire.now }
+    ensures back { result ≡ true → br.decode wire.now [] (length input.now) ≡ Some input.now }
+{
+    match stream::decode_within(wire, input.len()) {
+        None => false,
+        Some(bytes) => same(input, &bytes),
+    }
+}
+
+/// Encode up to 65536 bytes. Check the wire budget before writing.
+/// For ASCII of at least 130 bytes, first try a packed candidate of
+/// 12 + ceil((insert bits + 7*n)/8) bytes, strictly less than n.
+/// Short or non-ASCII assets use n+4 bytes
 /// in stored form. Empty input takes one byte.
+///
+/// Each candidate is decoded once with an output cap of input.len() and
+/// compared byte for byte. On a packed mismatch try stored form within
+/// the same wire budget. Return None if no verified candidate fits.
 pub fn encode_within(input: &[u8], limit: usize) -> Option<Vec<u8>>
     ensures exact { result ≡ txtspec.encoded input.now limit }
     ensures bound { (wire : _) → result ≡ Some wire → length wire ≤ limit }
+    ensures back { (wire : _) → result ≡ Some wire → br.decode wire [] (length input.now) ≡ Some input.now }
 {
     if input.len() > 65536 { return None; }
-    if input.len() >= 130 && ascii(input) { return packed(input, limit); }
-    stored(input, limit)
+    if input.len() >= 130 && ascii(input) {
+        let wire = packed(input, limit)?;
+        if verified(input, &wire) { return Some(wire); }
+    }
+    let plain = stored(input, limit)?;
+    if !verified(input, &plain) { return None; }
+    Some(plain)
 }
