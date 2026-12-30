@@ -1,5 +1,5 @@
 use crate::{word, MAGIC, STORED};
-use crate::checksum::checksum;
+use crate::checksum::{checksum, Hash};
 use crate::search::Places;
 
 ghost { from Prim.Native.Nat use min, ◌+◌, ◌-◌ };
@@ -263,6 +263,77 @@ impl FrameWriter {
         if self.limit.saturating_sub(out.len()) < 4 { return false; }
         out.extend_from_slice(&[0, 0, 0, 0]);
         self.finished = true;
+        true
+    }
+}
+
+/// `FrameWriter` with a checksum of all content after the end mark, which readers check.
+/// It keeps the checksum so far, and up to 15 bytes that are not in it yet.
+#[derive(Drop)]
+pub struct SummedFrameWriter {
+    frame: FrameWriter,
+    sum: Hash,
+}
+
+impl SummedFrameWriter {
+    /// Append the seven-byte header, or change nothing if it does not fit.
+    pub fn new(out: &mut Vec<u8>, limit: usize) -> Option<Self>
+        ensures {
+            elim result [
+                Some it ↦ (length out.old + 7 ≤ limit) × (it.frame.limit ≡ limit) × (it.frame.finished ≡ false)
+                  × (out.new ≡ out.old ++ specs.summed_header) × specs.SumOf [] it.sum
+              | None ↦ (limit < length out.old + 7) × (out.new ≡ out.old)
+            ]
+        }
+    {
+        if limit.saturating_sub(out.len()) < 7 { return None; }
+        // FLG 0x64, BD 0x40 and their XXH32 descriptor check byte.
+        out.extend_from_slice(&[4, 34, 77, 24, 100, 64, 167]);
+        Some(Self { frame: FrameWriter { limit, finished: false }, sum: Hash::new() })
+    }
+
+    /// Return the number of input bytes consumed, or None after finish.
+    /// With nonempty input, Some(0) means drain the buffer and retry.
+    pub fn write(&mut self, input: &[u8], out: &mut Vec<u8>) -> Option<usize>
+        ensures same { self.new.frame ≡ self.old.frame }
+        ensures progress {
+            result ≡ cond self.old.frame.finished None
+              (Some (min (min (length input.now) 65536) (self.old.frame.limit - length out.old - 4)))
+        }
+        ensures output {
+            elim result [
+                None ↦ out.new ≡ out.old
+              | Some n ↦ cond (eqb n 0) (out.new ≡ out.old)
+                  ((length out.new ≤ self.old.frame.limit) × specs.WrittenBlock 65536 out.old out.new (take n input.now))
+            ]
+        }
+        ensures sum {
+            (content : List _) → specs.SumOf content self.old.sum
+              → specs.SumOf (content ++ elim result [ None ↦ [] | Some n ↦ take n input.now ]) self.new.sum
+        }
+    {
+        let size = self.frame.write(input, out)?;
+        let (part, _) = input.split_at(size);
+        self.sum.add(part);
+        Some(size)
+    }
+
+    /// Append the end mark and the checksum once. False means drain and retry.
+    pub fn finish(&mut self, out: &mut Vec<u8>) -> bool
+        ensures limit { self.new.frame.limit ≡ self.old.frame.limit }
+        ensures closed { self.new.frame.finished ≡ result }
+        ensures exact {
+            (content : List _) → specs.SumOf content self.old.sum
+              → cond self.old.frame.finished ((result ≡ true) × (out.new ≡ out.old))
+                  ((result ≡ leb (length out.old + 8) self.old.frame.limit)
+                    × (out.new ≡ cond result (out.old ++ specs.summed_end content) out.old))
+        }
+    {
+        if self.frame.finished { return true; }
+        if self.frame.limit.saturating_sub(out.len()) < 8 { return false; }
+        out.extend_from_slice(&[0, 0, 0, 0]);
+        out.extend_from_slice(&self.sum.end().to_le_bytes());
+        self.frame.finished = true;
         true
     }
 }

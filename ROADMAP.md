@@ -29,6 +29,5 @@ Checksums can continue across chunks with one 32-bit value each.
 
 1. Compress larger Brotli assets across blocks, with a search for matches, and support incremental reading with bounded history.
 2. Dictionaries for writing LZ4 and for writing Zstandard in pieces, and Zstandard tables in a dictionary made from samples.
-3. Content checksums from the incremental LZ4 writer.
-4. Faster writing at the high levels.
-5. Zstandard levels above 9 with a dictionary and in pieces, and blocks that end where the data changes.
+3. Faster writing at the high levels.
+4. Zstandard levels above 9 with a dictionary and in pieces, and blocks that end where the data changes.

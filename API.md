@@ -602,6 +602,12 @@ not save space. The header has a descriptor checksum. Unlike `encode_frame`,
 this writer omits the content size and content checksum. The buffer limit
 does not cover temporary compression storage.
 
+`lz4::SummedFrameWriter` has the same calls and adds the XXH32 checksum of
+the whole content after the end mark, as `encode_frame` does. Readers then
+notice damage that still decodes. Its `write` takes `&mut self`, and `finish`
+needs eight bytes of space. It holds at most 15 bytes of input between calls,
+and they are already in the output.
+
 See [two batches through a reusable 4 KiB buffer](examples/lz4_writer.rt).
 
 ## LZ4 frame sequences

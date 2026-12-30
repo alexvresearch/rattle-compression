@@ -1,4 +1,4 @@
-use compression::lz4::{FrameWriter, decode_frame, decode_frame_within, decode_frames_within};
+use compression::lz4::{FrameWriter, SummedFrameWriter, encode_frame, decode_frame, decode_frame_within, decode_frames_within};
 
 fn write_frame(data: &[u8], limit: usize) -> Vec<u8> {
     let mut buffer = Vec::new();
@@ -41,6 +41,65 @@ fn write_frame(data: &[u8], limit: usize) -> Vec<u8> {
     frame
 }
 
+/// The same with a checksum of the content at the end, in pieces of many sizes.
+fn summed(noise: &[u8]) {
+    let mut out = vec![42];
+    assert!(SummedFrameWriter::new(&mut out, 7).is_none());
+    assert_eq!(out, vec![42]);
+    // The XXH32 of nothing is 0x02cc5d05.
+    let mut empty = Vec::new();
+    let mut writer = SummedFrameWriter::new(&mut empty, 14).unwrap();
+    assert_eq!(empty, vec![4, 34, 77, 24, 100, 64, 167]);
+    assert!(!writer.finish(&mut empty));
+    empty.truncate(0);
+    assert!(writer.finish(&mut empty));
+    assert_eq!(empty, vec![0, 0, 0, 0, 5, 93, 204, 2]);
+    assert!(writer.finish(&mut empty));
+    assert_eq!(empty.len(), 8);
+    assert_eq!(writer.write(b"x", &mut empty), None);
+    for size in [0usize, 1, 15, 16, 17, 100, 65536, 65537, 131073] {
+        for (step, limit) in [(1usize, 4096usize), (7, 32), (16, 30), (1000, 1000), (70000, 1000000)] {
+            if step < 100 && size > 1000 { continue; }
+            let data = &noise[..size];
+            let mut buffer = Vec::new();
+            let mut plain_buffer = Vec::new();
+            let mut writer = SummedFrameWriter::new(&mut buffer, limit).unwrap();
+            let mut plain = FrameWriter::new(&mut plain_buffer, limit).unwrap();
+            let mut frame = Vec::new();
+            let mut plain_frame = Vec::new();
+            let mut at = 0usize;
+            while at < size {
+                let end = (at + step).min(size);
+                let count = writer.write(&data[at..end], &mut buffer).unwrap();
+                assert_eq!(plain.write(&data[at..end], &mut plain_buffer), Some(count));
+                if count == 0 {
+                    frame.extend_from_slice(&buffer);
+                    buffer.truncate(0);
+                    plain_frame.extend_from_slice(&plain_buffer);
+                    plain_buffer.truncate(0);
+                }
+                at += count;
+            }
+            frame.extend_from_slice(&buffer);
+            plain_frame.extend_from_slice(&plain_buffer);
+            buffer.truncate(0);
+            assert!(writer.finish(&mut buffer));
+            assert_eq!(buffer.len(), 8);
+            frame.extend_from_slice(&buffer);
+            assert_eq!(&frame[7..frame.len() - 8], &plain_frame[7..]);
+            // The end is the one that the whole-buffer writer makes.
+            let whole = encode_frame(data);
+            assert_eq!(&buffer[..], &whole[whole.len() - 8..]);
+            assert_eq!(decode_frame(&frame, size), Some(data.to_vec()));
+            for at in frame.len() - 4..frame.len() {
+                let mut bad = frame.clone();
+                bad[at] = bad[at] ^ 1;
+                assert!(decode_frame(&bad, size).is_none());
+            }
+        }
+    }
+}
+
 fn main() {
     let mut out = Vec::new();
     assert!(FrameWriter::new(&mut out, 6).is_none());
@@ -73,5 +132,6 @@ fn main() {
         let compressed = write_frame(&vec![7; n], usize::MAX);
         if n > 1 { assert!(compressed.len() < n); }
     }
+    summed(&noise);
     println!("ok LZ4 writer limits, drain, retry, end mark and round trips");
 }

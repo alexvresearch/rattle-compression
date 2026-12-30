@@ -4,11 +4,11 @@ mod Frames {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Numbers.Bits use little_endian
-from Rattle.compression_lz4.crate.needs use encode-impl-FrameWriter-new-returns-goal, decode-chunk-returns-clause-more-goal, decode-frame-loop-src-preserved-goal, decode-header-returns-clause-read-goal, encode-chunk-returns-goal, encode-frame-loop-pos-preserved-goal, encode-frame-returns-clause-format-goal
+from Rattle.compression_lz4.crate.needs use encode-impl-FrameWriter-new-returns-goal, encode-impl-SummedFrameWriter-new-returns-goal, decode-chunk-returns-clause-more-goal, decode-frame-loop-src-preserved-goal, decode-header-returns-clause-read-goal, encode-chunk-returns-goal, encode-frame-loop-pos-preserved-goal, encode-frame-returns-clause-format-goal
 from Rattle.compression_lz4.crate.proofs.Blocks {𝓁} use cut, joined, long-drop, no-more, opens, take-all, take-on
 from Rattle.compression_lz4.crate.proofs.Reading {𝓁} use copied-long
 from Rattle.compression_lz4.crate.proofs.Steps {𝓁} use chunk-step
-from Rattle.compression_lz4.specs use stream_header, xxh_byte, xxh_finish, chunk_in, Chunk, EndsWell, GoodChunk, GoodChunks, IsBlock, IsFlags, Piece, Reaches, after_piece, chunk_bytes, chunks_bytes, copied, descriptor, end_of, frame_end, header_bytes, last_copy, max_of, on, length_bytes, literal_bytes, pieces_bytes, replayed, xxh32
+from Rattle.compression_lz4.specs use stream_header, summed_header, xxh_byte, xxh_finish, chunk_in, Chunk, EndsWell, GoodChunk, GoodChunks, IsBlock, IsFlags, Piece, Reaches, after_piece, chunk_bytes, chunks_bytes, copied, descriptor, end_of, frame_end, header_bytes, last_copy, max_of, on, length_bytes, literal_bytes, pieces_bytes, replayed, xxh32
 from RattleGenerated.Prelude use Some, ⊤
 from native.Bool use eqb
 from native.List use drop, get_elem?, get_or, length, length-append, take
@@ -299,3 +299,12 @@ encode-impl-FrameWriter-new-returns known =
   let appended : known.args.out.new ≡ known.args.out.old ++ bytes = grind auto in
   ( omega (known.len.ensures.value, known.saturating_sub.ensures.value, known.if-saturating_sub-lt7.is)
   , refl, refl, appended ∙ ap (λ it. known.args.out.old ++ it) header )
+
+pub encode-impl-SummedFrameWriter-new-returns : encode-impl-SummedFrameWriter-new-returns-goal {𝓁}
+unfolding xxh_byte xxh_finish
+encode-impl-SummedFrameWriter-new-returns known =
+  let bytes = 4 ∷ (34 ∷ (77 ∷ (24 ∷ (100 ∷ (64 ∷ (167 ∷ [])))))) in
+  let header : bytes ≡ summed_header = refl in
+  let appended : known.args.out.new ≡ known.args.out.old ++ bytes = grind auto in
+  ( omega (known.len.ensures.value, known.saturating_sub.ensures.value, known.if-saturating_sub-lt7.is)
+  , refl, refl, appended ∙ ap (λ it. known.args.out.old ++ it) header, known.new.ensures.value )

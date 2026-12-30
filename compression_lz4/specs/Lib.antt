@@ -449,10 +449,20 @@ WrittenBlock max old new block =
   × (length body ≤ length block) × (length new ≡ length old + 4 + length body)
 
 -- The logical stream includes bytes which a caller has already drained.
-abbrev pub OpenStream : (stream content : List ℕ) → Type 0
-OpenStream stream content = (chunks : List Chunk)
-  × (stream ≡ stream_header ++ chunks_bytes false chunks)
+abbrev pub OpenWith : (header stream content : List ℕ) → Type 0
+OpenWith header stream content = (chunks : List Chunk)
+  × (stream ≡ header ++ chunks_bytes false chunks)
   × GoodChunks true 65536 [] chunks × (end_of [] chunks ≡ content)
+
+abbrev pub OpenStream : (stream content : List ℕ) → Type 0
+OpenStream = OpenWith stream_header
+
+-- The same with a checksum of the content after the end mark.
+abbrev pub summed_header : List ℕ
+summed_header = header_bytes 100 64 0
+
+abbrev pub summed_end : (content : List ℕ) → List ℕ
+summed_end content = frame_end 100 content
 
 -- ---- Bytes that come in pieces
 
@@ -467,6 +477,9 @@ ended_with long lanes size bytes =
 
 abbrev pub hash_end : checksum-Hash → List ℕ → ℕ
 hash_end it more = ended_with it.long (lanes_now it) (it.size + length more) (it.held ++ more)
+
+abbrev pub SumOf : (content : List ℕ) → checksum-Hash → Type 0
+SumOf content sum = (more : List ℕ) → hash_end sum more ≡ xxh32 (content ++ more)
 
 -- The content and what follows the frame.
 abbrev pub Read : Type 0

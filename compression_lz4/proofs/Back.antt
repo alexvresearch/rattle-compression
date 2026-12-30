@@ -9,7 +9,7 @@ from Rattle.compression_lz4.crate.proofs.Blocks {𝓁} use encode-encode_block-r
 from Rattle.compression_lz4.crate.proofs.Frames {𝓁} use chunks-more, end-more, good-more, encode-frame-returns-clause-format
 from Rattle.compression_lz4.crate.proofs.Reading {𝓁} use copied-long
 from Rattle.compression_lz4.crate.proofs.Steps {𝓁} use frame-is, good-copy, larger, with-length, within
-from Rattle.compression_lz4.specs use OpenStream, WrittenBlock, stream_header, stream_end, Again, Chunk, EndsWell, GoodChunk, GoodChunks, IsBlock, IsFrame, Piece, Reaches, after_piece, after_sum, block_after, block_out, block_read, checked_header, chunk_after, chunk_bytes, chunk_in, chunks_after, chunks_bytes, copied, copy_after, descriptor, end_of, ends_well, finished, frame_end, frame_out, header_bytes, header_in, in_token, last_copy, length_bytes, length_in, literal_bytes, literals_after, literals_then, low32, max_of, on, on_some, piece_bytes, pieces_bytes, plus, replayed, same_bytes, sum_in, summands, taken, word_in, xxh32, xxh_finish
+from Rattle.compression_lz4.specs use OpenStream, OpenWith, summed_header, summed_end, WrittenBlock, stream_header, stream_end, Again, Chunk, EndsWell, GoodChunk, GoodChunks, IsBlock, IsFrame, Piece, Reaches, after_piece, after_sum, block_after, block_out, block_read, checked_header, chunk_after, chunk_bytes, chunk_in, chunks_after, chunks_bytes, copied, copy_after, descriptor, end_of, ends_well, finished, frame_end, frame_out, header_bytes, header_in, in_token, last_copy, length_bytes, length_in, literal_bytes, literals_after, literals_then, low32, max_of, on, on_some, piece_bytes, pieces_bytes, plus, replayed, same_bytes, sum_in, summands, taken, word_in, xxh32, xxh_finish
 from RattleGenerated.Prelude use Some, ⊤
 from native.Bits use bit_xor-lt-two-pow
 from native.Bool use eqb, leb, ltb
@@ -414,18 +414,23 @@ encode-frame-returns-clause-read known = written-frame _ _ (encode-frame-returns
 pub stream-begin : OpenStream stream_header []
 stream-begin = ([], sym (no-more stream_header), tt, refl)
 
-pub stream-append : (stream content old new block : List ℕ)
-  → OpenStream stream content → WrittenBlock 65536 old new block
-  → (added : List ℕ) × (new ≡ old ++ added) × OpenStream (stream ++ added) (content ++ block)
-stream-append stream content old new block (chunks, bytes, good, read) (stored, body, appended, one, _, _) =
+stream-grown : (header stream content old new block : List ℕ)
+  → OpenWith header stream content → WrittenBlock 65536 old new block
+  → (added : List ℕ) × (new ≡ old ++ added) × OpenWith header (stream ++ added) (content ++ block)
+stream-grown header stream content old new block (chunks, bytes, good, read) (stored, body, appended, one, _, _) =
   let chunk : Chunk = (stored, body, content ++ block) in
   let added = chunk_bytes false chunk in
   ( added, appended
   , ( chunks ++ [ chunk ]
-    , ap (λ it. it ++ added) bytes ∙ joined stream_header (chunks_bytes false chunks) added
-        ∙ ap (λ it. stream_header ++ it) (sym (chunks-more false chunks chunk))
+    , ap (λ it. it ++ added) bytes ∙ joined header (chunks_bytes false chunks) added
+        ∙ ap (λ it. header ++ it) (sym (chunks-more false chunks chunk))
     , good-more true 65536 [] chunks chunk good (subst (λ it. GoodChunk true 65536 it chunk) (sym read) (one content))
     , end-more [] chunks chunk ) )
+
+pub stream-append : (stream content old new block : List ℕ)
+  → OpenStream stream content → WrittenBlock 65536 old new block
+  → (added : List ℕ) × (new ≡ old ++ added) × OpenStream (stream ++ added) (content ++ block)
+stream-append = stream-grown stream_header
 
 pub stream-close : (stream content : List ℕ) → OpenStream stream content
   → frame_out (stream ++ stream_end) (length content) ≡ some content
@@ -433,4 +438,21 @@ stream-close stream content (chunks, bytes, good, read) =
   written-frame (stream ++ stream_end) content
     ( 96, 64, 65536, chunks, (refl, refl), refl
     , ap (λ it. it ++ stream_end) bytes ∙ joined stream_header (chunks_bytes false chunks) stream_end
+    , good, sym read )
+
+-- With a checksum at the end.
+pub summed-begin : OpenWith summed_header summed_header []
+summed-begin = ([], sym (no-more summed_header), tt, refl)
+
+pub summed-append : (stream content old new block : List ℕ)
+  → OpenWith summed_header stream content → WrittenBlock 65536 old new block
+  → (added : List ℕ) × (new ≡ old ++ added) × OpenWith summed_header (stream ++ added) (content ++ block)
+summed-append = stream-grown summed_header
+
+pub summed-close : (stream content : List ℕ) → OpenWith summed_header stream content
+  → frame_out (stream ++ summed_end content) (length content) ≡ some content
+summed-close stream content (chunks, bytes, good, read) =
+  written-frame (stream ++ summed_end content) content
+    ( 100, 64, 65536, chunks, (refl, refl), refl
+    , ap (λ it. it ++ summed_end content) bytes ∙ joined summed_header (chunks_bytes false chunks) (summed_end content)
     , good, sym read )
