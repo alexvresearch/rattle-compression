@@ -2,6 +2,10 @@
 
 use crate::crc_tables::{CASTAGNOLI, GZIP};
 
+ghost { from Prim.Native.Nat use bit_xor, ◌*◌, ◌+◌, ◌%◌ };
+ghost { from native.Bool use eqb };
+ghost { from native.List use length as length_of };
+ghost { from std.Bool use cond };
 ghost { from std.List use ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
@@ -77,4 +81,93 @@ pub fn crc32c_update(previous: u32, bytes: &[u8]) -> u32
     }
 {
     0xffff_ffff - run(&CASTAGNOLI, 0xffff_ffff - previous, bytes)
+}
+
+// ---- Two checksums into one
+
+/// The sum with a column if the lowest bit is one.
+fn added(rest: u32, sum: u32, column: u32) -> u32
+    ensures { result ≡ cond (eqb (rest % 2) 1) (bit_xor sum column) sum }
+{
+    if rest % 2 == 1 { sum ^ column } else { sum }
+}
+
+/// What some number of zero bits makes of a number, if the columns say what they make of each of its bits.
+fn through(columns: &[u32; 32], n: u32) -> u32
+    ensures { (poly count : _) → specs.CrcColumns poly count columns.now → result ≡ specs.crc_bits poly count n }
+{
+    let mut sum = 0u32;
+    let mut rest = n;
+    let mut i = 0usize;
+    while i < 32 {
+        sum = added(rest, sum, columns[i]);
+        rest = rest / 2;
+        i += 1;
+    }
+    sum
+}
+
+/// The columns for twice as many zero bits.
+fn twice(columns: &[u32; 32]) -> [u32; 32]
+    ensures { (poly count : _) → specs.CrcColumns poly count columns.now → specs.CrcColumns poly (count + count) result }
+{
+    let mut output = [0u32; 32];
+    let mut i = 0usize;
+    while i < 32 {
+        output[i] = through(columns, columns[i]);
+        i += 1;
+    }
+    output
+}
+
+/// The columns for one zero bit.
+fn one_bit(poly: u32) -> [u32; 32]
+    ensures { specs.CrcColumns poly 1 result }
+{
+    let mut output = [0u32; 32];
+    output[0] = poly;
+    let mut bit = 1u64;
+    let mut i = 1usize;
+    while i < 32 {
+        output[i] = bit as u32;
+        bit = bit * 2;
+        i += 1;
+    }
+    output
+}
+
+/// What so many times the columns' zero bits make of a number.
+fn passed(columns: [u32; 32], times: u64, n: u32) -> u32
+    ensures { (poly count : _) → specs.CrcColumns poly count columns → result ≡ specs.crc_bits poly (count * times) n }
+{
+    if times == 0 { return n; }
+    if times % 2 == 1 { return passed(twice(&columns), times / 2, through(&columns, n)); }
+    passed(twice(&columns), times / 2, n)
+}
+
+fn combined(poly: u32, first: u32, second: u32, length: u64) -> u32
+    ensures { result ≡ bit_xor (specs.crc_bits poly (8 * length) first) second }
+{
+    passed(twice(&twice(&twice(&one_bit(poly)))), length, first) ^ second
+}
+
+/// The CRC32 of two pieces of data in a row, from the checksum of each and the length of the second.
+/// It takes at most 64 short steps, whatever the length.
+pub fn crc32_combine(first: u32, second: u32, length: u64) -> u32
+    ensures {
+        (x y : _) → specs.ByteList x → specs.ByteList y → first ≡ specs.crc32 x → second ≡ specs.crc32 y → length ≡ length_of y
+          → result ≡ specs.crc32 (x ++ y)
+    }
+{
+    combined(3988292384, first, second, length)
+}
+
+/// The CRC32C of two pieces of data in a row, from the checksum of each and the length of the second.
+pub fn crc32c_combine(first: u32, second: u32, length: u64) -> u32
+    ensures {
+        (x y : _) → specs.ByteList x → specs.ByteList y → first ≡ specs.crc32c x → second ≡ specs.crc32c y → length ≡ length_of y
+          → result ≡ specs.crc32c (x ++ y)
+    }
+{
+    combined(2197175160, first, second, length)
 }

@@ -743,6 +743,20 @@ and continue with updates. An empty chunk leaves a valid checksum unchanged.
 Use CRC values as returned, without flipping bits. Adler-32 reduces each
 16-bit half of a supplied seed modulo 65521, even for an empty chunk.
 
+If two pieces were checked apart, for example on two threads, their
+checksums combine without the bytes. `length` is the number of bytes in the
+second piece. The work grows only with the number of bits in it.
+
+```rust
+let whole = crc::crc32_combine(crc::crc32(head), crc::crc32(tail), tail.len() as u64);
+assert_eq!(whole, crc::crc32_update(crc::crc32(head), tail));
+```
+
+`crc::crc32c_combine` and `adler::adler32_combine` take the same arguments.
+The answers are those of `crc32_combine` and `adler32_combine` in zlib.
+The result is proved for the checksums of any two pieces and the right
+length. Anything else gives some number and no error.
+
 See [checksums across chunks](examples/checksums.rt).
 
 ## Pages

@@ -2,13 +2,19 @@ from RattleGenerated.Prelude use ThisTarget
 mod Dividing {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.compression_codecs.crate.needs as needs
-from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
-from Rattle.compression_codecs.specs.Gzip use ByteList, CrcTable, crc_update, crc_bits, crc_byte, crc_from
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌≤◌, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.compression_codecs.specs.Gzip use ByteList, CrcColumns, CrcTable, crc_update, crc_bits, crc_byte, crc_from
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Numbers.Bits use little_endian
-from native.Bits use bit_xor-zero, bit_xor_assoc, bit_xor_cancel_left, bit_xor_comm, bit_xor_step, mul-two-pow-bit_xor, bit_xor-lt-two-pow
+from native.Bits use bit_and-two-pow-sub-one, bit_xor-add-bit_and, bit_xor-zero, zero-bit_xor, bit_xor_assoc, bit_xor_cancel_left, bit_xor_comm, bit_xor_step, mul-two-pow-bit_xor, bit_xor-lt-two-pow
 from native.Bool use eqb
-from native.List use get_elem?
+from native.List use get_elem?, length, replicate, set
+from native.Nat use div-div-eq-div-mul
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from native.List use length-set
+from RattleGenerated.Prelude use Some
+from std.Logic use inl, inr, ◌⊎◌
+from Rattle.compression_codecs.crate.proofs.Checksums {𝓁} use set-other, set-there
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use some
@@ -242,3 +248,239 @@ pub crc-crc32c_update-returns : needs.crc-crc32c_update-returns-goal {𝓁}
 crc-crc32c_update-returns known =
   let exact = ap (λ n. 4294967295 - n) (known.run.ensures.value 2197175160 (right-table 2197175160 crc_tables-CASTAGNOLI-value castagnoli-right)) in
   (exact, λ prefix valid is. exact ∙ resume-crc 2197175160 known.args.previous known.args.bytes.now prefix omega valid is)
+
+-- ---- Two checksums into one
+
+no-bits : (poly count : ℕ) → crc_bits poly count 0 ≡ 0
+no-bits poly count = ap (crc_bits poly count) (let it : 0 ≡ 0 * 2 ^ count = grind in it) ∙ shifted poly count 0
+
+column : (poly count : ℕ) (columns : List ℕ) → CrcColumns poly count columns → (i entry : ℕ) → get_elem? columns i ≡ some entry → entry ≡ crc_bits poly count (2 ^ i)
+unfolding CrcColumns
+column _ _ _ right = right
+
+pow-pos : (k : ℕ) → 0 < 2 ^ k
+pow-pos zero = omega
+pow-pos (suc k) = let before = pow-pos k in omega before
+
+pow-more : (k more : ℕ) → 2 ^ k ≤ 2 ^ (k + more)
+pow-more k zero = omega
+pow-more k (suc more) = let before = pow-more k more in let it : 2 ^ (k + suc more) ≡ 2 * 2 ^ (k + more) = omega in omega (before, it)
+
+half-room : (i bit : ℕ) → bit * 2 ≡ 2 ^ i → i < 32 → bit < 2 ^ 31
+half-room i bit is small =
+  let more = pow-more i (31 - i) in let whole : 2 ^ (i + (31 - i)) ≡ 2 ^ 31 = ap (λ k. 2 ^ k) (let it : i + (31 - i) ≡ 31 = omega only small in it) in
+  omega only (more, whole, is)
+
+-- The lowest bit of what is left moves to the sum.
+one-more : (poly count sum rest i entry : ℕ) → rest % 2 ≡ 1 → entry ≡ crc_bits poly count (2 ^ i)
+  → bit_xor (bit_xor sum entry) (crc_bits poly count (rest / 2 * 2 ^ suc i)) ≡ bit_xor sum (crc_bits poly count (rest * 2 ^ i))
+one-more poly count sum rest i entry odd is =
+  let high = rest / 2 * 2 ^ suc i in
+  let two : 2 ^ suc i ≡ 2 * 2 ^ i = omega in
+  let some-bit : 0 < 2 ^ i = pow-pos i in
+  let whole : rest * 2 ^ i ≡ high + 2 ^ i = odd-half (2 ^ i) (rest / 2) rest (2 ^ suc i) two (omega odd) in
+  let parts : rest * 2 ^ i ≡ bit_xor high (2 ^ i) = whole ∙ sym (mul-two-pow-bit_xor (suc i) (rest / 2) (2 ^ i) (omega (two, some-bit))) in
+  bit_xor_assoc sum entry (crc_bits poly count high)
+    ∙ ap (bit_xor sum) (ap (λ n. bit_xor n (crc_bits poly count high)) is ∙ bit_xor_comm (crc_bits poly count (2 ^ i)) (crc_bits poly count high)
+      ∙ sym (ap (crc_bits poly count) parts ∙ both-parts poly count high (2 ^ i)))
+  where
+    odd-half : (p half rest twice : ℕ) → twice ≡ 2 * p → rest ≡ 2 * half + 1 → rest * p ≡ half * twice + p
+    odd-half p half rest twice double is = grind
+
+none-more : (rest i : ℕ) → ¬ (rest % 2 ≡ 1) → rest / 2 * 2 ^ suc i ≡ rest * 2 ^ i
+none-more rest i even = even-half (2 ^ i) (rest / 2) rest (2 ^ suc i) omega (omega even)
+  where
+    even-half : (p half rest twice : ℕ) → twice ≡ 2 * p → rest ≡ 2 * half → half * twice ≡ rest * p
+    even-half p half rest twice double is = grind
+
+halves : (n i : ℕ) → n / 2 ^ i / 2 ≡ n / 2 ^ suc i
+halves n i = div-div-eq-div-mul n (2 ^ i) 2 ∙ ap (λ p. n / p) (let it : 2 ^ i * 2 ≡ 2 ^ suc i = omega in it)
+
+one-or-none : (poly count sum rest i entry : ℕ) → entry ≡ crc_bits poly count (2 ^ i)
+  → bit_xor (cond (eqb (rest % 2) 1) (bit_xor sum entry) sum) (crc_bits poly count (rest / 2 * 2 ^ suc i)) ≡ bit_xor sum (crc_bits poly count (rest * 2 ^ i))
+one-or-none poly count sum rest i entry is =
+  let high = crc_bits poly count (rest / 2 * 2 ^ suc i) in
+  let either : (rest % 2 ≡ 1) ⊎ (rest % 2 ≡ 0) = omega in
+  elim either [
+    | inl odd ↦
+        let test : eqb (rest % 2) 1 ≡ true = grind only odd in
+        ap (λ it. bit_xor (cond it (bit_xor sum entry) sum) high) test ∙ one-more poly count sum rest i entry odd is
+    | inr even ↦
+        let test : eqb (rest % 2) 1 ≡ false = grind only even in
+        ap (λ it. bit_xor (cond it (bit_xor sum entry) sum) high) test ∙ ap (λ it. bit_xor sum (crc_bits poly count it)) (none-more rest i (omega only even))
+    ]
+
+pub crc-through-loop-i-preserved : needs.crc-through-loop-i-preserved-goal {𝓁}
+crc-through-loop-i-preserved known =
+  let (inside, rest-is, same) = known.loop-i.invariant in
+  let i = known.loop-i.i in let rest = known.loop-i.rest in let n = known.args.n in
+  let next : known.i.result ≡ suc i = omega only known.i.is in
+  ( omega only (known.loop-i-test.is, next)
+  , known.rest.is ∙ ap (λ m. m / 2) rest-is ∙ halves n i ∙ ap (λ k. n / 2 ^ k) (sym next)
+  , λ poly count right.
+      (λ j. bit_xor (known.added-sum.ensures.value j) (crc_bits poly count (known.rest.is j * 2 ^ next j)))
+        ∙ one-or-none poly count known.loop-i.sum rest i known.element-columns.value (column poly count known.args.columns.now right i known.element-columns.value known.element-columns.is)
+        ∙ same poly count right )
+
+pub crc-through-returns : needs.crc-through-returns-goal {𝓁}
+crc-through-returns known poly count right =
+  let (inside, rest-is, same) = known.loop-i.invariant in
+  let sum = known.loop-i.sum in let n = known.args.n in
+  let end : known.loop-i.i ≡ 32 = omega only (known.loop-i-test.is, inside) in
+  let none : known.loop-i.rest ≡ 0 = rest-is ∙ ap (λ k. n / 2 ^ k) end ∙ omega known.ranges in
+  sym (bit_xor-zero sum) ∙ ap (bit_xor sum) (sym (ap (λ r. crc_bits poly count (r * 2 ^ known.loop-i.i)) none ∙ ap (crc_bits poly count) (let it : 0 * 2 ^ known.loop-i.i ≡ 0 = grind in it) ∙ no-bits poly count)) ∙ same poly count right
+
+set-is : (list : List ℕ) (i it entry : ℕ) → get_elem? (set list i it) i ≡ Some entry → entry ≡ it
+set-is [] _ _ _ found = absurd (grind only found)
+set-is (_ ∷ _) zero it entry found = grind only found
+set-is (_ ∷ rest) (suc i) it entry found = set-is rest i it entry found
+
+last-or : (j i : ℕ) → j < suc i → (j < i) ⊎ (j ≡ i)
+last-or j i less = omega
+
+-- One more entry is right.
+one-entry : (output : List ℕ) (i it : ℕ) (what : ℕ → ℕ) → it ≡ what i
+  → ((j entry : ℕ) → j < i → get_elem? output j ≡ Some entry → entry ≡ what j)
+  → (j entry : ℕ) → j < suc i → get_elem? (set output i it) j ≡ Some entry → entry ≡ what j
+one-entry output i it what gives before j entry less found = elim (last-or j i less) [
+  | inl under ↦ before j entry under (sym (set-other output i j it (λ same. absurd (omega only (same, under)))) ∙ found)
+  | inr same ↦ set-is output i it entry (ap (get_elem? (set output i it)) (sym same) ∙ found) ∙ gives ∙ ap what (sym same)
+  ]
+
+pub crc-twice-loop-i-preserved : needs.crc-twice-loop-i-preserved-goal {𝓁}
+crc-twice-loop-i-preserved known =
+  let (inside, long, same) = known.loop-i.invariant in
+  let i = known.loop-i.i in let output = known.loop-i.output in let it = known.through-output.result in
+  let next : known.i.result ≡ suc i = omega only known.i.is in
+  ( omega only (known.loop-i-test.is, next)
+  , length-set output i it ∙ long
+  , λ poly count right j entry less.
+      one-entry output i it (λ j. crc_bits poly (count + count) (2 ^ j))
+        (known.through-output.ensures.value poly count right
+          ∙ ap (crc_bits poly count) (column poly count known.args.columns.now right i known.element-columns.value known.element-columns.is)
+          ∙ sym (onward poly count count (2 ^ i)))
+        (same poly count right) j entry (omega only (less, next)) )
+
+all-columns : (poly count : ℕ) (output : List ℕ) (i : ℕ) → length output ≡ 32 → i ≡ 32
+  → ((j entry : ℕ) → j < i → get_elem? output j ≡ Some entry → entry ≡ crc_bits poly count (2 ^ j)) → CrcColumns poly count output
+unfolding CrcColumns
+all-columns poly count output i long end right j entry found = right j entry (let inside = at_bound output j found in omega only (inside, long, end)) found
+
+pub crc-twice-returns : needs.crc-twice-returns-goal {𝓁}
+crc-twice-returns known poly count right =
+  let (inside, long, same) = known.loop-i.invariant in
+  all-columns poly (count + count) known.loop-i.output known.loop-i.i long (omega only (known.loop-i-test.is, inside)) (same poly count right)
+
+pub crc-one_bit-returns : needs.crc-one_bit-returns-goal {𝓁}
+crc-one_bit-returns known =
+  let (_, inside, long, _, same) = known.loop-i.invariant in
+  all-columns known.args.poly 1 known.loop-i.output known.loop-i.i long (omega only (known.loop-i-test.is, inside)) same
+
+first-column : (poly j : ℕ) → j ≡ 0 → poly ≡ crc_bits poly 1 (2 ^ j)
+first-column poly j is = sym (ap (λ k. crc_bits poly 1 (2 ^ k)) is ∙ zero-bit_xor poly)
+
+pub crc-one_bit-loop-i-init : needs.crc-one_bit-loop-i-init-goal {𝓁}
+unfolding replicate
+crc-one_bit-loop-i-init known =
+  let poly = known.args.poly in
+  ( omega, omega, length-set (replicate 32 0) 0 poly ∙ omega, omega
+  , λ j entry less found. let same : j ≡ 0 = omega only less in
+      set-is (replicate 32 0) 0 poly entry (ap (get_elem? (set (replicate 32 0) 0 poly)) (sym same) ∙ found) ∙ first-column poly j same )
+
+one-half : (poly bit i : ℕ) → bit * 2 ≡ 2 ^ i → bit ≡ crc_bits poly 1 (2 ^ i)
+one-half poly bit i is = sym (ap (crc_bits poly 1) (sym is) ∙ shifted poly 1 bit)
+
+pub crc-one_bit-loop-i-preserved : needs.crc-one_bit-loop-i-preserved-goal {𝓁}
+crc-one_bit-loop-i-preserved known =
+  let (above, inside, long, bit-is, same) = known.loop-i.invariant in
+  let i = known.loop-i.i in let output = known.loop-i.output in let bit = known.loop-i.bit in let poly = known.args.poly in
+  let next : known.i.result ≡ suc i = omega only known.i.is in
+  ( omega only (above, next), omega only (known.loop-i-test.is, next)
+  , length-set output i bit ∙ long
+  , ap (λ b. b * 2) known.bit.is ∙ ap (λ b. b * 2) bit-is ∙ (let it : 2 ^ i * 2 ≡ 2 ^ suc i = omega in it) ∙ ap (λ k. 2 ^ k) (sym next)
+  , λ j entry less. one-entry output i bit (λ j. crc_bits poly 1 (2 ^ j)) (one-half poly bit i bit-is) same j entry (omega only (less, next)) )
+
+pub crc-one_bit-overflow_mul-bit : needs.crc-one_bit-overflow_mul-bit-goal {𝓁}
+crc-one_bit-overflow_mul-bit known =
+  let (_, inside, _, bit-is, _) = known.loop-i.invariant in
+  let room = half-room known.loop-i.i known.loop-i.bit bit-is (omega only known.loop-i-test.is) in omega only room
+
+pub crc-one_bit-cast-output : needs.crc-one_bit-cast-output-goal {𝓁}
+crc-one_bit-cast-output known =
+  let (_, inside, _, bit-is, _) = known.loop-i.invariant in
+  let room = half-room known.loop-i.i known.loop-i.bit bit-is (omega only known.loop-i-test.is) in omega only room
+
+-- An odd number of times is once and then half as often twice as much.
+pub crc-passed-returns-then-times-eq1 : needs.crc-passed-returns-then-times-eq1-goal {𝓁}
+crc-passed-returns-then-times-eq1 known poly count right =
+  let times = known.args.times in let n = known.args.n in let half = times / 2 in
+  known.passed.ensures.value poly (count + count) (known.twice.ensures.value poly count right)
+    ∙ ap (crc_bits poly ((count + count) * half)) (known.through.ensures.value poly count right)
+    ∙ sym (onward poly count ((count + count) * half) n)
+    ∙ ap (λ k. crc_bits poly k n) (sym (odd-times count half times (let it : times ≡ 2 * half + 1 = grind auto in it)))
+  where
+    odd-times : (c h t : ℕ) → t ≡ 2 * h + 1 → c * t ≡ c + (c + c) * h
+    odd-times c h t is = grind
+
+pub crc-passed-returns : needs.crc-passed-returns-goal {𝓁}
+crc-passed-returns known poly count right =
+  let times = known.args.times in let n = known.args.n in let half = times / 2 in
+  known.passed-2.ensures.value poly (count + count) (known.twice-2.ensures.value poly count right)
+    ∙ ap (λ k. crc_bits poly k n) (sym (even-times count half times (let it : times ≡ 2 * half = grind auto in it)))
+  where
+    even-times : (c h t : ℕ) → t ≡ 2 * h → c * t ≡ (c + c) * h
+    even-times c h t is = grind
+
+pub crc-through-loop-i-init : needs.crc-through-loop-i-init-goal {𝓁}
+crc-through-loop-i-init known =
+  let n = known.args.n in
+  (omega, omega, λ poly count _. zero-bit_xor (crc_bits poly count (n * 2 ^ 0)) ∙ ap (crc_bits poly count) (let it : n * 2 ^ 0 ≡ n = omega in it))
+
+-- A complement is the sum with ones.
+complement : (n : ℕ) → n < 2 ^ 32 → 4294967295 - n ≡ bit_xor n 4294967295
+complement n small =
+  let both : bit_xor n 4294967295 + 2 * bit_and n 4294967295 ≡ n + 4294967295 = bit_xor-add-bit_and n 4294967295 in let low : bit_and n 4294967295 ≡ n % 2 ^ 32 = bit_and-two-pow-sub-one 32 n in omega (both, low, small)
+
+-- What the bytes add doesn't depend on the checksum before them.
+apart : (poly crc : ℕ) (bytes : List ℕ) → crc_from poly crc bytes ≡ bit_xor (crc_bits poly (8 * length bytes) crc) (crc_from poly 0 bytes)
+apart poly crc [] = sym (bit_xor-zero crc)
+apart poly crc (byte ∷ rest) =
+  let after = 8 * length rest in let old = crc_bits poly 8 crc in let new = crc_byte poly 0 byte in
+  let first : crc_byte poly crc byte ≡ bit_xor old new =
+        byte-step poly crc byte ∙ both-parts poly 8 crc byte ∙ ap (bit_xor old) (sym (byte-step poly 0 byte ∙ ap (crc_bits poly 8) (zero-bit_xor byte))) in
+  ap (λ n. crc_from poly n rest) first ∙ apart poly (bit_xor old new) rest
+    ∙ ap (λ n. bit_xor n (crc_from poly 0 rest)) (both-parts poly after old new)
+    ∙ bit_xor_assoc (crc_bits poly after old) (crc_bits poly after new) (crc_from poly 0 rest)
+    ∙ (λ i. bit_xor (sym (onward poly 8 after crc) i) (sym (apart poly new rest) i))
+    ∙ ap (λ k. bit_xor (crc_bits poly k crc) (crc_from poly new rest)) (let it : 8 + after ≡ 8 * length (byte ∷ rest) = omega in it)
+
+abbrev crc-of : (poly : ℕ) → List ℕ → ℕ
+crc-of poly bytes = 4294967295 - crc_from poly 4294967295 bytes
+
+shuffled : (a b c d : ℕ) → bit_xor (bit_xor a b) (bit_xor (bit_xor b c) d) ≡ bit_xor (bit_xor a c) d
+shuffled a b c d = bit_xor_assoc a b (bit_xor (bit_xor b c) d)
+  ∙ ap (bit_xor a) (ap (bit_xor b) (bit_xor_assoc b c d) ∙ bit_xor_cancel_left b (bit_xor c d)) ∙ sym (bit_xor_assoc a c d)
+
+two-sums : (poly : ℕ) (x y : List ℕ) → crc_from poly 4294967295 x < 2 ^ 32 → crc_from poly 4294967295 y < 2 ^ 32 → crc_from poly 4294967295 (x ++ y) < 2 ^ 32
+  → bit_xor (crc_bits poly (8 * length y) (crc-of poly x)) (crc-of poly y) ≡ crc-of poly (x ++ y)
+two-sums poly x y one two both =
+  let n = 8 * length y in let ones : ℕ = 4294967295 in let s = crc_from poly ones x in let none = crc_from poly 0 y in
+  let left : crc_bits poly n (crc-of poly x) ≡ bit_xor (crc_bits poly n s) (crc_bits poly n ones) = ap (crc_bits poly n) (complement s one) ∙ both-parts poly n s ones in
+  let right : crc-of poly y ≡ bit_xor (bit_xor (crc_bits poly n ones) none) ones = complement (crc_from poly ones y) two ∙ ap (λ it. bit_xor it ones) (apart poly ones y) in
+  (λ i. bit_xor (left i) (right i)) ∙ shuffled (crc_bits poly n s) (crc_bits poly n ones) none ones
+    ∙ ap (λ it. bit_xor it ones) (sym (crc-joined poly ones x y ∙ apart poly s y)) ∙ sym (complement (crc_from poly ones (x ++ y)) both)
+
+both-small : (poly : ℕ) (x y : List ℕ) → poly < 2 ^ 32 → ByteList x → ByteList y
+  → bit_xor (crc_bits poly (8 * length y) (crc-of poly x)) (crc-of poly y) ≡ crc-of poly (x ++ y)
+both-small poly x y small left right =
+  let one = crc-small poly 4294967295 x small omega left in
+  two-sums poly x y one (crc-small poly 4294967295 y small omega right)
+    (subst (λ it. it < 2 ^ 32) (sym (crc-joined poly 4294967295 x y)) (crc-small poly (crc_from poly 4294967295 x) y small one right))
+
+pub crc-crc32_combine-returns : needs.crc-crc32_combine-returns-goal {𝓁}
+crc-crc32_combine-returns known x y left right one two long =
+  known.combined.ensures.value ∙ (λ i. bit_xor (crc_bits 3988292384 (8 * long i) (one i)) (two i)) ∙ both-small 3988292384 x y omega left right
+
+pub crc-crc32c_combine-returns : needs.crc-crc32c_combine-returns-goal {𝓁}
+crc-crc32c_combine-returns known x y left right one two long =
+  known.combined.ensures.value ∙ (λ i. bit_xor (crc_bits 2197175160 (8 * long i) (one i)) (two i)) ∙ both-small 2197175160 x y omega left right

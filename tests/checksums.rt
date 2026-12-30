@@ -1,4 +1,4 @@
-use compression::{adler::{adler32, adler32_update}, crc::{crc32, crc32_update, crc32c, crc32c_update}};
+use compression::{adler::{adler32, adler32_combine, adler32_update}, crc::{crc32, crc32_combine, crc32_update, crc32c, crc32c_combine, crc32c_update}};
 
 fn serial(bytes: &[u8]) -> u32 {
     let mut a = 1u32;
@@ -24,9 +24,33 @@ fn split(bytes: &[u8], at: usize) {
     assert_eq!(crc32_update(crc32(before), after), crc32(bytes));
     assert_eq!(crc32c_update(crc32c(before), after), crc32c(bytes));
     assert_eq!(adler32_update(adler32(before), after), adler32(bytes));
+    let length = after.len() as u64;
+    assert_eq!(crc32_combine(crc32(before), crc32(after), length), crc32(bytes));
+    assert_eq!(crc32c_combine(crc32c(before), crc32c(after), length), crc32c(bytes));
+    assert_eq!(adler32_combine(adler32(before), adler32(after), length), adler32(bytes));
 }
 
 fn main() {
+    // zlib's own answers, for lengths up to 2⁶²: length, two CRCs and theirs, two Adler sums and theirs.
+    for (length, a, b, crc, c, d, adler) in [
+        (0, 1022050301, 0, 1022050301, 2337415523, 1, 2337415523),
+        (1, 2593816829, 2036044446, 3134031551, 2687472818, 281451272, 1169502152),
+        (5, 56556069, 3903345311, 1163744337, 3596908575, 1113951488, 1905001773),
+        (65520, 1006443827, 823534631, 3369173848, 4276270999, 2019789437, 3215933986),
+        (65521, 3592574581, 2360647895, 503863959, 2045928874, 2744769643, 496648739),
+        (65522, 646892613, 996097414, 4269295503, 2726700752, 3728272643, 2812023777),
+        (2147483648, 2247046192, 1674765456, 1804343251, 3183608800, 2883700472, 2638793431),
+        (4294967303, 275012945, 684617508, 12963525, 3256612126, 2538736372, 2294677536),
+        (1000000000000, 1293934751, 3350403033, 1368477322, 133223125, 3717416185, 2585270236),
+        (35184372088831, 2030441878, 2554429719, 4172472029, 3087330191, 3774440250, 3000061655),
+        (4611686018427400249, 3067162761, 3384901744, 1671819311, 3956108619, 1696381542, 2376673215),
+    ] {
+        assert_eq!(crc32_combine(a, b, length), crc);
+        assert_eq!(adler32_combine(c, d, length), adler);
+    }
+    // The longest length, in two steps and in one.
+    let far = crc32c_combine(crc32c_combine(7, 0, u64::MAX - 9), 11, 9);
+    assert_eq!(far, crc32c_combine(7, crc32c_combine(0, 11, 9), u64::MAX));
     assert_eq!(adler32_update(u32::MAX, b""), 14 * 65536 + 14);
     assert_eq!(crc32_update(u32::MAX, b""), u32::MAX);
     assert_eq!(crc32c_update(u32::MAX, b""), u32::MAX);

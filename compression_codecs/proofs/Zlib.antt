@@ -114,6 +114,44 @@ adler-adler32_update-returns known =
   let exact = ap (λ (it : ℕ × ℕ). it.1 * 65536 + it.0) last in
   (exact, λ prefix is. exact ∙ resume-adler prev known.args.bytes.now prefix is)
 
+-- Other sums before the bytes move the sums after them by a known amount.
+moved : (a b d e : ℕ) (bytes : List ℕ) → adler_on ((a + d) % 65521) ((b + e) % 65521) bytes
+  ≡ (((adler_on a b bytes).0 + d) % 65521, ((adler_on a b bytes).1 + e + length bytes * d) % 65521)
+moved a b d e [] = ap (λ (it : ℕ). ((a + d) % 65521, it % 65521)) (let it : b + e ≡ b + e + 0 * d = grind in it)
+moved a b d e (byte ∷ rest) =
+  let a1 = (a + byte) % 65521 in let b1 = (b + (a + byte)) % 65521 in
+  let left : ((a + d) % 65521 + byte) % 65521 ≡ (a1 + d) % 65521 = omega in
+  let right : ((b + e) % 65521 + ((a + d) % 65521 + byte)) % 65521 ≡ (b1 + (e + d)) % 65521 = omega in
+  let sums = adler_on a1 b1 rest in let step = suc-mul (length rest) d in
+  (λ i. adler_on (left i) (right i) rest) ∙ moved a1 b1 d (e + d) rest
+    ∙ ap (λ (it : ℕ). ((sums.0 + d) % 65521, it % 65521)) (let it : sums.1 + (e + d) + length rest * d ≡ sums.1 + e + suc (length rest) * d = omega only step in it)
+
+-- The length counts only up to its remainder.
+less-length : (k n d : ℕ) → (k + n % 65521 * d) % 65521 ≡ (k + n * d) % 65521
+less-length k n d =
+  let whole : n * d ≡ n % 65521 * d + 65521 * (n / 65521 * d) = split (n % 65521) (n / 65521) n d omega in omega only whole
+  where
+    split : (low high n d : ℕ) → n ≡ low + 65521 * high → n * d ≡ low * d + 65521 * (high * d)
+    split low high n d is = grind
+
+pub adler-adler32_combine-returns : needs.adler-adler32_combine-returns-goal {𝓁}
+adler-adler32_combine-returns known x y one two long =
+  let first = known.args.first in let second = known.args.second in let n = known.args.length in
+  let r = adler_on 1 0 x in let q = adler_on 1 0 y in
+  let (r0, r1) = adler-small 1 0 x omega omega in let (q0, q1) = adler-small 1 0 y omega omega in
+  let f0 : first % 65536 ≡ r.0 = omega only (one, r0) in let f1 : first / 65536 ≡ r.1 = omega only (one, r0) in
+  let s0 : second % 65536 ≡ q.0 = omega only (two, q0) in let s1 : second / 65536 ≡ q.1 = omega only (two, q0) in
+  let d = r.0 + 65520 in
+  let ahead : known.ahead.result ≡ d = known.ahead.is ∙ ap (λ it. it + 65520) f0 in
+  let a : known.a.result ≡ (q.0 + d) % 65521 = known.a.is ∙ (λ i. (ahead i + s0 i) % 65521) ∙ omega in
+  let b : known.b.result ≡ (q.1 + r.1 + length y * d) % 65521 =
+        known.b.is ∙ (λ i. (f1 i + s1 i + long i % 65521 * ahead i) % 65521) ∙ less-length (r.1 + q.1) (length y) d
+          ∙ ap (λ it. (it + length y * d) % 65521) (let it : r.1 + q.1 ≡ q.1 + r.1 = omega in it) in
+  let from : adler_on r.0 r.1 y ≡ adler_on ((1 + d) % 65521) ((0 + r.1) % 65521) y =
+        (λ i. adler_on ((let it : r.0 ≡ (1 + (r.0 + 65520)) % 65521 = omega only r0 in it) i) ((let it : r.1 ≡ (0 + r.1) % 65521 = omega only r1 in it) i) y) in
+  let sums = adler-joined 1 0 x y ∙ from ∙ moved 1 0 d r.1 y in
+  (λ i. b i * 65536 + a i) ∙ ap (λ (it : ℕ × ℕ). it.1 * 65536 + it.0) (sym sums)
+
 pub gzip-decode_within-returns-then-is_empty : needs.gzip-decode_within-returns-then-is_empty-goal {𝓁}
 gzip-decode_within-returns-then-is_empty known =
   let (_, (steps, short, same)) = known.loop-cursor.invariant in let limit = known.args.limit in let after = known.borrow-member-2.new in let rest = known.borrow-member.new.rest.now in

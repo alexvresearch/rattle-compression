@@ -1,7 +1,7 @@
 //! The checksum of zlib streams.
 
 ghost { from Prim.Native.Nat use ◌≤◌, ◌<◌ };
-ghost { from native.List use length };
+ghost { from native.List use length, length as length_of };
 ghost { from std.List use ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
@@ -52,4 +52,16 @@ pub fn adler32_update(previous: u32, bytes: &[u8]) -> u32
         rest = after;
     }
     b * 65536 + a
+}
+
+/// The checksum of two pieces of data in a row, from the checksum of each and the length of the second.
+pub fn adler32_combine(first: u32, second: u32, length: u64) -> u32
+    ensures {
+        (x y : _) → first ≡ specs.adler32 x → second ≡ specs.adler32 y → length ≡ length_of y → result ≡ specs.adler32 (x ++ y)
+    }
+{
+    let ahead = (first % 65536) as u64 + 65520;
+    let a = (ahead + (second % 65536) as u64) % 65521;
+    let b = ((first / 65536) as u64 + (second / 65536) as u64 + length % 65521 * ahead) % 65521;
+    b as u32 * 65536 + a as u32
 }

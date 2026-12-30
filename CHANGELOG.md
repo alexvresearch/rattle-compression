@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [`crc32_combine`, `crc32c_combine` and `adler32_combine`](API.md#checksums) give the checksum of two pieces
+  in a row from the checksum of each and the length of the second.
 - Brotli reads streams where a transform trims a dictionary word to nothing. They are valid and were refused.
 
 ## 0.2.0

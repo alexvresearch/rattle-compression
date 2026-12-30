@@ -14,7 +14,7 @@ The original tools and their format documents are the reference: zlib, `snappy`,
 | Zstandard | Reading and writing, levels 1 to 9 and 10 to 15, individual or concatenated frames including skippable records, reading and writing in pieces, dictionaries, checksums when reading and optional checksums when writing | Writing in pieces has no dictionary, explicit windows up to 512 MiB |
 | Errors | `checked` readers for every format above except framed Snappy, with budgets for output, window, header fields and frames | No Brotli |
 | Dictionaries | Made from samples, as plain content for every format that takes one | No Zstandard tables |
-| Checksums | CRC32, CRC32C, Adler-32, with incremental updates | |
+| Checksums | CRC32, CRC32C, Adler-32, with incremental updates and [combining](API.md#checksums) | |
 | Pages | Every format above except zlib and framed Snappy, per-page and total output limits, segmented input with a wire limit | |
 | Brotli | [Multi-block reads](compression_brotli/STREAM.md) with an output limit, windows 10–24, stored streams with incremental writes, [ASCII assets](compression_brotli/TEXT.md) and [byte runs](API.md#write-a-repeated-byte) | Whole-file input. Static references require the RFC dictionary. The text writer takes at most 65,536 bytes. |
 | Parquet | Version 2 pages, levels, PLAIN INT32, BYTE_ARRAY, INT64, dictionary indices, columns inside lists and checks of header numbers | No Thrift, other types or version 1 pages |

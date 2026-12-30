@@ -40,6 +40,10 @@ crc32c bytes = 4294967295 - crc_from 2197175160 4294967295 bytes
 unfoldable pub CrcTable : (poly : ℕ) → List ℕ → Type 0
 CrcTable poly table = (k byte entry : ℕ) → byte < 256 → get_elem? table (256 * k + byte) ≡ some entry → entry ≡ crc_bits poly (8 * suc k) byte
 
+-- What so many zero bits after each single bit of a number make of it.
+unfoldable pub CrcColumns : (poly count : ℕ) → List ℕ → Type 0
+CrcColumns poly count columns = (i entry : ℕ) → get_elem? columns i ≡ some entry → entry ≡ crc_bits poly count (2 ^ i)
+
 -- ---- Bits (RFC 1951, 3.1.1)
 
 -- The lowest bits of a number, from the lowest.
