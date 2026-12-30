@@ -1,0 +1,380 @@
+from RattleGenerated.Prelude use ThisTarget
+-- One frame after another.
+mod Files {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_checked.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.compression_checked.crate.proofs.Walking {𝓁} use blamed-same, held
+from Rattle.compression_checked.specs use Blamed, Finished, GzipRead, Headed, Lz4Read, Optional, Read, Stopped, Walked, all_of, endless, gzip_one, lz4_named, skips
+from Rattle.compression_checked.specs.Shorter use step-cut
+from Rattle.compression_checked.types use Fault, Limits
+from Rattle.compression_codecs.specs use after_header, gzip_within, member_step, members_from, on_some
+from Rattle.compression_codecs.specs.Cut use Cut, cut-in, member-cut
+from Rattle.compression_lz4.specs use frames_after, frames_within, lz4_step, member_in, prefix_within, skipped, taken, word_in
+from Rattle.compression_zstd.specs.Cut use Keep, content
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some
+from native.Bool use eqb, leb
+from native.List use drop, length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Any kind of frame
+
+abbrev pub Step : Type 0
+Step = List ℕ → (limit : ℕ) → Read
+
+abbrev pub Parts : Type 0
+Parts = List (List ℕ)
+
+pub all-on : (parts : Parts) (part : List ℕ) → all_of (parts ++ (part ∷ [])) ≡ all_of parts ++ part
+all-on [] part = append-nil part
+all-on (first ∷ parts) part = ap (λ it. first ++ it) (all-on parts part) ∙ sym (append_assoc first (all_of parts) part)
+
+pub count-on : (parts : Parts) (part : List ℕ) → length (parts ++ (part ∷ [])) ≡ length parts + 1
+count-on parts part = length-append parts (part ∷ [])
+
+less-both : (limit : ℕ) (first rest : List ℕ) → limit - length (first ++ rest) ≡ limit - length first - length rest
+less-both limit first rest = let one = length-append first rest in omega only one
+
+pub walked-on : (step : Step) (limit : ℕ) (parts : Parts) (input rest part after : List ℕ) → Walked step limit parts input rest → step rest (limit - length (all_of parts)) ≡ some (part, after) → Walked step limit (parts ++ (part ∷ [])) input after
+walked-on step limit [] input rest part after is next = (after, ap (λ text. step text limit) is ∙ ap (step rest) (let it : limit ≡ limit - 0 = omega in it) ∙ next, refl)
+walked-on step limit (first ∷ parts) input rest part after (mid, one, walk) next =
+  (mid, one, walked-on step (limit - length first) parts mid rest part after walk (ap (step rest) (sym (less-both limit first (all_of parts))) ∙ next))
+
+headed-on : (limit budget : ℕ) (parts : Parts) (input rest part after body : List ℕ) (left used : ℕ) → Walked gzip_one limit parts input rest → Headed limit budget parts input left → gzip_one rest (limit - length (all_of parts)) ≡ some (part, after)
+  → after_header rest ≡ some body → length rest ≡ length body + 10 + used → used ≤ left → Headed limit budget (parts ++ (part ∷ [])) input (left - used)
+headed-on limit budget [] input rest part after body left used is all next heads long less =
+  (after, body, used, ap (λ text. gzip_one text limit) is ∙ ap (gzip_one rest) (let it : limit ≡ limit - 0 = omega in it) ∙ next, ap after_header is ∙ heads, ap length is ∙ long, omega only (all, less), ap (λ n. n - used) all)
+headed-on limit budget (first ∷ parts) input rest part after body left used (mid, one, walk) (mid-too, front, spent, two, three, four, five, all) next heads long less =
+  let same : mid-too ≡ mid = (let it = sym two ∙ one in grind only it) in
+  (mid, front, spent, one, three, four, five, headed-on (limit - length first) (budget - spent) parts mid rest part after body left used walk (subst (λ text. Headed (limit - length first) (budget - spent) parts text left) same all)
+    (ap (gzip_one rest) (sym (less-both limit first (all_of parts))) ∙ next) heads long less)
+
+-- Bytes that stop the reader after some frames.
+pub stopped : (step : Step) (plain : Option (List ℕ)) (limits : Limits) (input : List ℕ) (parts : Parts) (rest : List ℕ) (fault : Fault) (left : ℕ)
+  → Walked step limits.output parts input rest → length parts ≤ limits.frames → plain ≡ none → left ≡ limits.output - length (all_of parts) → step rest left ≡ none
+  → ((it : List ℕ × List ℕ) → step rest endless ≡ some it → length it.0 ≤ left → step rest left ≡ some it) → Blamed (λ text. step text endless) fault left rest → Stopped step plain limits input fault
+stopped step plain limits input parts rest fault left walk few nothing left-is bad fits blamed = by fault (subst (λ left. Blamed (λ text. step text endless) fault left rest) left-is blamed)
+  where
+    most : ℕ
+    most = limits.output - length (all_of parts)
+    by : (fault : Fault) → Blamed (λ text. step text endless) fault most rest → Stopped step plain limits input fault
+    by (Fault.Dictionary _) blamed = absurd blamed
+    by Fault.Incomplete blamed = (parts, rest, walk, (few, nothing, blamed, λ count is. absurd (grind only is)))
+    by Fault.Damaged blamed = (parts, rest, walk, (few, nothing, blamed, λ count is. absurd (grind only is)))
+    by Fault.Output blamed = (parts, rest, walk, (few, nothing, blamed, λ count is. absurd (grind only is)))
+    by (Fault.Trailing _) (it, whole, _, small) = absurd (let one = sym bad ∙ fits it whole (omega only (small, left-is)) in grind only one)
+    by Fault.Window blamed = absurd blamed
+    by Fault.Header blamed = absurd blamed
+    by Fault.Frames blamed = absurd blamed
+    by (Fault.Size _) blamed = absurd blamed
+
+pub nothing-left : (text : List ℕ) → eqb (length text) 0 ≡ true → text ≡ []
+nothing-left [] _ = refl
+nothing-left (_ ∷ _) is = absurd (grind only is)
+
+pub something-left : {text : List ℕ} {empty : Bool} → empty ≡ eqb (length text) 0 → empty ≡ false → 0 < length text
+something-left is not = let one = sym is ∙ not in grind only one
+
+-- ---- GZIP
+
+gzip-same : (left : ℕ) (out text : List ℕ) → member_step (length out + left) out text ≡ Cut out left (member_step left [] text)
+gzip-same left out text = member-cut out left left text omega
+
+gzip-fits : (left : ℕ) (text : List ℕ) → left ≤ endless → (it : List ℕ × List ℕ) → gzip_one text endless ≡ some it → length it.0 ≤ left → gzip_one text left ≡ some it
+gzip-fits left text less it is fits = ap (λ n. member_step n [] text) (let it : left ≡ 0 + left = omega in it) ∙ member-cut [] left endless text less ∙ ap (Cut [] left) is ∙ cut-in [] left it.0 it.1 fits
+
+abbrev Gzip-now : (limits : Limits) (input rest out : List ℕ) (frames header : ℕ) → Type 0
+Gzip-now limits input rest out frames header = (parts : Parts) × Walked gzip_one limits.output parts input rest × (out ≡ all_of parts) × (length parts ≡ frames) × (frames ≤ limits.frames) × (length out ≤ limits.output)
+  × Headed limits.output limits.header parts input header × ((steps : ℕ) × (length rest ≤ steps) × (gzip_within limits.output input ≡ members_from steps limits.output out rest))
+
+pub total : (a b limit : ℕ) → a ≤ limit → b ≡ limit - a → limit ≡ a + b
+total a b limit less is = omega only (less, is)
+
+gzip-bad : (limits : Limits) (input rest out : List ℕ) (frames header left : ℕ) (fault : Fault) → limits.output ≤ endless → Gzip-now limits input rest out frames header → left ≡ limits.output - length out → gzip_one rest left ≡ none
+  → Blamed (λ text. gzip_one text endless) fault left rest → GzipRead limits input (Err fault)
+gzip-bad limits input rest out frames header left fault small (parts, walk, out-is, count, few, room, _, (steps, _, plain)) left-is bad blamed = by fault it blamed
+  where
+    nothing : (steps : ℕ) → members_from steps limits.output out rest ≡ none
+    nothing zero = refl
+    nothing (suc steps) = ap (λ it. on_some it (λ it. cond (eqb (length it.1) 0) (some it.0) (members_from steps limits.output it.0 it.1)))
+      (ap (λ limit. member_step limit out rest) (total (length out) left limits.output room left-is) ∙ gzip-same left out rest ∙ ap (Cut out left) bad)
+    it : Stopped gzip_one (gzip_within limits.output input) limits input fault
+    it = stopped gzip_one (gzip_within limits.output input) limits input parts rest fault left walk (omega only (count, few)) (plain ∙ nothing steps) (left-is ∙ ap (λ out. limits.output - length out) out-is) bad
+      (gzip-fits left rest (omega only (small, left-is))) blamed
+    by : (fault : Fault) → Stopped gzip_one (gzip_within limits.output input) limits input fault → Blamed (λ text. gzip_one text endless) fault left rest → GzipRead limits input (Err fault)
+    by Fault.Header _ blamed = absurd blamed
+    by (Fault.Dictionary _) it _ = it
+    by Fault.Incomplete it _ = it
+    by Fault.Damaged it _ = it
+    by Fault.Output it _ = it
+    by (Fault.Trailing _) it _ = it
+    by Fault.Window it _ = it
+    by Fault.Frames it _ = it
+    by (Fault.Size _) it _ = it
+
+-- One member further.
+gzip-next : (limits : Limits) (input rest out part after grown : List ℕ) (frames header left used : ℕ) → Gzip-now limits input rest out frames header → left ≡ limits.output - length out → gzip_one rest left ≡ some (part, after) → length part ≤ left
+  → length after < length rest → grown ≡ out ++ part → Optional rest header (some used) → suc frames ≤ limits.frames
+  → (parts : Parts) × Walked gzip_one limits.output parts input after × (grown ≡ all_of parts) × (length parts ≡ suc frames) × (length grown ≤ limits.output) × Headed limits.output limits.header parts input (header - used)
+    × ((steps : ℕ) × (length after ≤ steps) × (gzip_within limits.output input ≡ cond (eqb (length after) 0) (some grown) (members_from steps limits.output grown after)))
+gzip-next limits input rest out part after grown frames header left used (parts, walk, out-is, count, few, room, heads, (steps, enough, plain)) left-is good fits progress grown-is (cheap, costs) more =
+  let left-too : left ≡ limits.output - length (all_of parts) = left-is ∙ ap (λ out. limits.output - length out) out-is in
+  let good-too : gzip_one rest (limits.output - length (all_of parts)) ≡ some (part, after) = ap (gzip_one rest) (sym left-too) ∙ good in
+  let (body, head, _) = held (after_header rest) _ (part, after) good in
+  let (fewer, enough-too, goes) = by steps enough in
+  ( parts ++ (part ∷ []), walked-on gzip_one limits.output parts input rest part after walk good-too, grown-is ∙ ap (λ out. out ++ part) out-is ∙ sym (all-on parts part)
+  , (let one = count-on parts part in omega only (one, count)), (let one = ap length grown-is in let two = length-append out part in omega only (one, two, fits, left-is, room))
+  , headed-on limits.output limits.header parts input rest part after body header used walk heads good-too head (costs body head) cheap
+  , (fewer, enough-too, plain ∙ goes) )
+  where
+    by : (steps : ℕ) → length rest ≤ steps → (fewer : ℕ) × (length after ≤ fewer) × (members_from steps limits.output out rest ≡ cond (eqb (length after) 0) (some grown) (members_from fewer limits.output grown after))
+    by zero none-left = absurd (omega only (none-left, progress))
+    by (suc steps) enough = (steps, omega only (enough, progress), ap (λ it. on_some it (λ it. cond (eqb (length it.1) 0) (some it.0) (members_from steps limits.output it.0 it.1)))
+      (ap (λ limit. member_step limit out rest) (total (length out) left limits.output room left-is) ∙ gzip-same left out rest ∙ ap (Cut out left) good ∙ cut-in out left part after fits ∙ ap (λ out. some (out, after)) (sym grown-is)))
+
+pub frames-gzip-loop-frames-init : needs.frames-gzip-loop-frames-init-goal {𝓁}
+frames-gzip-loop-frames-init known = ([], refl, known.new-out.ensures.value, refl, omega, (let one = ap length known.new-out.ensures.value in omega only one), refl, (length known.args.input.now, omega, ap (λ out. members_from (length known.args.input.now) known.args.limits.now.output out known.args.input.now) (sym known.new-out.ensures.value)))
+
+pub frames-gzip-returns-then-not-is_empty : needs.frames-gzip-returns-then-not-is_empty-goal {𝓁}
+frames-gzip-returns-then-not-is_empty known =
+  let (parts, walk, _, count, few, _, _, _) = known.loop-frames.invariant in
+  (parts, known.loop-frames.rest.now, walk, ((let one = known.if-frames-frames.is in omega only (one, count, few)), something-left {text = known.loop-frames.rest.now} known.is_empty.ensures.value known.if-not-is_empty.is))
+
+pub frames-gzip-returns-else-optional : needs.frames-gzip-returns-else-optional-goal {𝓁}
+frames-gzip-returns-else-optional known =
+  let (parts, walk, _, _, _, _, heads, _) = known.loop-frames.invariant in
+  (parts, known.loop-frames.rest.now, known.loop-frames.header, walk, heads, subst (Optional known.loop-frames.rest.now known.loop-frames.header) known.in-None.is known.optional-size.ensures.value)
+
+pub frames-gzip-overflow_sub-left : needs.frames-gzip-overflow_sub-left-goal {𝓁}
+frames-gzip-overflow_sub-left known = let (_, _, _, _, _, room, _, _) = known.loop-frames.invariant in let one = known.len.ensures.value in omega only (one, room)
+
+pub frames-gzip-returns-else-decode_member : needs.frames-gzip-returns-else-decode_member-goal {𝓁}
+frames-gzip-returns-else-decode_member known =
+  let exact = known.decode_member-bytes.ensures.exact in let rest = known.loop-frames.rest.now in let left = known.left.result in
+  let bad : gzip_one rest left ≡ none = sym exact ∙ ap (λ it. elim it [ Some it ↦ Some (it.0, it.1.now) | None ↦ None ]) known.in-None-decode_member.is in
+  gzip-bad known.args.limits.now known.args.input.now rest known.loop-frames.out known.loop-frames.frames known.loop-frames.header left known.blame.result (let one = known.ranges.limits-output in let two = known.wide_words.address_space in omega only (one, two))
+    known.loop-frames.invariant (known.left.is ∙ ap (λ n. known.args.limits.now.output - n) known.len.ensures.value) bad
+    (blamed-same _ (λ text. gzip_one text endless) known.blame.result left rest known.ranges-loop-frames.rest-items (λ text fine. known.new.ensures.value text fine) known.blame.ensures.value)
+
+pub frames-gzip-overflow_sub-header : needs.frames-gzip-overflow_sub-header-goal {𝓁}
+frames-gzip-overflow_sub-header known = let read = subst (Optional known.loop-frames.rest.now known.loop-frames.header) known.in-Some.is known.optional-size.ensures.value in read.0
+
+-- With input left there is room for another frame.
+room-for : (frames limit : ℕ) {rest : List ℕ} (after : List ℕ) → length after < length rest → (frames < limit) ⊎ (limit ≤ frames) × (eqb (length rest) 0 ≡ true) → suc frames ≤ limit
+room-for frames limit after progress (inl less) = omega only less
+room-for frames limit {rest = []} after progress (inr _) = absurd (omega only progress)
+room-for frames limit {rest = _ ∷ _} after progress (inr (_, is)) = absurd (grind only is)
+
+pub frames-gzip-overflow_add-frames : needs.frames-gzip-overflow_add-frames-goal {𝓁}
+frames-gzip-overflow_add-frames known =
+  let progress = known.decode_member-bytes.ensures.progress known.in-Some-decode_member.field-0 known.in-Some-decode_member.is in let limit = known.ranges.limits-frames in
+  let room = room-for known.loop-frames.frames known.args.limits.now.frames {rest = known.loop-frames.rest.now} known.in-Some-decode_member.field-0.1.now progress (elim known.not-then-frames-frames.branch [ inl way ↦ inl way.if-frames-frames.is | inr way ↦ inr (way.if-frames-frames.is, sym way.is_empty.ensures.value ∙ way.if-not-is_empty.is) ]) in omega only (room, limit)
+
+pub frames-gzip-returns-then-is_empty : needs.frames-gzip-returns-then-is_empty-goal {𝓁}
+frames-gzip-returns-then-is_empty known =
+  let limits = known.args.limits.now in let input = known.args.input.now in let rest = known.loop-frames.rest.now in let out = known.loop-frames.out in let part = known.in-Some-decode_member.field-0.0 in let after = known.in-Some-decode_member.field-0.1.now in let left = known.left.result in let grown = known.borrow-extend_from_slice.new in
+  let is = known.in-Some-decode_member.is in
+  let good : gzip_one rest left ≡ some (part, after) = sym known.decode_member-bytes.ensures.exact ∙ ap (λ it. elim it [ Some it ↦ Some (it.0, it.1.now) | None ↦ None ]) is in
+  let progress : length after < length rest = known.decode_member-bytes.ensures.progress known.in-Some-decode_member.field-0 is in
+  let part-is : known.deref.result.now ≡ part = grind (auto, known.deref.ensures.value) in
+  let grown-is : grown ≡ out ++ part = grind only (with_exact_clones, known.extend_from_slice.ensures.value, part-is) in
+  let room = room-for known.loop-frames.frames limits.frames {rest = rest} after progress (elim known.not-then-frames-frames.branch [ inl way ↦ inl way.if-frames-frames.is | inr way ↦ inr (way.if-frames-frames.is, sym way.is_empty.ensures.value ∙ way.if-not-is_empty.is) ]) in
+  let (parts, walk, out-is, count, small, heads, (steps, enough, plain)) = gzip-next limits input rest out part after grown known.loop-frames.frames known.loop-frames.header left known.in-Some.field-0 known.loop-frames.invariant
+    (known.left.is ∙ ap (λ n. limits.output - n) known.len.ensures.value) good (known.decode_member-bytes.ensures.room known.in-Some-decode_member.field-0 is) progress grown-is
+    (subst (Optional rest known.loop-frames.header) known.in-Some.is known.optional-size.ensures.value) room in
+  let done : after ≡ [] = nothing-left after (sym known.is_empty-2.ensures.value ∙ known.if-is_empty.is) in
+  let walked = subst (Walked gzip_one limits.output parts input) done walk in
+  ( (parts, walked, out-is, omega only (count, room), small, plain ∙ ap (λ after. cond (eqb (length after) 0) (some grown) (members_from steps limits.output grown after)) done)
+  , (parts, known.loop-frames.header - known.in-Some.field-0, walked, heads) )
+
+pub frames-gzip-loop-frames-preserved : needs.frames-gzip-loop-frames-preserved-goal {𝓁}
+frames-gzip-loop-frames-preserved known =
+  let limits = known.args.limits.now in let input = known.args.input.now in let rest = known.loop-frames.rest.now in let out = known.loop-frames.out in let part = known.in-Some-decode_member.field-0.0 in let after = known.in-Some-decode_member.field-0.1.now in let left = known.left.result in let grown = known.borrow-extend_from_slice.new in
+  let is = known.in-Some-decode_member.is in
+  let good : gzip_one rest left ≡ some (part, after) = sym known.decode_member-bytes.ensures.exact ∙ ap (λ it. elim it [ Some it ↦ Some (it.0, it.1.now) | None ↦ None ]) is in
+  let progress : length after < length rest = known.decode_member-bytes.ensures.progress known.in-Some-decode_member.field-0 is in
+  let part-is : known.deref.result.now ≡ part = grind (auto, known.deref.ensures.value) in
+  let grown-is : grown ≡ out ++ part = grind only (with_exact_clones, known.extend_from_slice.ensures.value, part-is) in
+  let room = room-for known.loop-frames.frames limits.frames {rest = rest} after progress (elim known.not-then-frames-frames.branch [ inl way ↦ inl way.if-frames-frames.is | inr way ↦ inr (way.if-frames-frames.is, sym way.is_empty.ensures.value ∙ way.if-not-is_empty.is) ]) in
+  let (parts, walk, out-is, count, small, heads, (steps, enough, plain)) = gzip-next limits input rest out part after grown known.loop-frames.frames known.loop-frames.header left known.in-Some.field-0 known.loop-frames.invariant
+    (known.left.is ∙ ap (λ n. limits.output - n) known.len.ensures.value) good (known.decode_member-bytes.ensures.room known.in-Some-decode_member.field-0 is) progress grown-is
+    (subst (Optional rest known.loop-frames.header) known.in-Some.is known.optional-size.ensures.value) room in
+  let more : eqb (length after) 0 ≡ false = sym known.is_empty-2.ensures.value ∙ known.if-is_empty.is in
+  subst (λ header. Gzip-now limits input after grown known.frames.result header) (sym known.header.is) (subst (λ frames. Gzip-now limits input after grown frames (known.loop-frames.header - known.in-Some.field-0)) (let one = known.frames.is in omega only one)
+    (parts, walk, out-is, count, room, small, heads, (steps, enough, plain ∙ ap (λ last. cond last (some grown) (members_from steps limits.output grown after)) more)))
+
+pub frames-gzip-loop-frames-smaller : needs.frames-gzip-loop-frames-smaller-goal {𝓁}
+frames-gzip-loop-frames-smaller known =
+  known.decode_member-bytes.ensures.progress known.in-Some-decode_member.field-0 known.in-Some-decode_member.is
+
+-- ---- LZ4
+
+keep-some : (most : ℕ) (it : List ℕ × List ℕ) → content it ≤ most → Keep content (λ it. it) most (some it) ≡ some it
+keep-some most it fits = ap (λ fits. cond fits (some it) none) (let one : leb (content it) most ≡ true = grind only fits in one)
+
+lz4-fits : (left : ℕ) (text : List ℕ) → left ≤ endless → (it : List ℕ × List ℕ) → lz4_step text endless ≡ some it → length it.0 ≤ left → lz4_step text left ≡ some it
+lz4-fits left text less it is fits = step-cut left endless text less ∙ ap (Keep content (λ it. it) left) is ∙ keep-some left it fits
+
+-- The loop reads the same frame as the plain reader, and what it holds.
+abbrev Next : (skip found : Bool) (out : List ℕ) → Option (List ℕ × List ℕ) → Option (Bool × List ℕ × List ℕ)
+Next skip found out it = on_some it (λ it. some (cond found true (cond skip false true), out ++ it.0, it.1))
+
+skips-is : (text : List ℕ) (magic : ℕ × List ℕ) → word_in text ≡ some magic → skips text ≡ eqb (magic.0 / 16) 25481893
+skips-is text magic is = grind (auto, is)
+
+lz4-same : (limit : ℕ) (found : Bool) (out text : List ℕ) → member_in limit found out text ≡ Next (skips text) found out (lz4_step text (limit - length out))
+lz4-same limit found out text = by (word_in text) refl
+  where
+    Data : Option (Bool × List ℕ × List ℕ)
+    Data = on_some (prefix_within (limit - length out) text) (λ it. some (true, out ++ it.0, it.1))
+    Skip : ℕ × List ℕ → Option (Bool × List ℕ × List ℕ)
+    Skip magic = on_some (word_in magic.1) (λ n. on_some (taken n.0 n.1) (λ it. some (found, out, it.1)))
+    Skipped : ℕ × List ℕ → Read
+    Skipped magic = on_some (word_in magic.1) (λ n. skipped n.0 n.1)
+    Old : ℕ × List ℕ → Read
+    Old magic = cond (eqb (magic.0 / 16) 25481893) (Skipped magic) (prefix_within (limit - length out) text)
+    plain-data : (it : Read) → on_some it (λ it. some (true, out ++ it.0, it.1)) ≡ Next false found out it
+    plain-data none = refl
+    plain-data (some it) = ap (λ found. some (found, out ++ it.0, it.1)) (either found)
+      where
+        either : (found : Bool) → true ≡ cond found true true
+        either true = refl
+        either false = refl
+    over : (magic : ℕ × List ℕ) → Skip magic ≡ Next true found out (Skipped magic)
+    over magic = one (word_in magic.1)
+      where
+        same : (found : Bool) → found ≡ cond found true false
+        same true = refl
+        same false = refl
+        two : (it : Option (List ℕ × List ℕ)) → on_some it (λ it. some (found, out, it.1)) ≡ Next true found out (on_some it (λ it. some ([], it.1)))
+        two none = refl
+        two (some it) = λ i. some (same found i, sym (append-nil out) i, it.1)
+        one : (n : Option (ℕ × List ℕ)) → on_some n (λ n. on_some (taken n.0 n.1) (λ it. some (found, out, it.1))) ≡ Next true found out (on_some n (λ n. skipped n.0 n.1))
+        one none = refl
+        one (some n) = two (taken n.0 n.1)
+    kind : (magic : ℕ × List ℕ) (skip : Bool) → cond skip (Skip magic) Data ≡ Next skip found out (cond skip (Skipped magic) (prefix_within (limit - length out) text))
+    kind magic true = over magic
+    kind magic false = plain-data (prefix_within (limit - length out) text)
+    by : (it : Option (ℕ × List ℕ)) → word_in text ≡ it → on_some it (λ magic. cond (eqb (magic.0 / 16) 25481893) (Skip magic) Data) ≡ Next (skips text) found out (on_some it Old)
+    by none _ = refl
+    by (some magic) is = kind magic (eqb (magic.0 / 16) 25481893) ∙ ap (λ skip. Next skip found out (Old magic)) (sym (skips-is text magic is))
+
+abbrev Lz4-now : (limits : Limits) (input rest out : List ℕ) (found : Bool) (frames : ℕ) → Type 0
+Lz4-now limits input rest out found frames = (parts : Parts) × Walked lz4_step limits.output parts input rest × (out ≡ all_of parts) × (length parts ≡ frames) × (frames ≤ limits.frames) × (length out ≤ limits.output)
+  × ((steps : ℕ) × (length rest ≤ steps) × (frames_within limits.output input ≡ frames_after steps limits.output found out rest))
+
+lz4-none : (limit steps : ℕ) (found : Bool) (out text : List ℕ) → 0 < length text → lz4_step text (limit - length out) ≡ none → frames_after steps limit found out text ≡ none
+lz4-none limit steps found out [] some-on _ = absurd (omega only some-on)
+lz4-none limit zero found out (_ ∷ _) _ _ = refl
+lz4-none limit (suc steps) found out (first ∷ more) _ bad = ap (λ it. on_some it (λ it. frames_after steps limit it.0 it.1 it.2)) (lz4-same limit found out (first ∷ more) ∙ ap (Next (skips (first ∷ more)) found out) bad)
+
+lz4-bad : (limits : Limits) (input rest out : List ℕ) (found : Bool) (frames left : ℕ) (fault : Fault) → limits.output ≤ endless → Lz4-now limits input rest out found frames → 0 < length rest → left ≡ limits.output - length out → lz4_step rest left ≡ none
+  → Blamed (λ text. lz4_step text endless) fault left rest → Lz4Read limits input (Err fault)
+lz4-bad limits input rest out found frames left fault small (parts, walk, out-is, count, few, room, (steps, _, plain)) some-on left-is bad blamed = by fault it blamed
+  where
+    it : Stopped lz4_step (frames_within limits.output input) limits input fault
+    it = stopped lz4_step (frames_within limits.output input) limits input parts rest fault left walk (omega only (count, few)) (plain ∙ lz4-none limits.output steps found out rest some-on (ap (lz4_step rest) (sym left-is) ∙ bad))
+      (left-is ∙ ap (λ out. limits.output - length out) out-is) bad (lz4-fits left rest (omega only (small, left-is))) blamed
+    by : (fault : Fault) → Stopped lz4_step (frames_within limits.output input) limits input fault → Blamed (λ text. lz4_step text endless) fault left rest → Lz4Read limits input (Err fault)
+    by (Fault.Dictionary _) _ blamed = absurd blamed
+    by Fault.Header it _ = it
+    by Fault.Incomplete it _ = it
+    by Fault.Damaged it _ = it
+    by Fault.Output it _ = it
+    by (Fault.Trailing _) it _ = it
+    by Fault.Window it _ = it
+    by Fault.Frames it _ = it
+    by (Fault.Size _) it _ = it
+
+lz4-next : (limits : Limits) (input rest out part after grown : List ℕ) (found : Bool) (frames left : ℕ) → Lz4-now limits input rest out found frames → left ≡ limits.output - length out → lz4_step rest left ≡ some (part, after) → length part ≤ left
+  → length after < length rest → grown ≡ out ++ part → suc frames ≤ limits.frames → Lz4-now limits input after grown (cond found true (cond (skips rest) false true)) (suc frames)
+lz4-next limits input rest out part after grown found frames left (parts, walk, out-is, count, few, room, (steps, enough, plain)) left-is good fits progress grown-is more =
+  let left-too : left ≡ limits.output - length (all_of parts) = left-is ∙ ap (λ out. limits.output - length out) out-is in
+  let (fewer, enough-too, goes) = by steps rest enough progress good in
+  ( parts ++ (part ∷ []), walked-on lz4_step limits.output parts input rest part after walk (ap (lz4_step rest) (sym left-too) ∙ good), grown-is ∙ ap (λ out. out ++ part) out-is ∙ sym (all-on parts part)
+  , (let one = count-on parts part in omega only (one, count)), more, (let one = ap length grown-is in let two = length-append out part in omega only (one, two, fits, left-is, room))
+  , (fewer, enough-too, plain ∙ goes) )
+  where
+    by : (steps : ℕ) (rest : List ℕ) → length rest ≤ steps → length after < length rest → lz4_step rest left ≡ some (part, after)
+      → (fewer : ℕ) × (length after ≤ fewer) × (frames_after steps limits.output found out rest ≡ frames_after fewer limits.output (cond found true (cond (skips rest) false true)) grown after)
+    by _ [] _ less _ = absurd (omega only less)
+    by zero (_ ∷ _) enough _ _ = absurd (omega only enough)
+    by (suc steps) (first ∷ text) enough less good = (steps, omega only (enough, less), ap (λ it. on_some it (λ it. frames_after steps limits.output it.0 it.1 it.2))
+      (lz4-same limits.output found out (first ∷ text) ∙ ap (Next (skips (first ∷ text)) found out) (ap (lz4_step (first ∷ text)) (sym left-is) ∙ good) ∙ ap (λ out. some (cond found true (cond (skips (first ∷ text)) false true), out, after)) (sym grown-is)))
+
+pub frames-lz4-loop-rest-init : needs.frames-lz4-loop-rest-init-goal {𝓁}
+frames-lz4-loop-rest-init known =
+  ([], refl, known.new-out.ensures.value, refl, omega, (let one = ap length known.new-out.ensures.value in omega only one), (length known.args.input.now, omega, ap (λ out. frames_after (length known.args.input.now) known.args.limits.now.output false out known.args.input.now) (sym known.new-out.ensures.value)))
+
+pub frames-lz4-returns-then-frames-frames : needs.frames-lz4-returns-then-frames-frames-goal {𝓁}
+frames-lz4-returns-then-frames-frames known =
+  let (parts, walk, _, count, few, _, _) = known.loop-rest.invariant in
+  (parts, known.loop-rest.rest.now, walk, ((let one = known.if-frames-frames.is in omega only (one, count, few)), something-left {text = known.loop-rest.rest.now} known.is_empty.ensures.value known.loop-rest-test.is))
+
+pub frames-lz4-overflow_sub-left : needs.frames-lz4-overflow_sub-left-goal {𝓁}
+frames-lz4-overflow_sub-left known =
+  let (_, _, _, _, _, room, _) = known.loop-rest.invariant in let one = known.len.ensures.value in omega only (one, room)
+
+pub frames-lz4-returns-in-Some : needs.frames-lz4-returns-in-Some-goal {𝓁}
+frames-lz4-returns-in-Some known =
+  let rest = known.loop-rest.rest.now in let left = known.left.result in let some-on = something-left {text = rest} known.is_empty.ensures.value known.loop-rest-test.is in
+  let left-is : left ≡ known.args.limits.now.output - length known.loop-rest.out = known.left.is ∙ ap (λ n. known.args.limits.now.output - n) known.len.ensures.value in
+  let bad : lz4_step rest left ≡ none = sym known.decode_next-bytes.ensures.exact ∙ ap (λ it. elim it [ Some it ↦ Some (it.0, it.1.now) | None ↦ None ]) known.in-None.is in
+  let (parts, walk, _, _, _, _, (steps, _, plain)) = known.loop-rest.invariant in
+  (parts, rest, walk, plain ∙ lz4-none known.args.limits.now.output steps known.loop-rest.found known.loop-rest.out rest some-on (ap (lz4_step rest) (sym left-is) ∙ bad), sym known.named.ensures.value ∙ known.in-Some-named.is)
+
+pub frames-lz4-returns-else-decode_next : needs.frames-lz4-returns-else-decode_next-goal {𝓁}
+frames-lz4-returns-else-decode_next known =
+  let rest = known.loop-rest.rest.now in let left = known.left.result in let some-on = something-left {text = rest} known.is_empty.ensures.value known.loop-rest-test.is in
+  let left-is : left ≡ known.args.limits.now.output - length known.loop-rest.out = known.left.is ∙ ap (λ n. known.args.limits.now.output - n) known.len.ensures.value in
+  let bad : lz4_step rest left ≡ none = sym known.decode_next-bytes.ensures.exact ∙ ap (λ it. elim it [ Some it ↦ Some (it.0, it.1.now) | None ↦ None ]) known.in-None.is in
+  lz4-bad known.args.limits.now known.args.input.now rest known.loop-rest.out known.loop-rest.found known.loop-rest.frames left known.blame.result (let one = known.ranges.limits-output in let two = known.wide_words.address_space in omega only (one, two))
+    known.loop-rest.invariant some-on left-is bad
+    (blamed-same _ (λ text. lz4_step text endless) known.blame.result left rest known.ranges-loop-rest.rest-items (λ text _. known.new.ensures.value text) known.blame.ensures.value)
+
+pub frames-lz4-overflow_add-frames : needs.frames-lz4-overflow_add-frames-goal {𝓁}
+frames-lz4-overflow_add-frames known =
+  let one = known.if-frames-frames.is in let two = known.ranges.limits-frames in omega only (one, two)
+
+pub frames-lz4-loop-rest-preserved : needs.frames-lz4-loop-rest-preserved-goal {𝓁}
+frames-lz4-loop-rest-preserved known =
+  let limits = known.args.limits.now in let rest = known.loop-rest.rest.now in let out = known.loop-rest.out in let found = known.loop-rest.found in let part = known.in-Some.field-0.0 in let after = known.in-Some.field-0.1.now in let left = known.left.result in let grown = known.borrow-extend_from_slice.new in
+  let is = known.in-Some.is in
+  let good : lz4_step rest left ≡ some (part, after) = sym known.decode_next-bytes.ensures.exact ∙ ap (λ it. elim it [ Some it ↦ Some (it.0, it.1.now) | None ↦ None ]) is in
+  let part-is : known.deref.result.now ≡ part = grind (auto, known.deref.ensures.value) in
+  let grown-is : grown ≡ out ++ part = grind only (with_exact_clones, known.extend_from_slice.ensures.value, part-is) in
+  let found-is : cond found true (cond (skips rest) false true) ≡ known.after-if-found.value = elim known.after-if-found.branch [
+      inl way ↦ elim way.after-if-found-2.branch [
+          inl way' ↦ ap (λ found. cond found true (cond (skips rest) false true)) way'.if-found.is ∙ sym way.value-is
+        | inr way' ↦ (λ i. cond (way'.if-found.is i) true (cond ((sym way'.skips.ensures.value ∙ way'.if-not-skips.is) i) false true)) ∙ sym way.value-is
+        ]
+    | inr way ↦ (λ i. cond (way.if-found.is i) true (cond ((sym way.skips.ensures.value ∙ way.if-not-skips.is) i) false true)) ∙ sym way.value-is
+    ] in
+  subst (λ found. Lz4-now limits known.args.input.now after grown found known.frames.result) found-is (subst (Lz4-now limits known.args.input.now after grown (cond found true (cond (skips rest) false true))) (let one = known.frames.is in omega only one)
+    (lz4-next limits known.args.input.now rest out part after grown found known.loop-rest.frames left known.loop-rest.invariant (known.left.is ∙ ap (λ n. limits.output - n) known.len.ensures.value) good
+      (known.decode_next-bytes.ensures.room known.in-Some.field-0 is) (known.decode_next-bytes.ensures.shorter known.in-Some.field-0 is) grown-is known.if-frames-frames.is))
+
+pub frames-lz4-loop-rest-smaller : needs.frames-lz4-loop-rest-smaller-goal {𝓁}
+frames-lz4-loop-rest-smaller known =
+  known.decode_next-bytes.ensures.shorter known.in-Some.field-0 known.in-Some.is
+
+pub frames-lz4-returns : needs.frames-lz4-returns-goal {𝓁}
+frames-lz4-returns known =
+  let limits = known.args.limits.now in let input = known.args.input.now in let rest = known.loop-rest.rest.now in let out = known.loop-rest.out in
+  let (parts, walk, out-is, count, few, room, (steps, _, plain)) = known.loop-rest.invariant in
+  let done : rest ≡ [] = nothing-left rest (sym known.is_empty.ensures.value ∙ known.loop-rest-test.is) in
+  let ended : frames_within limits.output input ≡ cond known.loop-rest.found (some out) none = plain ∙ ap (frames_after steps limits.output known.loop-rest.found out) done ∙ at-end steps limits.output known.loop-rest.found out in
+  let walked = subst (Walked lz4_step limits.output parts input) done walk in
+  elim known.if-found-2.branch [
+      inl way ↦ subst (Lz4Read limits input) (sym way.value-is) (parts, walked, out-is, omega only (count, few), room, ended ∙ ap (λ found. cond found (some out) none) way.if-found-2.is)
+    | inr way ↦ subst (Lz4Read limits input) (sym way.value-is) (parts, [], walked, (omega only (count, few), ended ∙ ap (λ found. cond found (some out) none) way.if-found-2.is, refl, λ count is. absurd (grind only is)))
+    ]
+  where
+    at-end : (steps limit : ℕ) (found : Bool) (out : List ℕ) → frames_after steps limit found out [] ≡ cond found (some out) none
+    at-end zero limit found out = refl
+    at-end (suc _) limit found out = refl

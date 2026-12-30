@@ -1,0 +1,65 @@
+//! Reading with a budget for each resource, and an error that says what is
+//! wrong with the input.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+#![total]
+
+mod walk;
+mod frames;
+
+pub use frames::{gzip, lz4, zstd};
+pub use walk::{raw, snappy, zlib};
+
+/// Why there is no output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum Fault {
+    /// The input stops too early, with no fault found so far. More of it can
+    /// still turn out to be damaged.
+    Incomplete,
+    /// No bytes after this input could make it right, whatever the budget for
+    /// the output.
+    Damaged,
+    /// A complete stream, and then this many bytes that don't belong to it.
+    Trailing(usize),
+    /// The frame or stream names a dictionary with this identifier.
+    Dictionary(u32),
+    /// The output is larger than `Limits::output`.
+    Output,
+    /// Copies can reach further back than `Limits::window`, or than the 512 MiB
+    /// that the readers support.
+    Window,
+    /// The optional header fields are larger than `Limits::header`.
+    Header,
+    /// There are more frames than `Limits::frames`.
+    Frames,
+    /// The output has this size, which isn't the expected one.
+    Size(usize),
+}
+
+ghost { from std.Path use ◌≡◌ };
+
+/// How much reading can take. Every budget is in bytes, except for `frames`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub struct Limits {
+    /// The output of all frames together.
+    pub output: usize,
+    /// How far back a Zstandard frame can ask to reach. The other formats
+    /// have fixed windows of at most 64 KiB.
+    pub window: usize,
+    /// The extra fields, names, comments and header checksums of all GZIP
+    /// members together.
+    pub header: usize,
+    /// GZIP members, or LZ4 and Zstandard frames, with those to skip.
+    pub frames: usize,
+}
+
+impl Limits {
+    /// A budget for the output, and as much of the rest as the plain readers
+    /// take.
+    pub fn output(limit: usize) -> Limits
+        ensures { result ≡ record { output = limit; window = 536870912; header = specs.endless; frames = specs.endless } }
+    {
+        Limits { output: limit, window: 536870912, header: usize::MAX, frames: usize::MAX }
+    }
+}

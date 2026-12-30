@@ -1,0 +1,29 @@
+//! Say why an upload was refused, with a budget for all of its frames.
+use compression::checked::{self, Fault, Limits};
+use compression::zstd;
+
+fn answer(upload: &[u8], limits: &Limits) -> String {
+    match checked::zstd(upload, limits) {
+        Ok(bytes) => format!("{} bytes", bytes.len()),
+        Err(Fault::Incomplete) => String::from("the upload stopped, send the rest"),
+        Err(Fault::Damaged) => String::from("damaged, send it again"),
+        Err(Fault::Output) => String::from("more than we take"),
+        Err(Fault::Frames) => String::from("too many frames"),
+        Err(Fault::Window) => String::from("needs too much memory to read"),
+        Err(Fault::Dictionary(id)) => format!("needs dictionary {id}"),
+        Err(other) => format!("{other:?}"),
+    }
+}
+
+fn main() {
+    let limits = Limits { window: 8 << 20, frames: 4, ..Limits::output(100_000) };
+    let log = b"north,12\nsouth,97\n".repeat(1000);
+    let upload = zstd::encode_with_checksum(&log);
+    println!("whole     {}", answer(&upload, &limits));
+    println!("cut       {}", answer(&upload[..upload.len() - 3], &limits));
+    let mut changed = upload.clone();
+    changed[upload.len() - 1] ^= 1;
+    println!("changed   {}", answer(&changed, &limits));
+    println!("zeros     {}", answer(&zstd::encode(&vec![0; 1_000_000]), &limits));
+    println!("frames    {}", answer(&zstd::encode(b"").repeat(5), &limits));
+}

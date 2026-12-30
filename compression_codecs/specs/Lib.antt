@@ -9,6 +9,8 @@ pub mod Flow
 pub mod Sealed
 pub mod Pour
 pub mod Wrap
+pub mod Cut
+pub mod Shrinks
 
 pub from Rattle.compression_codecs.specs.Snappy use *
 unfoldable pub from Rattle.compression_codecs.specs.Snappy use Older

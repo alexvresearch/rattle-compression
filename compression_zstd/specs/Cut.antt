@@ -1,0 +1,945 @@
+-- A budget for the content only ever refuses, and what came before a frame
+-- doesn't matter to it.
+mod Cut where
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.compression_codecs.specs.Cut use copied-behind, copied-long
+from Rattle.compression_zstd.specs.Blocks use Coding, Past, Recent, Rest, Step, Three, Turn, block_in, block_with, byte_in, count_in, fresh, grown_by, literals_long, match_long, number_in, offsets_after, sequences_in, start_in, step_in, steps_from, taken, three_in, turn_after
+from Rattle.compression_zstd.specs.Checksum use xxh64_low
+from Rattle.compression_zstd.specs.Frames use Header, checked, chunk_in, chunk_with, chunks_in, frame_in, id_long, payload_in, size_in, size_long, window_in
+from Rattle.compression_zstd.specs.Lengths use copied, match_base, match_width
+from Rattle.compression_zstd.specs.Literals use Section, Tree, coded, coded_literals, literals_in, plain_header, plain_literals, section_out, size_width, stream_from, streams_from, symbols_from, tree_in
+from Rattle.compression_zstd.specs.Reading use back_end, back_field, field_at, on_some, peeked
+from Rattle.compression_zstd.specs.Tables use Table, symbol_at
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, length-append, replicate, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Results that fit
+
+abbrev pub Keep : {A B : Type 0} (size : A → ℕ) (put : A → B) (most : ℕ) → Option A → Option B
+Keep size put most it = on_some it (λ a. cond (leb (size a) most) (some (put a)) none)
+
+abbrev pub Least : {A : Type 0} (size : A → ℕ) (n : ℕ) → Option A → Type 0
+Least {A} size n it = (a : A) → it ≡ some a → n ≤ size a
+
+leb-yes : (a b : ℕ) → a ≤ b → leb a b ≡ true
+leb-yes a b less = grind only less
+
+leb-no : (a b : ℕ) → b < a → leb a b ≡ false
+leb-no a b more = grind only more
+
+ltb-yes : (a b : ℕ) → a < b → ltb a b ≡ true
+ltb-yes a b less = grind only less
+
+ltb-no : (a b : ℕ) → b ≤ a → ltb a b ≡ false
+ltb-no a b more = grind only more
+
+keep-in : {A B : Type 0} (size : A → ℕ) (put : A → B) (most : ℕ) (a : A) → size a ≤ most → some (put a) ≡ Keep size put most (some a)
+keep-in size put most a small = sym (ap (λ fits. cond fits (some (put a)) none) (leb-yes (size a) most small))
+
+keep-out : {A B : Type 0} (size : A → ℕ) (put : A → B) (most : ℕ) (it : Option A) → Least size (suc most) it → none ≡ Keep size put most it
+keep-out size put most none _ = refl
+keep-out size put most (some a) large = sym (ap (λ fits. cond fits (some (put a)) none) (leb-no (size a) most (let one = large a refl in omega only one)))
+
+keep-on : {A B C D : Type 0} (size : A → ℕ) (put : A → B) (size' : C → ℕ) (put' : C → D) (most : ℕ) (step : Option A) (new : B → Option D) (old : A → Option C)
+    → ((a : A) → step ≡ some a → size a ≤ most → new (put a) ≡ Keep size' put' most (old a))
+    → ((a : A) → step ≡ some a → Least size' (size a) (old a))
+    → on_some (Keep size put most step) new ≡ Keep size' put' most (on_some step old)
+keep-on size put size' put' most none new old _ _ = refl
+keep-on {A} size put size' put' most (some a) new old same more = by (leb (size a) most) refl
+  where
+    by : (fits : Bool) → leb (size a) most ≡ fits → on_some (cond fits (some (put a)) none) new ≡ Keep size' put' most (old a)
+    by true is = same a refl (grind only is)
+    by false is = keep-out size' put' most (old a) (λ c done. let one = more a refl c done in let two : most < size a = grind only is in omega only (one, two))
+
+keep-each : {A C D : Type 0} (size : C → ℕ) (put : C → D) (most : ℕ) (it : Option A) (new : A → Option D) (old : A → Option C)
+    → ((a : A) → it ≡ some a → new a ≡ Keep size put most (old a)) → on_some it new ≡ Keep size put most (on_some it old)
+keep-each size put most none new old _ = refl
+keep-each size put most (some a) new old same = same a refl
+
+least-each : {A C : Type 0} (size : C → ℕ) (n : ℕ) (it : Option A) (f : A → Option C) → ((a : A) → it ≡ some a → Least size n (f a)) → Least size n (on_some it f)
+least-each size n none f _ = λ last is. absurd (grind only is)
+least-each size n (some a) f more = more a refl
+
+least-this : {A : Type 0} (size : A → ℕ) (n : ℕ) (a : A) → n ≤ size a → Least size n (some a)
+least-this size n a more last is = let same : a ≡ last = grind only is in subst (λ it. n ≤ size it) same more
+
+least-not : {A : Type 0} (size : A → ℕ) (n : ℕ) (bad : Bool) (it : Option A) → Least size n it → Least size n (cond bad none it)
+least-not size n true it _ = λ last is. absurd (grind only is)
+least-not size n false it more = more
+
+least-if : {A : Type 0} (size : A → ℕ) (n : ℕ) (fine : Bool) (it : Option A) → Least size n it → Least size n (cond fine it none)
+least-if size n true it more = more
+least-if size n false it _ = λ last is. absurd (grind only is)
+
+held : {A B : Type 0} (it : Option A) (f : A → Option B) (b : B) → on_some it f ≡ some b → (a : A) × (it ≡ some a) × (f a ≡ some b)
+held none f b is = absurd (grind only is)
+held (some a) f b is = (a, refl, is)
+
+-- ---- Bytes
+
+take-long : (count : ℕ) (text : List ℕ) → count ≤ length text → length (take count text) ≡ count
+take-long zero text _ = refl
+take-long (suc count) [] less = absurd (omega only less)
+take-long (suc count) (_ ∷ text) less = ap suc (take-long count text (omega only less))
+
+drop-long : (count : ℕ) (text : List ℕ) → length (drop count text) ≡ length text - count
+drop-long zero text = omega
+drop-long (suc count) [] = omega
+drop-long (suc count) (_ ∷ text) = let one = drop-long count text in omega only one
+
+abbrev Parts : (count : ℕ) (text : List ℕ) → List ℕ × List ℕ → Type 0
+Parts count text it = (length it.0 ≡ count) × (count + length it.1 ≡ length text)
+
+taken-parts : (count : ℕ) (text : List ℕ) (it : List ℕ × List ℕ) → taken count text ≡ some it → Parts count text it
+taken-parts count text it is = by (ltb (length text) count) refl is
+  where
+    by : (short : Bool) → ltb (length text) count ≡ short → cond short none (some (take count text, drop count text)) ≡ some it → Parts count text it
+    by true _ is = absurd (grind only is)
+    by false far is =
+      let less : count ≤ length text = grind only far in
+      let one : take count text ≡ it.0 = grind only is in let two : drop count text ≡ it.1 = grind only is in
+      (sym (ap length one) ∙ take-long count text less, (let a = drop-long count text in let b = ap length two in omega only (a, b, less)))
+
+-- ---- One sequence
+
+abbrev Two : Type 0
+Two = List ℕ × List ℕ
+
+abbrev made : Two → ℕ
+made it = length it.1
+
+abbrev after : (before : List ℕ) → Two → Two
+after before it = (it.0, before ++ it.1)
+
+abbrev Put : (matched back : ℕ) (out : List ℕ) → Two → Option Two
+Put matched back out it = some (it.1, copied back matched (out ++ it.0))
+
+abbrev Bad : (start window limit : ℕ) → Step → (long : ℕ) → Bool
+Bad start window limit step long = eqb step.2.0 0 || (ltb (limit - long) (step.0 + step.1) || (ltb window step.2.0 || ltb (long - start + step.0) step.2.0))
+
+put-long : (matched back lits : ℕ) (out pending : List ℕ) (it : Two) → on_some (taken lits pending) (Put matched back out) ≡ some it → (length it.1 ≡ length out + lits + matched) × (lits + length it.0 ≡ length pending)
+put-long matched back lits out pending it is =
+  let (part, there, same) = held (taken lits pending) (Put matched back out) it is in
+  let (one, two) = taken-parts lits pending part there in
+  let a : copied back matched (out ++ part.0) ≡ it.1 = grind only same in let b : part.1 ≡ it.0 = grind only same in
+  let long = copied-long back matched (out ++ part.0) in let more = length-append out part.0 in let c = ap length a in let d = ap length b in
+  (omega only (one, long, more, c), omega only (two, d))
+
+grown-long : (start window limit : ℕ) (step : Step) (pending out : List ℕ) (it : Two) → grown_by start window limit step pending out ≡ some it
+  → (length it.1 ≡ length out + step.0 + step.1) × (step.0 + length it.0 ≡ length pending)
+grown-long start window limit step pending out it = by (Bad start window limit step (length out))
+  where
+    by : (bad : Bool) → cond bad none (on_some (taken step.0 pending) (Put step.1 step.2.0 out)) ≡ some it → (length it.1 ≡ length out + step.0 + step.1) × (step.0 + length it.0 ≡ length pending)
+    by true is = absurd (grind only is)
+    by false is = put-long step.1 step.2.0 step.0 out pending it is
+
+grown-cut : (before : List ℕ) (most big window : ℕ) (step : Step) (pending out : List ℕ) → length out ≤ most → most ≤ big
+  → grown_by (length before) window (length before + most) step pending (before ++ out) ≡ Keep made (after before) most (grown_by 0 window big step pending out)
+grown-cut before most big window step pending out here less = by (eqb back 0) (ltb (most - length out) (lits + matched)) refl (ltb window back) (ltb (length out + lits) back) refl
+  where
+    lits : ℕ
+    lits = step.0
+    matched : ℕ
+    matched = step.1
+    back : ℕ
+    back = step.2.0
+    long : length (before ++ out) ≡ length before + length out
+    long = length-append before out
+    New : Option Two
+    New = on_some (taken lits pending) (Put matched back (before ++ out))
+    Old : Option Two
+    Old = on_some (taken lits pending) (Put matched back out)
+    left : length before + most - length (before ++ out) ≡ most - length out
+    left = omega only long
+    here-long : length (before ++ out) - length before + lits ≡ length out + lits
+    here-long = omega only long
+    old-long : length out - 0 + lits ≡ length out + lits
+    old-long = omega
+    first : (a b c d : Bool) → ltb (most - length out) (lits + matched) ≡ b → ltb (length out + lits) back ≡ d
+      → cond (a || (ltb (length before + most - length (before ++ out)) (lits + matched) || (c || ltb (length (before ++ out) - length before + lits) back))) none New ≡ cond (a || (b || (c || d))) none New
+    first a b c d one two = (λ i. cond (a || ((ap (λ n. ltb n (lits + matched)) left ∙ one) i || (c || (ap (λ n. ltb n back) here-long ∙ two) i))) none New)
+    Last : (a c : Bool) → Option Two
+    Last a c = Keep made (after before) most (cond (a || (ltb (big - length out) (lits + matched) || (c || ltb (length out - 0 + lits) back))) none Old)
+    large : ltb (most - length out) (lits + matched) ≡ true → (bad : Bool) → none ≡ Keep made (after before) most (cond bad none Old)
+    large _ true = refl
+    large is false = keep-out made (after before) most Old (λ it there. let (one, _) = put-long matched back lits out pending it there in let two : most - length out < lits + matched = grind only is in omega only (one, two, here))
+    by : (a b : Bool) → ltb (most - length out) (lits + matched) ≡ b → (c d : Bool) → ltb (length out + lits) back ≡ d
+      → cond (a || (ltb (length before + most - length (before ++ out)) (lits + matched) || (c || ltb (length (before ++ out) - length before + lits) back))) none New ≡ Last a c
+    by true b one c d two = first true b c d one two
+    by false true one c d two = first false true c d one two ∙ large one (ltb (big - length out) (lits + matched) || (c || ltb (length out - 0 + lits) back))
+    by false false one c d two = first false false c d one two ∙ rest c d two
+        ∙ ap (λ bad. Keep made (after before) most (cond bad none Old)) (sym (λ i. fits i || (c || (ap (λ n. ltb n back) old-long ∙ two) i)))
+      where
+        room : lits + matched ≤ most - length out
+        room = grind only one
+        fits : ltb (big - length out) (lits + matched) ≡ false
+        fits = ltb-no (big - length out) (lits + matched) (omega only (room, less))
+        rest : (c d : Bool) → ltb (length out + lits) back ≡ d → cond (c || d) none New ≡ Keep made (after before) most (cond (c || d) none Old)
+        rest true _ _ = refl
+        rest false true _ = refl
+        rest false false two = keep-each made (after before) most (taken lits pending) (Put matched back (before ++ out)) (Put matched back out) (λ part there.
+          let (one, _) = taken-parts lits pending part there in
+          let more = length-append out part.0 in
+          let near : back ≤ length (out ++ part.0) = (let close : back ≤ length out + lits = grind only two in omega only (close, one, more)) in
+          ap (λ it. some (part.1, it)) (ap (copied back matched) (append_assoc before out part.0) ∙ copied-behind before back matched (out ++ part.0) near)
+            ∙ keep-in made (after before) most (part.1, copied back matched (out ++ part.0)) (let whole = copied-long back matched (out ++ part.0) in omega only (whole, more, one, room, here)))
+
+-- A copy has at least three bytes.
+match-three : (code : ℕ) (input : List ℕ) (end : ℕ) (it : ℕ × ℕ) → match_long code input end ≡ some it → 3 ≤ it.0
+match-three code input end it = by (ltb 52 code)
+  where
+    field : Option (ℕ × ℕ)
+    field = back_field input end (match_width code)
+    by : (bad : Bool) → cond bad none (on_some field (λ more. some (match_base code + 3 + more.0, more.1))) ≡ some it → 3 ≤ it.0
+    by true is = absurd (grind only is)
+    by false is = let (more, _, same) = held field (λ more. some (match_base code + 3 + more.0, more.1)) it is in let one : match_base code + 3 + more.0 ≡ it.0 = grind only same in omega only one
+
+-- ---- All sequences
+
+step-three : (coding : Coding) (turn : Turn) (recent : Recent) (input : List ℕ) (end : ℕ) (it : Step × ℕ) → step_in coding turn recent input end ≡ some it → 3 ≤ it.0.1
+step-three (ll, of, ml) (l, o, m) recent input end it is =
+  let (width, _, is) = held (symbol_at of o) After-offset it is in
+  let (extra, _, is) = held (back_field input end width) (After-extra width) it is in
+  let (code, _, is) = held (symbol_at ml m) (After-code width extra) it is in
+  let (matched, there, is) = held (match_long code input extra.1) (After-match width extra) it is in
+  let (lits, _, is) = held (symbol_at ll l) (After-literal width extra matched) it is in
+  let (literals, _, is) = held (literals_long lits input matched.1) (Last width extra matched) it is in
+  let (recent, _, same) = held (offsets_after recent (2 ^ width + extra.0) literals.0) (λ recent. some ((literals.0, matched.0, recent), literals.1)) it is in
+  let less = match-three code input extra.1 matched there in let one : matched.0 ≡ it.0.1 = grind only same in omega only (less, one)
+  where
+    Last : ℕ → ℕ × ℕ → ℕ × ℕ → ℕ × ℕ → Option (Step × ℕ)
+    Last width extra matched literals = on_some (offsets_after recent (2 ^ width + extra.0) literals.0) (λ recent. some ((literals.0, matched.0, recent), literals.1))
+    After-literal : ℕ → ℕ × ℕ → ℕ × ℕ → ℕ → Option (Step × ℕ)
+    After-literal width extra matched lits = on_some (literals_long lits input matched.1) (Last width extra matched)
+    After-match : ℕ → ℕ × ℕ → ℕ × ℕ → Option (Step × ℕ)
+    After-match width extra matched = on_some (symbol_at ll l) (After-literal width extra matched)
+    After-code : ℕ → ℕ × ℕ → ℕ → Option (Step × ℕ)
+    After-code width extra code = on_some (match_long code input extra.1) (After-match width extra)
+    After-extra : ℕ → ℕ × ℕ → Option (Step × ℕ)
+    After-extra width extra = on_some (symbol_at ml m) (After-code width extra)
+    After-offset : ℕ → Option (Step × ℕ)
+    After-offset width = on_some (back_field input end width) (After-extra width)
+
+abbrev last : Rest → ℕ
+last it = length it.3
+
+abbrev after-last : (before : List ℕ) → Rest → Rest
+after-last before it = (it.0, it.1, it.2, before ++ it.3)
+
+abbrev Turned : (count : ℕ) → Coding → Turn → List ℕ → Step × ℕ → Option (Turn × ℕ)
+Turned count coding turn input step = cond (eqb count 0) (some (turn, step.1)) (turn_after coding turn input step.1)
+
+steps-long : (count : ℕ) (coding : Coding) (input : List ℕ) (start window limit : ℕ) (turn : Turn) (recent : Recent) (end : ℕ) (pending out : List ℕ) (it : Rest)
+  → steps_from count coding input start window limit turn recent end pending out ≡ some it
+  → (length out ≤ length it.3) × (length out + length pending + 3 * count ≤ length it.3 + length it.2)
+steps-long zero coding input start window limit turn recent end pending out it is =
+  let one : out ≡ it.3 = grind only is in let two : pending ≡ it.2 = grind only is in let a = ap length one in let b = ap length two in (omega only a, omega only (a, b))
+steps-long (suc count) coding input start window limit turn recent end pending out it is =
+  let (step, a, is) = held (step_in coding turn recent input end) Grow it is in
+  let (grown, b, is) = held (grown_by start window limit step.0 pending out) (Go step) it is in
+  let (next, _, is) = held (Turned count coding turn input step) (Rest-of step grown) it is in
+  let three = step-three coding turn recent input end step a in
+  let (long, left) = grown-long start window limit step.0 pending out grown b in
+  let (more, all) = steps-long count coding input start window limit next.0 step.0.2 next.1 grown.0 grown.1 it is in
+  (omega only (long, more), omega only (three, long, left, all))
+  where
+    Rest-of : Step × ℕ → Two → Turn × ℕ → Option Rest
+    Rest-of step grown next = steps_from count coding input start window limit next.0 step.0.2 next.1 grown.0 grown.1
+    Go : Step × ℕ → Two → Option Rest
+    Go step grown = on_some (Turned count coding turn input step) (Rest-of step grown)
+    Grow : Step × ℕ → Option Rest
+    Grow step = on_some (grown_by start window limit step.0 pending out) (Go step)
+
+steps-cut : (before : List ℕ) (most big window count : ℕ) (coding : Coding) (input : List ℕ) (turn : Turn) (recent : Recent) (end : ℕ) (pending out : List ℕ) → length out ≤ most → most ≤ big
+  → steps_from count coding input (length before) window (length before + most) turn recent end pending (before ++ out)
+    ≡ Keep last (after-last before) most (steps_from count coding input 0 window big turn recent end pending out)
+steps-cut before most big window zero coding input turn recent end pending out here less = keep-in last (after-last before) most (recent, end, pending, out) here
+steps-cut before most big window (suc count) coding input turn recent end pending out here less =
+  keep-each last (after-last before) most (step_in coding turn recent input end) New Old (λ step _.
+    ap (λ it. on_some it (NewGo step)) (grown-cut before most big window step.0 pending out here less)
+      ∙ keep-on made (after before) last (after-last before) most (grown_by 0 window big step.0 pending out) (NewGo step) (Go step)
+          (λ grown _ fits. keep-each last (after-last before) most (Turned count coding turn input step) (NewRest step (after before grown)) (Rest-of step grown)
+            (λ next _. steps-cut before most big window count coding input next.0 step.0.2 next.1 grown.0 grown.1 fits less))
+          (λ grown _. least-each last (made grown) (Turned count coding turn input step) (Rest-of step grown)
+            (λ next _ it is. (steps-long count coding input 0 window big next.0 step.0.2 next.1 grown.0 grown.1 it is).0)))
+  where
+    Rest-of : Step × ℕ → Two → Turn × ℕ → Option Rest
+    Rest-of step grown next = steps_from count coding input 0 window big next.0 step.0.2 next.1 grown.0 grown.1
+    Go : Step × ℕ → Two → Option Rest
+    Go step grown = on_some (Turned count coding turn input step) (Rest-of step grown)
+    Old : Step × ℕ → Option Rest
+    Old step = on_some (grown_by 0 window big step.0 pending out) (Go step)
+    NewRest : Step × ℕ → Two → Turn × ℕ → Option Rest
+    NewRest step grown next = steps_from count coding input (length before) window (length before + most) next.0 step.0.2 next.1 grown.0 grown.1
+    NewGo : Step × ℕ → Two → Option Rest
+    NewGo step grown = on_some (Turned count coding turn input step) (NewRest step grown)
+    New : Step × ℕ → Option Rest
+    New step = on_some (grown_by (length before) window (length before + most) step.0 pending (before ++ out)) (NewGo step)
+
+-- ---- The end of a block
+
+abbrev Sequenced : Type 0
+Sequenced = Recent × List ℕ
+
+abbrev whole : Sequenced → ℕ
+whole it = length it.1
+
+abbrev after-whole : (before : List ℕ) → Sequenced → Sequenced
+after-whole before it = (it.0, before ++ it.1)
+
+abbrev Closed : (limit : ℕ) → Rest → Option Sequenced
+Closed limit it = cond (eqb it.1 0) (cond (ltb (limit - length it.3) (length it.2)) none (some (it.0, it.3 ++ it.2))) none
+
+closed-long : (limit : ℕ) (it : Rest) (end : Sequenced) → Closed limit it ≡ some end → length end.1 ≡ length it.3 + length it.2
+closed-long limit it end = by (eqb it.1 0) (ltb (limit - length it.3) (length it.2))
+  where
+    by : (a b : Bool) → cond a (cond b none (some (it.0, it.3 ++ it.2))) none ≡ some end → length end.1 ≡ length it.3 + length it.2
+    by true true is = absurd (grind only is)
+    by true false is = let one : it.3 ++ it.2 ≡ end.1 = grind only is in sym (ap length one) ∙ length-append it.3 it.2
+    by false _ is = absurd (grind only is)
+
+closed-cut : (before : List ℕ) (most big : ℕ) (it : Rest) → length it.3 ≤ most → most ≤ big → Closed (length before + most) (after-last before it) ≡ Keep whole (after-whole before) most (Closed big it)
+closed-cut before most big it here less = by (eqb it.1 0) (ltb (most - length it.3) (length it.2)) refl
+  where
+    long : length (before ++ it.3) ≡ length before + length it.3
+    long = length-append before it.3
+    all : length (it.3 ++ it.2) ≡ length it.3 + length it.2
+    all = length-append it.3 it.2
+    left : length before + most - length (before ++ it.3) ≡ most - length it.3
+    left = omega only long
+    End : Option Sequenced
+    End = some (it.0, (before ++ it.3) ++ it.2)
+    over : most < length (it.3 ++ it.2) → (bad : Bool) → none ≡ Keep whole (after-whole before) most (cond bad none (some (it.0, it.3 ++ it.2)))
+    over _ true = refl
+    over large false = keep-out whole (after-whole before) most (some (it.0, it.3 ++ it.2)) (least-this whole (suc most) (it.0, it.3 ++ it.2) (omega only large))
+    by : (a b : Bool) → ltb (most - length it.3) (length it.2) ≡ b
+      → cond a (cond (ltb (length before + most - length (before ++ it.3)) (length it.2)) none End) none ≡ Keep whole (after-whole before) most (cond a (cond (ltb (big - length it.3) (length it.2)) none (some (it.0, it.3 ++ it.2))) none)
+    by false _ _ = refl
+    by true true is = ap (λ bad. cond bad none End) (ap (λ n. ltb n (length it.2)) left ∙ is) ∙ over (let one : most - length it.3 < length it.2 = grind only is in omega only (one, all, here)) (ltb (big - length it.3) (length it.2))
+    by true false is =
+      let one : length it.2 ≤ most - length it.3 = grind only is in
+      ap (λ bad. cond bad none End) (ap (λ n. ltb n (length it.2)) left ∙ is)
+        ∙ ap (λ out. some (it.0, out)) (append_assoc before it.3 it.2)
+        ∙ keep-in whole (after-whole before) most (it.0, it.3 ++ it.2) (omega only (one, all, here))
+        ∙ ap (λ bad. Keep whole (after-whole before) most (cond bad none (some (it.0, it.3 ++ it.2)))) (sym (ltb-no (big - length it.3) (length it.2) (omega only (one, less))))
+
+sequences-long : (three : Three) (count : ℕ) (input : List ℕ) (start window limit : ℕ) (recent : Recent) (literals out : List ℕ) (it : Sequenced)
+  → sequences_in three count input start window limit recent literals out ≡ some it → length out + length literals + 3 * count ≤ length it.1
+sequences-long (ll, of, ml) count input start window limit recent literals out it is =
+  let (end, _, is) = held (back_end input) (λ end. on_some (start_in (ll, of, ml) input end) Go) it is in
+  let (first, _, is) = held (start_in (ll, of, ml) input end) Go it is in
+  let (rest, one, is) = held (steps_from count (ll.1, of.1, ml.1) input start window limit first.0 recent first.1 literals out) (Closed limit) it is in
+  let two = (steps-long count (ll.1, of.1, ml.1) input start window limit first.0 recent first.1 literals out rest one).1 in
+  let three = closed-long limit rest it is in omega only (two, three)
+  where
+    Go : Turn × ℕ → Option Sequenced
+    Go first = on_some (steps_from count (ll.1, of.1, ml.1) input start window limit first.0 recent first.1 literals out) (Closed limit)
+
+sequences-cut : (before : List ℕ) (most big window : ℕ) (three : Three) (count : ℕ) (input : List ℕ) (recent : Recent) (literals out : List ℕ) → length out ≤ most → most ≤ big
+  → sequences_in three count input (length before) window (length before + most) recent literals (before ++ out) ≡ Keep whole (after-whole before) most (sequences_in three count input 0 window big recent literals out)
+sequences-cut before most big window (ll, of, ml) count input recent literals out here less =
+  keep-each whole (after-whole before) most (back_end input) (λ end. on_some (start_in (ll, of, ml) input end) New) (λ end. on_some (start_in (ll, of, ml) input end) Old) (λ end _.
+    keep-each whole (after-whole before) most (start_in (ll, of, ml) input end) New Old (λ first _.
+      ap (λ it. on_some it (Closed (length before + most))) (steps-cut before most big window count (ll.1, of.1, ml.1) input first.0 recent first.1 literals out here less)
+        ∙ keep-on last (after-last before) whole (after-whole before) most (steps_from count (ll.1, of.1, ml.1) input 0 window big first.0 recent first.1 literals out) (Closed (length before + most)) (Closed big)
+            (λ rest _ fits. closed-cut before most big rest fits less) (λ rest _ end is. let one = closed-long big rest end is in omega only one)))
+  where
+    New : Turn × ℕ → Option Sequenced
+    New first = on_some (steps_from count (ll.1, of.1, ml.1) input (length before) window (length before + most) first.0 recent first.1 literals (before ++ out)) (Closed (length before + most))
+    Old : Turn × ℕ → Option Sequenced
+    Old first = on_some (steps_from count (ll.1, of.1, ml.1) input 0 window big first.0 recent first.1 literals out) (Closed big)
+
+-- ---- Literals
+
+symbols-long : (count : ℕ) (tree : Tree) (input : List ℕ) (end : ℕ) (out it : List ℕ) → symbols_from count tree input end out ≡ some it → length it ≡ length out + count
+symbols-long zero tree input end out it is = by (eqb end 0) is
+  where
+    by : (fine : Bool) → cond fine (some out) none ≡ some it → length it ≡ length out + 0
+    by true is = let same : out ≡ it = grind only is in let one = ap length same in omega only one
+    by false is = absurd (grind only is)
+symbols-long (suc count) tree input end out it is =
+  let (place, _, is) = held (peeked input end tree.0) (λ place. on_some (get_elem? tree.1 place) Next) it is in
+  let (code, _, is) = held (get_elem? tree.1 place) Next it is in by code (λ made is. symbols-long count tree input (end - code.1) made it is) (ltb end code.1) is
+  where
+    Next : ℕ × ℕ → Option (List ℕ)
+    Next code = cond (ltb end code.1) none (symbols_from count tree input (end - code.1) (out ++ (code.0 ∷ [])))
+    by : (code : ℕ × ℕ) → ((made : List ℕ) → symbols_from count tree input (end - code.1) made ≡ some it → length it ≡ length made + count) → (bad : Bool) → cond bad none (symbols_from count tree input (end - code.1) (out ++ (code.0 ∷ []))) ≡ some it → length it ≡ length out + suc count
+    by code _ true is = absurd (grind only is)
+    by code deep false is = let one = deep (out ++ (code.0 ∷ [])) is in let two = length-append out (code.0 ∷ []) in omega only (one, two)
+
+stream-long : (tree : Tree) (input : List ℕ) (count : ℕ) (out it : List ℕ) → stream_from tree input count out ≡ some it → length it ≡ length out + count
+stream-long tree input count out it is = let (end, _, is) = held (back_end input) (λ end. symbols_from count tree input end out) it is in symbols-long count tree input end out it is
+
+streams-long : (steps : ℕ) (tree : Tree) (input : List ℕ) (count i pos : ℕ) (out : List ℕ) (it : ℕ × List ℕ) → streams_from steps tree input count i pos out ≡ some it → length it.1 ≡ length out + steps * count
+streams-long zero tree input count i pos out it is = let same : out ≡ it.1 = grind only is in let one = ap length same in omega only one
+streams-long (suc steps) tree input count i pos out it is = by (λ out is. streams-long steps tree input count (suc i) (pos + long) out it is) (ltb (length input) (pos + long)) is
+  where
+    long : ℕ
+    long = of_little_endian (take 2 (drop (2 * i) input))
+    Next : List ℕ → Option (ℕ × List ℕ)
+    Next out = streams_from steps tree input count (suc i) (pos + long) out
+    by : ((out : List ℕ) → Next out ≡ some it → length it.1 ≡ length out + steps * count) → (bad : Bool) → cond bad none (on_some (stream_from tree (take long (drop pos input)) count out) Next) ≡ some it → length it.1 ≡ length out + suc steps * count
+    by _ true is = absurd (grind only is)
+    by deep false is =
+      let (next, there, is) = held (stream_from tree (take long (drop pos input)) count out) Next it is in
+      let one = stream-long tree (take long (drop pos input)) count out next there in let two = deep next is in
+      let three : suc steps * count ≡ count + steps * count = grind in omega only (one, two, three)
+
+coded-long : (tree : Tree) (input : List ℕ) (count : ℕ) (four : Bool) (it : List ℕ) → coded tree input count four ≡ some it → length it ≡ count
+coded-long tree input count false it is = let one = stream-long tree input count [] it is in omega only one
+coded-long tree input count true it is = by (ltb count 6) refl (ltb (length input) 10) is
+  where
+    Next : ℕ × List ℕ → Option (List ℕ)
+    Next three = stream_from tree (drop three.0 input) (count - 3 * ((count + 3) / 4)) three.1
+    by : (a : Bool) → ltb count 6 ≡ a → (b : Bool) → cond (a || b) none (on_some (streams_from 3 tree input ((count + 3) / 4) 0 6 []) Next) ≡ some it → length it ≡ count
+    by true _ _ is = absurd (grind only is)
+    by false _ true is = absurd (grind only is)
+    by false far false is =
+      let (three, there, is) = held (streams_from 3 tree input ((count + 3) / 4) 0 6 []) Next it is in
+      let one = streams-long 3 tree input ((count + 3) / 4) 0 6 [] three there in let two = stream-long tree (drop three.0 input) (count - 3 * ((count + 3) / 4)) three.1 it is in
+      let enough : 6 ≤ count = grind only far in omega only (one, two, enough)
+
+abbrev many : Section → ℕ
+many it = length it.0.0
+
+abbrev as-is : Section → Section
+as-is it = it
+
+-- A section of `count` literals, with a limit for them.
+section-cut : (most big count : ℕ) (it : Option Section) → most ≤ big → ((section : Section) → it ≡ some section → many section ≡ count)
+  → cond (ltb (min most 131072) count) none it ≡ Keep many as-is most (cond (ltb (min big 131072) count) none it)
+section-cut most big count it less long = by (ltb (min most 131072) count) refl (ltb (min big 131072) count) refl
+  where
+    fits : (it : Option Section) → ((section : Section) → it ≡ some section → many section ≡ count) → count ≤ most → it ≡ Keep many as-is most it
+    fits none _ _ = refl
+    fits (some section) long small = keep-in many as-is most section (let one = long section refl in omega only (one, small))
+    by : (a : Bool) → ltb (min most 131072) count ≡ a → (b : Bool) → ltb (min big 131072) count ≡ b → cond a none it ≡ Keep many as-is most (cond b none it)
+    by true _ true _ = refl
+    by true one false two = keep-out many as-is most it (λ section is. let same = long section is in let a : min most 131072 < count = grind only one in let b : count ≤ min big 131072 = grind only two in omega (same, a, b))
+    by false one true two = absurd (let a : count ≤ min most 131072 = grind only one in let b : min big 131072 < count = grind only two in omega (a, b, less))
+    by false one false _ = fits it long (let a : count ≤ min most 131072 = grind only one in omega a)
+
+replicate-long : (n x : ℕ) → length (replicate n x) ≡ n
+unfolding replicate
+replicate-long zero x = refl
+replicate-long (suc n) x = ap suc (replicate-long n x)
+
+plain-cut : (most big : ℕ) (input : List ℕ) (first : ℕ) (tree : Option Tree) → most ≤ big
+  → plain_literals input first (min most 131072) tree ≡ Keep many as-is most (plain_literals input first (min big 131072) tree)
+plain-cut most big input first tree less = keep-each many as-is most (plain_header input first) (λ header. cond (ltb (min most 131072) header.1) none (Out header)) (λ header. cond (ltb (min big 131072) header.1) none (Out header))
+    (λ header _. section-cut most big header.1 (Out header) less (λ section is. by header section (eqb (first % 4) 0) is))
+  where
+    Same : ℕ × ℕ → Bool → Option Section
+    Same header bad = cond bad none (some ((take header.1 (drop header.0 input), header.0 + header.1), tree))
+    Byte : ℕ × ℕ → ℕ → Option Section
+    Byte header byte = some ((replicate header.1 byte, header.0 + 1), tree)
+    Out : ℕ × ℕ → Option Section
+    Out header = cond (eqb (first % 4) 0) (Same header (ltb (length input) (header.0 + header.1))) (on_some (get_elem? input header.0) (Byte header))
+    stored : (header : ℕ × ℕ) (section : Section) (bad : Bool) → ltb (length input) (header.0 + header.1) ≡ bad → Same header bad ≡ some section → many section ≡ header.1
+    stored header section true _ is = absurd (grind only is)
+    stored header section false far is =
+      let same : take header.1 (drop header.0 input) ≡ section.0.0 = grind only is in
+      let room : header.0 + header.1 ≤ length input = grind only far in let left = drop-long header.0 input in
+      sym (ap length same) ∙ take-long header.1 (drop header.0 input) (omega only (room, left))
+    by : (header : ℕ × ℕ) (section : Section) (raw : Bool) → cond raw (Same header (ltb (length input) (header.0 + header.1))) (on_some (get_elem? input header.0) (Byte header)) ≡ some section → many section ≡ header.1
+    by header section true is = stored header section (ltb (length input) (header.0 + header.1)) refl is
+    by header section false is =
+      let (byte, _, same) = held (get_elem? input header.0) (Byte header) section is in
+      let one : replicate header.1 byte ≡ section.0.0 = grind only same in sym (ap length one) ∙ replicate-long header.1 byte
+
+section-long : (section : List ℕ) (kind count : ℕ) (four : Bool) (end : ℕ) (tree : Option Tree) (it : Section) → section_out section kind count four end tree ≡ some it → many it ≡ count
+section-long section kind count four end tree it = by (eqb kind 2)
+  where
+    Ends : Tree → List ℕ → Option Section
+    Ends tree out = some ((out, end), some tree)
+    New : Tree × ℕ → Option Section
+    New new = cond (ltb (length section) new.1) none (on_some (coded new.0 (drop new.1 section) count four) (Ends new.0))
+    Old : Tree → Option Section
+    Old old = on_some (coded old section count four) (Ends old)
+    ends : (tree : Tree) (text : List ℕ) → on_some (coded tree text count four) (Ends tree) ≡ some it → many it ≡ count
+    ends tree text is = let (out, there, same) = held (coded tree text count four) (Ends tree) it is in let one : out ≡ it.0.0 = grind only same in sym (ap length one) ∙ coded-long tree text count four out there
+    fresh : (new : Tree × ℕ) (bad : Bool) → cond bad none (on_some (coded new.0 (drop new.1 section) count four) (Ends new.0)) ≡ some it → many it ≡ count
+    fresh new true is = absurd (grind only is)
+    fresh new false is = ends new.0 (drop new.1 section) is
+    by : (is-new : Bool) → cond is-new (on_some (tree_in section) New) (on_some tree Old) ≡ some it → many it ≡ count
+    by true is = let (new, _, is) = held (tree_in section) New it is in fresh new (ltb (length section) new.1) is
+    by false is = let (old, _, is) = held tree Old it is in ends old section is
+
+coded-cut : (most big : ℕ) (input : List ℕ) (first : ℕ) (tree : Option Tree) → most ≤ big
+  → coded_literals input first (min most 131072) tree ≡ Keep many as-is most (coded_literals input first (min big 131072) tree)
+coded-cut most big input first tree less = keep-each many as-is most (field_at input 4 width) (λ count. on_some (field_at input (4 + width) width) (Out most count)) (λ count. on_some (field_at input (4 + width) width) (Out big count))
+    (λ count _. keep-each many as-is most (field_at input (4 + width) width) (Out most count) (Out big count) (λ size _. both count size (ltb (length input) (start + size))))
+  where
+    format : ℕ
+    format = first / 4 % 4
+    width : ℕ
+    width = size_width format
+    start : ℕ
+    start = (4 + 2 * width) / 8
+    Section-of : (count size : ℕ) → Option Section
+    Section-of count size = section_out (take size (drop start input)) (first % 4) count (cond (eqb format 0) false true) (start + size) tree
+    Out : (limit count size : ℕ) → Option Section
+    Out limit count size = cond (ltb (min limit 131072) count || ltb (length input) (start + size)) none (Section-of count size)
+    both : (count size : ℕ) (short : Bool) → cond (ltb (min most 131072) count || short) none (Section-of count size) ≡ Keep many as-is most (cond (ltb (min big 131072) count || short) none (Section-of count size))
+    both count size false = no-more (ltb (min most 131072) count) ∙ section-cut most big count (Section-of count size) less (section-long (take size (drop start input)) (first % 4) count (cond (eqb format 0) false true) (start + size) tree)
+        ∙ ap (Keep many as-is most) (sym (no-more (ltb (min big 131072) count)))
+      where
+        no-more : (a : Bool) → cond (a || false) none (Section-of count size) ≡ cond a none (Section-of count size)
+        no-more true = refl
+        no-more false = refl
+    both count size true = all (ltb (min most 131072) count) ∙ ap (Keep many as-is most) (sym (all (ltb (min big 131072) count)))
+      where
+        all : (a : Bool) → cond (a || true) none (Section-of count size) ≡ none
+        all true = refl
+        all false = refl
+
+literals-cut : (most big : ℕ) (input : List ℕ) (tree : Option Tree) → most ≤ big → literals_in input tree most ≡ Keep many as-is most (literals_in input tree big)
+literals-cut most big input tree less = keep-each many as-is most (get_elem? input 0) (Kind most) (Kind big) (λ first _. by first (ltb (first % 4) 2))
+  where
+    Kind : (limit first : ℕ) → Option Section
+    Kind limit first = cond (ltb (first % 4) 2) (plain_literals input first (min limit 131072) tree) (coded_literals input first (min limit 131072) tree)
+    by : (first : ℕ) (plain : Bool) → cond plain (plain_literals input first (min most 131072) tree) (coded_literals input first (min most 131072) tree)
+      ≡ Keep many as-is most (cond plain (plain_literals input first (min big 131072) tree) (coded_literals input first (min big 131072) tree))
+    by first true = plain-cut most big input first tree less
+    by first false = coded-cut most big input first tree less
+
+-- ---- Blocks
+
+-- The same as `keep-on`, where the first limit is not the last one.
+keep-over : {A B C D : Type 0} (size : A → ℕ) (put : A → B) (size' : C → ℕ) (put' : C → D) (part most : ℕ) (step : Option A) (new : B → Option D) (old : A → Option C)
+    → ((a : A) → step ≡ some a → size a ≤ part → new (put a) ≡ Keep size' put' most (old a))
+    → ((a : A) → step ≡ some a → part < size a → Least size' (suc most) (old a))
+    → on_some (Keep size put part step) new ≡ Keep size' put' most (on_some step old)
+keep-over size put size' put' part most none new old _ _ = refl
+keep-over size put size' put' part most (some a) new old same more = by (leb (size a) part) refl
+  where
+    by : (fits : Bool) → leb (size a) part ≡ fits → on_some (cond fits (some (put a)) none) new ≡ Keep size' put' most (old a)
+    by true is = same a refl (grind only is)
+    by false is = keep-out size' put' most (old a) (more a refl (grind only is))
+
+abbrev Blocked : Type 0
+Blocked = Past × List ℕ
+
+abbrev grown : Blocked → ℕ
+grown it = length it.1
+
+abbrev after-grown : (before : List ℕ) → Blocked → Blocked
+after-grown before it = (it.0, before ++ it.1)
+
+abbrev Tables : Type 0
+Tables = Option Table × Option Table × Option Table
+
+abbrev Sequences : (tree : Option Tree) (recent : Recent) (literals out : List ℕ) (start window limit count : ℕ) → Three × List ℕ → Option Blocked
+Sequences tree recent literals out start window limit count three = on_some (sequences_in three.0 count three.1 start window limit recent literals out) (λ last.
+  some ((tree, some three.0.0, some three.0.1, some three.0.2, last.0), last.1))
+
+abbrev Counted : (tree : Option Tree) (ll of ml : Option Table) (recent : Recent) (literals out : List ℕ) (start window limit : ℕ) → ℕ × List ℕ → Option Blocked
+Counted tree ll of ml recent literals out start window limit count = cond (eqb count.0 0) (cond (eqb (length count.1) 0) (some ((tree, ll, of, ml, recent), out ++ literals)) none)
+  (cond (ltb (limit - length out) (length literals + count.0 * 3)) none (on_some (three_in count.1 ll of ml) (Sequences tree recent literals out start window limit count.0)))
+
+counted-long : (tree : Option Tree) (ll of ml : Option Table) (recent : Recent) (literals out : List ℕ) (start window limit : ℕ) (count : ℕ × List ℕ)
+  → Least grown (length out + length literals + 3 * count.0) (Counted tree ll of ml recent literals out start window limit count)
+counted-long tree ll of ml recent literals out start window limit count it = by (eqb count.0 0) refl (eqb (length count.1) 0) (ltb (limit - length out) (length literals + count.0 * 3))
+  where
+    by : (a : Bool) → eqb count.0 0 ≡ a → (b c : Bool)
+      → cond a (cond b (some ((tree, ll, of, ml, recent), out ++ literals)) none) (cond c none (on_some (three_in count.1 ll of ml) (Sequences tree recent literals out start window limit count.0))) ≡ some it
+      → length out + length literals + 3 * count.0 ≤ length it.1
+    by true empty true _ is = let one : out ++ literals ≡ it.1 = grind only is in let two = ap length one in let three = length-append out literals in let four : count.0 ≡ 0 = grind only empty in omega only (two, three, four)
+    by true _ false _ is = absurd (grind only is)
+    by false _ _ true is = absurd (grind only is)
+    by false _ _ false is =
+      let (three, _, is) = held (three_in count.1 ll of ml) (Sequences tree recent literals out start window limit count.0) it is in
+      let (last, there, same) = held (sequences_in three.0 count.0 three.1 start window limit recent literals out) (λ last. some ((tree, some three.0.0, some three.0.1, some three.0.2, last.0), last.1)) it is in
+      let one = sequences-long three.0 count.0 three.1 start window limit recent literals out last there in let two : last.1 ≡ it.1 = grind only same in let three = ap length two in omega only (one, three)
+
+counted-cut : (before : List ℕ) (most big window : ℕ) (tree : Option Tree) (ll of ml : Option Table) (recent : Recent) (literals out : List ℕ) (count : ℕ × List ℕ)
+  → length out ≤ most → most ≤ big → length literals ≤ most - length out
+  → Counted tree ll of ml recent literals (before ++ out) (length before) window (length before + most) count ≡ Keep grown (after-grown before) most (Counted tree ll of ml recent literals out 0 window big count)
+counted-cut before most big window tree ll of ml recent literals out count here less short = by (eqb count.0 0) (eqb (length count.1) 0) (ltb (most - length out) (length literals + count.0 * 3)) refl
+  where
+    New : Option Blocked
+    New = on_some (three_in count.1 ll of ml) (Sequences tree recent literals (before ++ out) (length before) window (length before + most) count.0)
+    Old : Option Blocked
+    Old = on_some (three_in count.1 ll of ml) (Sequences tree recent literals out 0 window big count.0)
+    left : length before + most - length (before ++ out) ≡ most - length out
+    left = let long = length-append before out in omega only long
+    end : Blocked
+    end = ((tree, ll, of, ml, recent), out ++ literals)
+    over : most - length out < length literals + count.0 * 3 → (bad : Bool) → none ≡ Keep grown (after-grown before) most (cond bad none Old)
+    over _ true = refl
+    over large false = keep-out grown (after-grown before) most Old (λ it is.
+      let (three, _, is) = held (three_in count.1 ll of ml) (Sequences tree recent literals out 0 window big count.0) it is in
+      let (last, there, same) = held (sequences_in three.0 count.0 three.1 0 window big recent literals out) (λ last. some ((tree, some three.0.0, some three.0.1, some three.0.2, last.0), last.1)) it is in
+      let one = sequences-long three.0 count.0 three.1 0 window big recent literals out last there in let two : last.1 ≡ it.1 = grind only same in let three = ap length two in omega only (one, three, large, here))
+    by : (a b c : Bool) → ltb (most - length out) (length literals + count.0 * 3) ≡ c
+      → cond a (cond b (some ((tree, ll, of, ml, recent), (before ++ out) ++ literals)) none) (cond (ltb (length before + most - length (before ++ out)) (length literals + count.0 * 3)) none New)
+      ≡ Keep grown (after-grown before) most (cond a (cond b (some end) none) (cond (ltb (big - length out) (length literals + count.0 * 3)) none Old))
+    by true true _ _ = ap (λ out. some ((tree, ll, of, ml, recent), out)) (append_assoc before out literals)
+      ∙ keep-in grown (after-grown before) most end (let long = length-append out literals in omega only (long, short, here))
+    by true false _ _ = refl
+    by false _ true is = ap (λ bad. cond bad none New) (ap (λ n. ltb n (length literals + count.0 * 3)) left ∙ is) ∙ over (grind only is) (ltb (big - length out) (length literals + count.0 * 3))
+    by false _ false is = ap (λ bad. cond bad none New) (ap (λ n. ltb n (length literals + count.0 * 3)) left ∙ is)
+      ∙ keep-each grown (after-grown before) most (three_in count.1 ll of ml) (Sequences tree recent literals (before ++ out) (length before) window (length before + most) count.0) (Sequences tree recent literals out 0 window big count.0) (λ three _.
+          ap (λ it. on_some it (Ends three)) (sequences-cut before most big window three.0 count.0 three.1 recent literals out here less)
+            ∙ keep-on whole (after-whole before) grown (after-grown before) most (sequences_in three.0 count.0 three.1 0 window big recent literals out) (Ends three) (Ends three)
+                (λ last _ fits. keep-in grown (after-grown before) most ((tree, some three.0.0, some three.0.1, some three.0.2, last.0), last.1) fits)
+                (λ last _. least-this grown (length last.1) ((tree, some three.0.0, some three.0.1, some three.0.2, last.0), last.1) omega))
+      ∙ ap (λ bad. Keep grown (after-grown before) most (cond bad none Old)) (sym (ltb-no (big - length out) (length literals + count.0 * 3) (let one : length literals + count.0 * 3 ≤ most - length out = grind only is in omega only (one, less))))
+      where
+        Ends : Three × List ℕ → Sequenced → Option Blocked
+        Ends three last = some ((tree, some three.0.0, some three.0.1, some three.0.2, last.0), last.1)
+
+block-cut : (before : List ℕ) (most big window : ℕ) (input : List ℕ) (past : Past) (out : List ℕ) → length out ≤ most → most ≤ big
+  → block_in input past (before ++ out) (length before) window (length before + most) ≡ Keep grown (after-grown before) most (block_in input past out 0 window big)
+block-cut before most big window input (tree, ll, of, ml, recent) out here less =
+  ap (λ limit. on_some (literals_in input tree limit) New) (let long = length-append before out in let left : length before + most - length (before ++ out) ≡ most - length out = omega only long in left)
+    ∙ ap (λ it. on_some it New) (literals-cut (most - length out) (big - length out) input tree (omega only less))
+    ∙ keep-over many as-is grown (after-grown before) (most - length out) most (literals_in input tree (big - length out)) New Old
+        (λ section _ fits. by section fits (ltb (length input) section.0.1))
+        (λ section _ large. least-not grown (suc most) (ltb (length input) section.0.1) (Rest-old section)
+          (least-each grown (suc most) (count_in (drop section.0.1 input)) (Counted section.1 ll of ml recent section.0.0 out 0 window big)
+            (λ count _ it is. let one = counted-long section.1 ll of ml recent section.0.0 out 0 window big count it is in omega only (one, large, here))))
+  where
+    Rest-new : Section → Option Blocked
+    Rest-new section = on_some (count_in (drop section.0.1 input)) (Counted section.1 ll of ml recent section.0.0 (before ++ out) (length before) window (length before + most))
+    Rest-old : Section → Option Blocked
+    Rest-old section = on_some (count_in (drop section.0.1 input)) (Counted section.1 ll of ml recent section.0.0 out 0 window big)
+    New : Section → Option Blocked
+    New section = cond (ltb (length input) section.0.1) none (Rest-new section)
+    Old : Section → Option Blocked
+    Old section = cond (ltb (length input) section.0.1) none (Rest-old section)
+    by : (section : Section) → length section.0.0 ≤ most - length out → (bad : Bool) → cond bad none (Rest-new section) ≡ Keep grown (after-grown before) most (cond bad none (Rest-old section))
+    by section _ true = refl
+    by section fits false = keep-each grown (after-grown before) most (count_in (drop section.0.1 input)) (Counted section.1 ll of ml recent section.0.0 (before ++ out) (length before) window (length before + most)) (Counted section.1 ll of ml recent section.0.0 out 0 window big)
+      (λ count _. counted-cut before most big window section.1 ll of ml recent section.0.0 out count here less fits)
+
+block-long : (input : List ℕ) (past : Past) (out : List ℕ) (window limit : ℕ) (it : Blocked) → block_in input past out 0 window limit ≡ some it → length out ≤ length it.1
+block-long input (tree, ll, of, ml, recent) out window limit it is =
+  let (section, _, is) = held (literals_in input tree (limit - length out)) Old it is in by section (ltb (length input) section.0.1) is
+  where
+    Old : Section → Option Blocked
+    Old section = cond (ltb (length input) section.0.1) none (on_some (count_in (drop section.0.1 input)) (Counted section.1 ll of ml recent section.0.0 out 0 window limit))
+    by : (section : Section) (bad : Bool) → cond bad none (on_some (count_in (drop section.0.1 input)) (Counted section.1 ll of ml recent section.0.0 out 0 window limit)) ≡ some it → length out ≤ length it.1
+    by section true is = absurd (grind only is)
+    by section false is =
+      let (count, _, is) = held (count_in (drop section.0.1 input)) (Counted section.1 ll of ml recent section.0.0 out 0 window limit) it is in
+      let one = counted-long section.1 ll of ml recent section.0.0 out 0 window limit count it is in omega only one
+
+-- A block keeps to its limit, which is what the lemma above says when nothing changes.
+block-most : (input : List ℕ) (past : Past) (out : List ℕ) (window limit : ℕ) (it : Blocked) → length out ≤ limit → block_in input past out 0 window limit ≡ some it → length it.1 ≤ limit
+block-most input past out window limit it here is = by (leb (length it.1) limit) refl
+  where
+    same : some it ≡ Keep grown (after-grown []) limit (some it)
+    same = sym is ∙ sym (ap (λ n. block_in input past out 0 window n) (let one : 0 + limit ≡ limit = omega in one)) ∙ block-cut [] limit limit window input past out here omega ∙ ap (Keep grown (after-grown []) limit) is
+    by : (fits : Bool) → leb (length it.1) limit ≡ fits → length it.1 ≤ limit
+    by true fits = grind only fits
+    by false over = absurd (let one : some it ≡ none = same ∙ ap (λ fits. cond fits (some (after-grown [] it)) none) over in grind only one)
+
+-- ---- The blocks of a frame
+
+abbrev Chunked : Type 0
+Chunked = (Bool × Past × List ℕ) × List ℕ
+
+abbrev chunked : Chunked → ℕ
+chunked it = length it.0.2
+
+abbrev after-chunk : (before : List ℕ) → Chunked → Chunked
+after-chunk before it = ((it.0.0, it.0.1, before ++ it.0.2), it.1)
+
+-- A block that adds `n` bytes.
+abbrev Filled : (last : Bool) (past : Past) (out : List ℕ) → (added rest : List ℕ) → Option Chunked
+Filled last past out added rest = some ((last, past, out ++ added), rest)
+
+filled-cut : {A : Type 0} (before : List ℕ) (most big n : ℕ) (last : Bool) (past : Past) (out : List ℕ) (it : Option A) (added rest : A → List ℕ)
+  → ((a : A) → it ≡ some a → length (added a) ≡ n) → length out ≤ most → most ≤ big
+  → cond (ltb (length before + most - length (before ++ out)) n) none (on_some it (λ a. Filled last past (before ++ out) (added a) (rest a)))
+    ≡ Keep chunked (after-chunk before) most (cond (ltb (big - length out) n) none (on_some it (λ a. Filled last past out (added a) (rest a))))
+filled-cut {A} before most big n last past out it added rest long here less = ap (λ bad. cond bad none New) (ap (λ room. ltb room n) left) ∙ by (ltb (most - length out) n) refl
+  where
+    New : Option Chunked
+    New = on_some it (λ a. Filled last past (before ++ out) (added a) (rest a))
+    Old : Option Chunked
+    Old = on_some it (λ a. Filled last past out (added a) (rest a))
+    left : length before + most - length (before ++ out) ≡ most - length out
+    left = let one = length-append before out in omega only one
+    over : most - length out < n → (bad : Bool) → none ≡ Keep chunked (after-chunk before) most (cond bad none Old)
+    over _ true = refl
+    over large false = keep-out chunked (after-chunk before) most Old (least-each chunked (suc most) it (λ a. Filled last past out (added a) (rest a))
+      (λ a there. least-this chunked (suc most) ((last, past, out ++ added a), rest a) (let one = long a there in let two = length-append out (added a) in omega only (one, two, large, here))))
+    by : (bad : Bool) → ltb (most - length out) n ≡ bad → cond bad none New ≡ Keep chunked (after-chunk before) most (cond (ltb (big - length out) n) none Old)
+    by true is = over (grind only is) (ltb (big - length out) n)
+    by false is =
+      let room : n ≤ most - length out = grind only is in
+      keep-each chunked (after-chunk before) most it (λ a. Filled last past (before ++ out) (added a) (rest a)) (λ a. Filled last past out (added a) (rest a)) (λ a there.
+          ap (λ out. some ((last, past, out), rest a)) (append_assoc before out (added a))
+            ∙ keep-in chunked (after-chunk before) most ((last, past, out ++ added a), rest a) (let one = long a there in let two = length-append out (added a) in omega only (one, two, room, here)))
+        ∙ ap (λ bad. Keep chunked (after-chunk before) most (cond bad none Old)) (sym (ltb-no (big - length out) n (omega only (room, less))))
+
+-- The longest that the output of a compressed block gets.
+abbrev upto : (window end : ℕ) (out : List ℕ) → ℕ
+upto window end out = length out + min (min window 131072) (end - length out)
+
+abbrev Compressed : (last : Bool) (rest : List ℕ) → Blocked → Option Chunked
+Compressed last rest it = some ((last, it.0, it.1), rest)
+
+packed-cut : (before : List ℕ) (most big window : ℕ) (last : Bool) (input rest : List ℕ) (past : Past) (out : List ℕ) → length out ≤ most → most ≤ big
+  → on_some (block_in input past (before ++ out) (length before) window (upto window (length before + most) (before ++ out))) (Compressed last rest)
+    ≡ Keep chunked (after-chunk before) most (on_some (block_in input past out 0 window (upto window big out)) (Compressed last rest))
+packed-cut before most big window last input rest past out here less =
+  ap (λ limit. on_some (block_in input past (before ++ out) (length before) window limit) (Compressed last rest)) limits
+    ∙ ap (λ it. on_some it (Compressed last rest)) (block-cut before (upto window most out) (upto window big out) window input past out omega (omega only less))
+    ∙ keep-over grown (after-grown before) chunked (after-chunk before) (upto window most out) most (block_in input past out 0 window (upto window big out)) (Compressed last rest) (Compressed last rest)
+        (λ it _ fits. keep-in chunked (after-chunk before) most ((last, it.0, it.1), rest) (omega only (fits, here)))
+        (λ it there large. least-this chunked (suc most) ((last, it.0, it.1), rest) (let one = block-most input past out window (upto window big out) it omega there in omega only (one, large, here, less)))
+  where
+    limits : upto window (length before + most) (before ++ out) ≡ length before + upto window most out
+    limits = let long = length-append before out in omega only (long, here)
+
+packed-long : (window limit : ℕ) (last : Bool) (input rest : List ℕ) (past : Past) (out : List ℕ) → Least chunked (length out) (on_some (block_in input past out 0 window limit) (Compressed last rest))
+packed-long window limit last input rest past out it is =
+  let (block, there, same) = held (block_in input past out 0 window limit) (Compressed last rest) it is in
+  let one = block-long input past out window limit block there in let two : block.1 ≡ it.0.2 = grind only same in let three = ap length two in omega only (one, three)
+
+abbrev Head : Type 0
+Head = ℕ × List ℕ
+
+abbrev With : (n : ℕ) (last : Bool) (past : Past) (out : List ℕ) (start window end kind : ℕ) → List ℕ → Option Chunked
+With n last past out start window end kind text = chunk_with text kind n last past out start window end
+
+with-cut : (before : List ℕ) (most big window kind n : ℕ) (last : Bool) (past : Past) (out text : List ℕ) → length out ≤ most → most ≤ big
+  → chunk_with text kind n last past (before ++ out) (length before) window (length before + most) ≡ Keep chunked (after-chunk before) most (chunk_with text kind n last past out 0 window big)
+with-cut before most big window kind n last past out text here less = by (eqb kind 0) (eqb kind 1) (eqb kind 2)
+  where
+    Raw : (out : List ℕ) (start end : ℕ) → Option Chunked
+    Raw out start end = cond (ltb (end - length out) n) none (on_some (taken n text) (λ it. Filled last past out it.0 it.1))
+    Run : (out : List ℕ) (start end : ℕ) → Option Chunked
+    Run out start end = cond (ltb (end - length out) n) none (on_some (byte_in text) (λ it. Filled last past out (replicate n it.0) it.1))
+    Pack : (out : List ℕ) (start end : ℕ) → Option Chunked
+    Pack out start end = on_some (taken n text) (λ it. on_some (block_in it.0 past out start window (upto window end out)) (Compressed last it.1))
+    by : (a b c : Bool) → cond a (Raw (before ++ out) (length before) (length before + most)) (cond b (Run (before ++ out) (length before) (length before + most)) (cond c (Pack (before ++ out) (length before) (length before + most)) none))
+      ≡ Keep chunked (after-chunk before) most (cond a (Raw out 0 big) (cond b (Run out 0 big) (cond c (Pack out 0 big) none)))
+    by true _ _ = filled-cut before most big n last past out (taken n text) (λ it. it.0) (λ it. it.1) (λ it there. (taken-parts n text it there).0) here less
+    by false true _ = filled-cut before most big n last past out (byte_in text) (λ it. replicate n it.0) (λ it. it.1) (λ it _. replicate-long n it.0) here less
+    by false false true = keep-each chunked (after-chunk before) most (taken n text) (λ it. on_some (block_in it.0 past (before ++ out) (length before) window (upto window (length before + most) (before ++ out))) (Compressed last it.1))
+      (λ it. on_some (block_in it.0 past out 0 window (upto window big out)) (Compressed last it.1)) (λ it _. packed-cut before most big window last it.0 it.1 past out here less)
+    by false false false = refl
+
+with-long : (window kind n end : ℕ) (last : Bool) (past : Past) (out text : List ℕ) → Least chunked (length out) (chunk_with text kind n last past out 0 window end)
+with-long window kind n end last past out text = by (eqb kind 0) (eqb kind 1) (eqb kind 2)
+  where
+    filled : (added rest : List ℕ) → Least chunked (length out) (Filled last past out added rest)
+    filled added rest = least-this chunked (length out) ((last, past, out ++ added), rest) (let one = length-append out added in omega only one)
+    by : (a b c : Bool) → Least chunked (length out) (cond a (cond (ltb (end - length out) n) none (on_some (taken n text) (λ it. Filled last past out it.0 it.1)))
+      (cond b (cond (ltb (end - length out) n) none (on_some (byte_in text) (λ it. Filled last past out (replicate n it.0) it.1)))
+        (cond c (on_some (taken n text) (λ it. on_some (block_in it.0 past out 0 window (upto window end out)) (Compressed last it.1))) none)))
+    by true _ _ = least-not chunked (length out) (ltb (end - length out) n) (on_some (taken n text) (λ it. Filled last past out it.0 it.1)) (least-each chunked (length out) (taken n text) (λ it. Filled last past out it.0 it.1) (λ it _. filled it.0 it.1))
+    by false true _ = least-not chunked (length out) (ltb (end - length out) n) (on_some (byte_in text) (λ it. Filled last past out (replicate n it.0) it.1)) (least-each chunked (length out) (byte_in text) (λ it. Filled last past out (replicate n it.0) it.1) (λ it _. filled (replicate n it.0) it.1))
+    by false false true = least-each chunked (length out) (taken n text) (λ it. on_some (block_in it.0 past out 0 window (upto window end out)) (Compressed last it.1)) (λ it _. packed-long window (upto window end out) last it.0 it.1 past out)
+    by false false false = λ _ is. absurd (grind only is)
+
+abbrev Opened : (past : Past) (out : List ℕ) (start window end : ℕ) → Head → Option Chunked
+Opened past out start window end head = cond (ltb (min window 131072) (head.0 / 8)) none (chunk_with head.1 (head.0 / 2 % 4) (head.0 / 8) (eqb (head.0 % 2) 1) past out start window end)
+
+chunk-cut : (before : List ℕ) (most big window : ℕ) (text : List ℕ) (past : Past) (out : List ℕ) → length out ≤ most → most ≤ big
+  → chunk_in text past (before ++ out) (length before) window (length before + most) ≡ Keep chunked (after-chunk before) most (chunk_in text past out 0 window big)
+chunk-cut before most big window text past out here less = keep-each chunked (after-chunk before) most (number_in 3 text) (Opened past (before ++ out) (length before) window (length before + most)) (Opened past out 0 window big) (λ head _. by head (ltb (min window 131072) (head.0 / 8)))
+  where
+    by : (head : Head) (bad : Bool) → cond bad none (chunk_with head.1 (head.0 / 2 % 4) (head.0 / 8) (eqb (head.0 % 2) 1) past (before ++ out) (length before) window (length before + most))
+      ≡ Keep chunked (after-chunk before) most (cond bad none (chunk_with head.1 (head.0 / 2 % 4) (head.0 / 8) (eqb (head.0 % 2) 1) past out 0 window big))
+    by head true = refl
+    by head false = with-cut before most big window (head.0 / 2 % 4) (head.0 / 8) (eqb (head.0 % 2) 1) past out head.1 here less
+
+chunk-long : (window end : ℕ) (text : List ℕ) (past : Past) (out : List ℕ) → Least chunked (length out) (chunk_in text past out 0 window end)
+chunk-long window end text past out = least-each chunked (length out) (number_in 3 text) (Opened past out 0 window end) (λ head _.
+  least-not chunked (length out) (ltb (min window 131072) (head.0 / 8)) (chunk_with head.1 (head.0 / 2 % 4) (head.0 / 8) (eqb (head.0 % 2) 1) past out 0 window end) (with-long window (head.0 / 2 % 4) (head.0 / 8) end (eqb (head.0 % 2) 1) past out head.1))
+
+abbrev pub Read : Type 0
+Read = Option (List ℕ × List ℕ)
+
+abbrev pub content : List ℕ × List ℕ → ℕ
+content it = length it.0
+
+abbrev pub after-content : (before : List ℕ) → List ℕ × List ℕ → List ℕ × List ℕ
+after-content before it = (before ++ it.0, it.1)
+
+abbrev On : (steps start window end : ℕ) → Chunked → Read
+On steps start window end chunk = cond chunk.0.0 (some (chunk.0.2, chunk.1)) (chunks_in steps chunk.1 chunk.0.1 chunk.0.2 start window end)
+
+chunks-long : (steps window end : ℕ) (text : List ℕ) (past : Past) (out : List ℕ) → Least content (length out) (chunks_in steps text past out 0 window end)
+chunks-long zero window end text past out _ is = absurd (grind only is)
+chunks-long (suc steps) window end text past out it is =
+  let (chunk, there, is) = held (chunk_in text past out 0 window end) (On steps 0 window end) it is in
+  let one = chunk-long window end text past out chunk there in let two = by chunk (λ is. chunks-long steps window end chunk.1 chunk.0.1 chunk.0.2 it is) chunk.0.0 is in omega only (one, two)
+  where
+    by : (chunk : Chunked) → (chunks_in steps chunk.1 chunk.0.1 chunk.0.2 0 window end ≡ some it → length chunk.0.2 ≤ length it.0) → (last : Bool) → cond last (some (chunk.0.2, chunk.1)) (chunks_in steps chunk.1 chunk.0.1 chunk.0.2 0 window end) ≡ some it → length chunk.0.2 ≤ length it.0
+    by chunk _ true is = least-this content (length chunk.0.2) (chunk.0.2, chunk.1) omega it is
+    by chunk deep false is = deep is
+
+chunks-cut : (steps : ℕ) (before : List ℕ) (most big window : ℕ) (text : List ℕ) (past : Past) (out : List ℕ) → length out ≤ most → most ≤ big
+  → chunks_in steps text past (before ++ out) (length before) window (length before + most) ≡ Keep content (after-content before) most (chunks_in steps text past out 0 window big)
+chunks-cut zero before most big window text past out here less = refl
+chunks-cut (suc steps) before most big window text past out here less =
+  ap (λ it. on_some it (On steps (length before) window (length before + most))) (chunk-cut before most big window text past out here less)
+    ∙ keep-on chunked (after-chunk before) content (after-content before) most (chunk_in text past out 0 window big) (On steps (length before) window (length before + most)) (On steps 0 window big)
+        (λ chunk _ fits. by chunk fits (chunks-cut steps before most big window chunk.1 chunk.0.1 chunk.0.2 fits less) chunk.0.0) (λ chunk _. more chunk chunk.0.0)
+  where
+    by : (chunk : Chunked) → chunked chunk ≤ most → chunks_in steps chunk.1 chunk.0.1 (before ++ chunk.0.2) (length before) window (length before + most) ≡ Keep content (after-content before) most (chunks_in steps chunk.1 chunk.0.1 chunk.0.2 0 window big) → (last : Bool)
+      → cond last (some (before ++ chunk.0.2, chunk.1)) (chunks_in steps chunk.1 chunk.0.1 (before ++ chunk.0.2) (length before) window (length before + most))
+      ≡ Keep content (after-content before) most (cond last (some (chunk.0.2, chunk.1)) (chunks_in steps chunk.1 chunk.0.1 chunk.0.2 0 window big))
+    by chunk fits _ true = keep-in content (after-content before) most (chunk.0.2, chunk.1) fits
+    by chunk fits deep false = deep
+    more : (chunk : Chunked) (last : Bool) → Least content (chunked chunk) (cond last (some (chunk.0.2, chunk.1)) (chunks_in steps chunk.1 chunk.0.1 chunk.0.2 0 window big))
+    more chunk true = least-this content (chunked chunk) (chunk.0.2, chunk.1) omega
+    more chunk false = chunks-long steps window big chunk.1 chunk.0.1 chunk.0.2
+
+-- ---- Whole frames
+
+drop-before : (before out : List ℕ) → drop (length before) (before ++ out) ≡ out
+drop-before [] out = refl
+drop-before (_ ∷ before) out = drop-before before out
+
+eqb-yes : (a b : ℕ) → eqb a b ≡ true → a ≡ b
+eqb-yes a b is = grind only is
+
+eqb-shift : (n a b : ℕ) → eqb (n + a) (n + b) ≡ eqb a b
+eqb-shift n a b = by (eqb a b) refl
+  where
+    by : (same : Bool) → eqb a b ≡ same → eqb (n + a) (n + b) ≡ same
+    by true is = grind only is
+    by false is = grind only is
+
+abbrev Summed : (summed : Bool) (sum : ℕ) (out text : List ℕ) → Read
+Summed summed sum out text = cond summed (on_some (number_in 4 text) (λ it. cond (eqb it.0 sum) (some (out, it.1)) none)) (some (out, text))
+
+summed-out : (summed : Bool) (sum : ℕ) (out text : List ℕ) (it : List ℕ × List ℕ) → Summed summed sum out text ≡ some it → out ≡ it.0
+summed-out false sum out text it is = grind only is
+summed-out true sum out text it is =
+  let (read, _, is) = held (number_in 4 text) (λ it. cond (eqb it.0 sum) (some (out, it.1)) none) it is in by read (eqb read.0 sum) is
+  where
+    by : (read : ℕ × List ℕ) (fine : Bool) → cond fine (some (out, read.1)) none ≡ some it → out ≡ it.0
+    by read true is = grind only is
+    by read false is = absurd (grind only is)
+
+summed-cut : (before : List ℕ) (most : ℕ) (summed : Bool) (sum : ℕ) (out text : List ℕ) → length out ≤ most → Summed summed sum (before ++ out) text ≡ Keep content (after-content before) most (Summed summed sum out text)
+summed-cut before most false sum out text fits = keep-in content (after-content before) most (out, text) fits
+summed-cut before most true sum out text fits = keep-each content (after-content before) most (number_in 4 text) (λ it. cond (eqb it.0 sum) (some (before ++ out, it.1)) none) (λ it. cond (eqb it.0 sum) (some (out, it.1)) none) (λ it _. by it (eqb it.0 sum))
+  where
+    by : (it : ℕ × List ℕ) (fine : Bool) → cond fine (some (before ++ out, it.1)) none ≡ Keep content (after-content before) most (cond fine (some (out, it.1)) none)
+    by it true = keep-in content (after-content before) most (out, it.1) fits
+    by it false = refl
+
+checked-out : (window end : ℕ) (sized summed : Bool) (out text : List ℕ) (it : List ℕ × List ℕ) → checked (window, sized, end, summed) 0 out text ≡ some it → (out ≡ it.0) × (sized ≡ true → length out ≡ end)
+checked-out window end sized summed out text it = by sized (eqb (length out) end) refl
+  where
+    by : (sized same : Bool) → eqb (length out) end ≡ same → cond (sized && cond same false true) none (Summed summed (xxh64_low out) out text) ≡ some it → (out ≡ it.0) × (sized ≡ true → length out ≡ end)
+    by false _ _ is = (summed-out summed (xxh64_low out) out text it is, λ no-size. absurd (grind only no-size))
+    by true true same is = (summed-out summed (xxh64_low out) out text it is, λ _. eqb-yes (length out) end same)
+    by true false _ is = absurd (grind only is)
+
+-- With a size in the header both ends are the same distance from the start.
+checked-cut : (before : List ℕ) (most window near end : ℕ) (sized summed : Bool) (out text : List ℕ) → length out ≤ most → (sized ≡ true → near ≡ end)
+  → checked (window, sized, length before + near, summed) (length before) (before ++ out) text ≡ Keep content (after-content before) most (checked (window, sized, end, summed) 0 out text)
+checked-cut before most window near end sized summed out text fits same =
+  ap (λ sum. cond (sized && cond (eqb (length (before ++ out)) (length before + near)) false true) none (Summed summed sum (before ++ out) text)) (ap xxh64_low (drop-before before out))
+    ∙ by sized same
+  where
+    New : Read
+    New = Summed summed (xxh64_low out) (before ++ out) text
+    Old : Read
+    Old = Summed summed (xxh64_low out) out text
+    either : (bad : Bool) → cond bad none New ≡ Keep content (after-content before) most (cond bad none Old)
+    either true = refl
+    either false = summed-cut before most summed (xxh64_low out) out text fits
+    by : (sized : Bool) → (sized ≡ true → near ≡ end) → cond (sized && cond (eqb (length (before ++ out)) (length before + near)) false true) none New ≡ Keep content (after-content before) most (cond (sized && cond (eqb (length out) end) false true) none Old)
+    by false _ = either false
+    by true same = ap (λ equal. cond (cond equal false true) none New)
+        (ap (λ n. eqb n (length before + near)) (length-append before out) ∙ eqb-shift (length before) (length out) near ∙ ap (eqb (length out)) (same refl))
+      ∙ either (cond (eqb (length out) end) false true)
+
+payload-cut : (before : List ℕ) (most window near end : ℕ) (sized summed : Bool) (text : List ℕ) → near ≤ end → near ≤ most → (sized ≡ true → near ≡ end) → (sized ≡ false → near ≡ most)
+  → payload_in text before (window, sized, length before + near, summed) ≡ Keep content (after-content before) most (payload_in text [] (window, sized, end, summed))
+payload-cut before most window near end sized summed text less small same free =
+  ap (λ out. on_some (chunks_in (length text) text fresh out (length before) window (length before + near)) New) (sym (append-nil before))
+    ∙ ap (λ it. on_some it New) (chunks-cut (length text) before near end window text fresh [] omega less)
+    ∙ keep-over content (after-content before) content (after-content before) near most (chunks_in (length text) text fresh [] 0 window end) New Old
+        (λ body _ fits. checked-cut before most window near end sized summed body.0 body.1 (omega only (fits, small)) same)
+        (λ body _ large it is. let (one, two) = checked-out window end sized summed body.0 body.1 it is in let long = ap length one in by sized same free body it two large long)
+  where
+    New : List ℕ × List ℕ → Read
+    New body = checked (window, sized, length before + near, summed) (length before) body.0 body.1
+    Old : List ℕ × List ℕ → Read
+    Old body = checked (window, sized, end, summed) 0 body.0 body.1
+    by : (sized : Bool) → (sized ≡ true → near ≡ end) → (sized ≡ false → near ≡ most) → (body it : List ℕ × List ℕ) → (sized ≡ true → length body.0 ≡ end) → near < length body.0 → length body.0 ≡ length it.0 → suc most ≤ length it.0
+    by true same _ body it whole large long = absurd (let one = same refl in let two = whole refl in omega only (one, two, large))
+    by false _ free body it _ large long = let one = free refl in omega only (one, large, long)
+
+abbrev Headed : Type 0
+Headed = Header × List ℕ
+
+abbrev Sizes : (window form : ℕ) (single summed : Bool) (start expected : ℕ) → ℕ × List ℕ → Option Headed
+Sizes window form single summed start expected size = cond (ltb (expected - start) (size.0 + cond (eqb form 2) 256 0)) none
+  (some ((cond single (size.0 + cond (eqb form 2) 256 0) window, true, start + (size.0 + cond (eqb form 2) 256 0), summed), size.1))
+
+abbrev Body : (out : List ℕ) → Headed → Read
+Body out header = payload_in header.1 out header.0
+
+sized-cut : (before : List ℕ) (most big long window : ℕ) (single summed : Bool) (text : List ℕ) → most ≤ big
+  → on_some (size_in text long window single summed (length before) (length before + most)) (Body before) ≡ Keep content (after-content before) most (on_some (size_in text long window single summed 0 big) (Body []))
+sized-cut before most big long window single summed text less = by (eqb long 0)
+  where
+    one : (size : ℕ × List ℕ) (n w : ℕ) → (tight loose : Bool) → ltb (length before + most - length before) n ≡ tight → ltb (big - 0) n ≡ loose
+      → on_some (cond tight none (some ((w, true, length before + n, summed), size.1))) (Body before) ≡ Keep content (after-content before) most (on_some (cond loose none (some ((w, true, 0 + n, summed), size.1))) (Body []))
+    one size n w true true _ _ = refl
+    one size n w true false far _ = keep-out content (after-content before) most (payload_in size.1 [] (w, true, 0 + n, summed)) (λ it is.
+      let (body, _, is) = held (chunks_in (length size.1) size.1 fresh [] 0 w (0 + n)) (λ body. checked (w, true, 0 + n, summed) 0 body.0 body.1) it is in
+      let (same, whole) = checked-out w (0 + n) true summed body.0 body.1 it is in let a = ap length same in let b = whole refl in let c : length before + most - length before < n = grind only far in omega only (a, b, c))
+    one size n w false true near far = absurd (let a : n ≤ length before + most - length before = grind only near in let b : big - 0 < n = grind only far in omega only (a, b, less))
+    one size n w false false near _ = payload-cut before most w n (0 + n) true summed size.1 omega (let a : n ≤ length before + most - length before = grind only near in omega only a) (λ _. omega) (λ not. absurd (grind only not))
+    by : (bare : Bool) → on_some (cond bare (some ((window, false, length before + most, summed), text)) (on_some (number_in long text) (Sizes window long single summed (length before) (length before + most)))) (Body before)
+      ≡ Keep content (after-content before) most (on_some (cond bare (some ((window, false, big, summed), text)) (on_some (number_in long text) (Sizes window long single summed 0 big))) (Body []))
+    by true = payload-cut before most window most big false summed text less omega (λ not. absurd (grind only not)) (λ _. refl)
+    by false = with-size (number_in long text)
+      where
+        with-size : (it : Option (ℕ × List ℕ)) → on_some (on_some it (Sizes window long single summed (length before) (length before + most))) (Body before) ≡ Keep content (after-content before) most (on_some (on_some it (Sizes window long single summed 0 big)) (Body []))
+        with-size none = refl
+        with-size (some size) = one size (size.0 + cond (eqb long 2) 256 0) (cond single (size.0 + cond (eqb long 2) 256 0) window)
+          (ltb (length before + most - length before) (size.0 + cond (eqb long 2) 256 0)) (ltb (big - 0) (size.0 + cond (eqb long 2) 256 0)) refl refl
+
+-- What one frame adds is what it holds by itself, if that fits.
+pub frame-cut : (before : List ℕ) (most big : ℕ) (text : List ℕ) → most ≤ big → frame_in text before (length before + most) ≡ Keep content (after-content before) most (frame_in text [] big)
+frame-cut before most big text less = with-flags (byte_in text)
+  where
+    Named : (start expected : ℕ) (flags : ℕ × List ℕ) → ℕ × List ℕ → ℕ × List ℕ → Option Headed
+    Named start expected flags window named = cond (cond (eqb named.0 0) true (eqb named.0 0))
+      (size_in named.1 (size_long (flags.0 / 64) (eqb (flags.0 / 32 % 2) 1)) window.0 (eqb (flags.0 / 32 % 2) 1) (eqb (flags.0 / 4 % 2) 1) start expected) none
+    Windowed : (start expected : ℕ) (flags : ℕ × List ℕ) → ℕ × List ℕ → Option Headed
+    Windowed start expected flags window = on_some (number_in (id_long (flags.0 % 4)) window.1) (Named start expected flags window)
+    Flagged : (start expected : ℕ) → ℕ × List ℕ → Option Headed
+    Flagged start expected flags = cond (eqb (flags.0 / 8 % 2) 0) (on_some (window_in (eqb (flags.0 / 32 % 2) 1) flags.1) (Windowed start expected flags)) none
+    Same : Option Headed → Option Headed → Type 0
+    Same new old = on_some new (Body before) ≡ Keep content (after-content before) most (on_some old (Body []))
+    with-name : (flags window named : ℕ × List ℕ) (fine : Bool)
+      → Same (cond fine (size_in named.1 (size_long (flags.0 / 64) (eqb (flags.0 / 32 % 2) 1)) window.0 (eqb (flags.0 / 32 % 2) 1) (eqb (flags.0 / 4 % 2) 1) (length before) (length before + most)) none)
+             (cond fine (size_in named.1 (size_long (flags.0 / 64) (eqb (flags.0 / 32 % 2) 1)) window.0 (eqb (flags.0 / 32 % 2) 1) (eqb (flags.0 / 4 % 2) 1) 0 big) none)
+    with-name flags window named false = refl
+    with-name flags window named true = sized-cut before most big (size_long (flags.0 / 64) (eqb (flags.0 / 32 % 2) 1)) window.0 (eqb (flags.0 / 32 % 2) 1) (eqb (flags.0 / 4 % 2) 1) named.1 less
+    with-names : (flags window : ℕ × List ℕ) (it : Option (ℕ × List ℕ)) → Same (on_some it (Named (length before) (length before + most) flags window)) (on_some it (Named 0 big flags window))
+    with-names flags window none = refl
+    with-names flags window (some named) = with-name flags window named (cond (eqb named.0 0) true (eqb named.0 0))
+    with-window : (flags : ℕ × List ℕ) (it : Option (ℕ × List ℕ)) → Same (on_some it (Windowed (length before) (length before + most) flags)) (on_some it (Windowed 0 big flags))
+    with-window flags none = refl
+    with-window flags (some window) = with-names flags window (number_in (id_long (flags.0 % 4)) window.1)
+    with-kind : (flags : ℕ × List ℕ) (fine : Bool) → Same (cond fine (on_some (window_in (eqb (flags.0 / 32 % 2) 1) flags.1) (Windowed (length before) (length before + most) flags)) none)
+      (cond fine (on_some (window_in (eqb (flags.0 / 32 % 2) 1) flags.1) (Windowed 0 big flags)) none)
+    with-kind flags false = refl
+    with-kind flags true = with-window flags (window_in (eqb (flags.0 / 32 % 2) 1) flags.1)
+    with-flags : (it : Option (ℕ × List ℕ)) → Same (on_some it (Flagged (length before) (length before + most))) (on_some it (Flagged 0 big))
+    with-flags none = refl
+    with-flags (some flags) = with-kind flags (eqb (flags.0 / 8 % 2) 0)

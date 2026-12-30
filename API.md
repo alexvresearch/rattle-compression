@@ -3,7 +3,8 @@
 Import from `compression`. The [guide](docs/README.md) helps to choose a format.
 
 Whole-buffer readers return `Option<Vec<u8>>`. `None` means that the input is damaged, incomplete,
-too large for the limit, or uses something that isn't supported. Writers return `Vec<u8>`
+too large for the limit, or uses something that isn't supported. The [`checked`](#errors-that-say-what-is-wrong-unreleased-on-main)
+readers say which. Writers return `Vec<u8>`
 except where noted below.
 
 ## Formats
@@ -231,6 +232,58 @@ brotli -d -c opaque.a8.br | wc -c
 Expect 65,536 bytes. For short runs, framing can cost more than storing
 the input directly. This writer assumes a known fill value and length.
 It does not scan a general buffer for runs.
+
+## Errors that say what is wrong (unreleased on main)
+
+`checked` has the whole-buffer readers again, with a `Result`. When there is output,
+it is exactly what the plain reader gives.
+
+| Call | The same as |
+| --- | --- |
+| `checked::gzip(input, &limits)` | `gzip::decode_within` |
+| `checked::zstd(input, &limits)` | `zstd::decode_within` |
+| `checked::lz4(input, &limits)` | `lz4::decode_frames_within` |
+| `checked::zlib(input, limit)`, `checked::raw(input, limit)` | `zlib::decode_within`, `raw::decode_within` |
+| `checked::snappy(input, size)` | `snappy::decode` |
+
+| `Fault` | What it means |
+| --- | --- |
+| `Incomplete` | The input stops too early, with no fault found so far |
+| `Damaged` | No bytes after this input could make it right |
+| `Trailing(n)` | A complete stream, and then `n` bytes that don't belong to it |
+| `Dictionary(id)` | It needs a dictionary. For zlib, `id` is the checksum of the dictionary |
+| `Output`, `Window`, `Header`, `Frames` | It passes this budget |
+| `Size(n)` | A Snappy block that says it holds `n` bytes, which isn't the size you gave |
+
+It is proved that `Damaged` input stays unreadable whatever follows it, so a good file that
+was cut off is never called `Damaged`. The other direction isn't: some damaged input is called
+`Incomplete`, such as one with a changed length, or a wrong code table that isn't all there yet. In GZIP, LZ4 and Zstandard files another frame can follow, so
+stray bytes at the end are `Incomplete` or `Damaged` and not `Trailing`.
+
+### Budgets
+
+`Limits::output(n)` takes what the plain reader takes. Lower the rest as you need.
+
+```rust
+let limits = Limits { window: 8 << 20, frames: 100, ..Limits::output(16 << 20) };
+```
+
+| Field | What it counts |
+| --- | --- |
+| `output` | The bytes of all frames together |
+| `window` | How far back the copies of a Zstandard frame can ask to reach. The most is 512 MiB, and other formats have at most 64 KiB |
+| `header` | Extra fields, names, comments and header checksums of all GZIP members together |
+| `frames` | Members or frames, with those to skip. This stops a flood of empty ones |
+
+Tables and scratch space need no budget, because their formats limit them. DEFLATE
+codes have at most 320 symbols. The largest Zstandard tables have 2,048 entries,
+and its decoded literals fit one block of 128 KiB. A size in a header is compared
+with the budget before anything grows, so a header that promises 4 GiB costs nothing.
+
+To find out what is wrong, the input is read a second time in pieces, which keep
+no output. So only refused input takes longer.
+
+[Answer an upload](examples/checked.rt)
 
 ## Reading in pieces (unreleased on main)
 

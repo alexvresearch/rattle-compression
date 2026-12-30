@@ -6,6 +6,7 @@
 #![total]
 
 pub use compression_brotli as brotli;
+pub use compression_checked as checked;
 pub use compression_codecs::{Progress, adler, crc, gzip, hybrid, raw, snappy, snappy_frames, zlib};
 pub use compression_lz4 as lz4;
 pub use compression_pages as pages;

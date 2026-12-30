@@ -355,6 +355,18 @@ fn member<'a>(input: &'a [u8], out: &mut Vec<u8>, found: bool, limit: usize) -> 
     Some((true, rest))
 }
 
+/// Read the first frame of a sequence, and return its content with what follows
+/// the frame. A frame to skip has no content.
+pub fn decode_next<'a>(input: &'a [u8], limit: usize) -> Option<(Vec<u8>, &'a [u8])>
+    ensures exact { elim result [ Some it ↦ Some (it.0, it.1.now) | None ↦ None ] ≡ specs.lz4_step input.now limit }
+    ensures room { (it : _) → result ≡ Some it → length it.0 ≤ limit }
+    ensures shorter { (it : _) → result ≡ Some it → length it.1.now < length input.now }
+{
+    let mut out = Vec::new();
+    let (_, rest) = member(input, &mut out, false, limit)?;
+    Some((out, rest))
+}
+
 /// Read one or more data frames and any skippable frames under a total
 /// decoded byte limit. An invalid suffix rejects the entire sequence.
 pub fn decode_frames_within(input: &[u8], limit: usize) -> Option<Vec<u8>>

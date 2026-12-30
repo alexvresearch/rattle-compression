@@ -1,0 +1,258 @@
+from RattleGenerated.Prelude use ThisTarget
+-- The elements of a Snappy block.
+mod Elements {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_checked.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.compression_checked.crate.proofs.Numbers {𝓁} use drop-both, drop-long, drop-more, fits-no, fits-yes, number-none, take-long, take-more
+from Rattle.compression_checked.specs use Early, ElementRead, LowNumber, Scanned
+from Rattle.compression_checked.types use walk-Element
+from Rattle.compression_codecs.specs use ByteList, on_some
+from Rattle.compression_codecs.specs.Cut use copied-long
+from Rattle.compression_codecs.specs.Snappy use byte_in, copied, copy_head, literal_size, little, number_in, snappy_from, snappy_step, taken
+from Rattle.compression_codecs.specs.Shrinks use one-step
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, length-append, take
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+first-is : (text : List ℕ) (byte : ℕ) → get_elem? text 0 ≡ some byte → get_or text 0 0 ≡ byte
+first-is [] byte is = absurd (grind only is)
+first-is (x ∷ text) byte is = grind only is
+
+-- ---- Literals
+
+literal : (expected tag last : ℕ) (out text rest : List ℕ) → tag % 4 ≡ 0 → literal_size (tag / 4) text ≡ some (last, rest) → last < expected - length out
+  → snappy_step expected out tag text ≡ on_some (taken (last + 1) rest) (λ it. some (out ++ it.0, it.1))
+literal expected tag last out text rest plain is room =
+  ap (λ plain. cond plain (Literal (literal_size (tag / 4) text)) (Copy (copy_head tag text))) (let it : eqb (tag % 4) 0 ≡ true = grind only plain in it)
+    ∙ ap Literal is ∙ ap (λ full. cond full none (on_some (taken (last + 1) rest) (λ it. some (out ++ it.0, it.1)))) (fits-no (expected - length out) last room)
+  where
+    Literal : Option (ℕ × List ℕ) → Option (List ℕ × List ℕ)
+    Literal it = on_some it (λ last. cond (leb (expected - length out) last.0) none (on_some (taken (last.0 + 1) last.1) (λ it. some (out ++ it.0, it.1))))
+    Copy : Option ((ℕ × ℕ) × List ℕ) → Option (List ℕ × List ℕ)
+    Copy it = on_some it (λ it. cond (eqb it.0.1 0 || (ltb (length out) it.0.1 || ltb (expected - length out) it.0.0)) none (some (copied it.0.1 it.0.0 out, it.1)))
+
+literal-early : (expected tag last long : ℕ) (out after : List ℕ) → tag % 4 ≡ 0 → literal_size (tag / 4) after ≡ some (last, drop long after) → last < expected - length out → length after - long ≤ last → snappy_step expected out tag after ≡ none
+literal-early expected tag last long out after plain is room short = literal expected tag last out after (drop long after) plain is room
+  ∙ ap (λ fits. on_some {A = List ℕ × List ℕ} (cond fits (some (take (last + 1) (drop long after), drop (last + 1) (drop long after))) none) (λ it. some (out ++ it.0, it.1)))
+      (fits-no (last + 1) (length (drop long after)) (let one = drop-long long after in omega only (one, short)))
+
+literal-whole : (expected tag last long : ℕ) (out after more : List ℕ) → tag % 4 ≡ 0 → literal_size (tag / 4) (after ++ more) ≡ some (last, drop long after ++ more) → last < expected - length out → last < length after - long
+  → snappy_step expected out tag (after ++ more) ≡ some (out ++ take (last + 1) (drop long after), drop (long + (last + 1)) after ++ more)
+literal-whole expected tag last long out after more plain is room enough =
+  let size : last + 1 ≤ length (drop long after) = (let one = drop-long long after in omega only (one, enough)) in
+  literal expected tag last out (after ++ more) (drop long after ++ more) plain is room
+    ∙ ap (λ fits. on_some {A = List ℕ × List ℕ} (cond fits (some (take (last + 1) (drop long after ++ more), drop (last + 1) (drop long after ++ more))) none) (λ it. some (out ++ it.0, it.1)))
+        (fits-yes (last + 1) (length (drop long after ++ more)) (let one = length-append (drop long after) more in omega only (one, size)))
+    ∙ (λ i. some (out ++ take-more (last + 1) (drop long after) more size i, (drop-more (last + 1) (drop long after) more size ∙ ap (λ text. text ++ more) (drop-both long (last + 1) after)) i))
+
+short-size : (code : ℕ) (text : List ℕ) → code < 60 → literal_size code text ≡ some (code, text)
+short-size code text less = ap (λ short. cond short (some (code, text)) (number_in (code - 59) text)) (let it : ltb code 60 ≡ true = grind only less in it)
+
+long-size : (code : ℕ) (text : List ℕ) → 60 ≤ code → literal_size code text ≡ number_in (code - 59) text
+long-size code text less = ap (λ short. cond short (some (code, text)) (number_in (code - 59) text)) (let it : ltb code 60 ≡ false = grind only less in it)
+
+-- ---- Copies
+
+one-byte : (text rest : List ℕ) (low : ℕ) → number_in 1 text ≡ some (low, rest) → byte_in text ≡ some (low, rest)
+one-byte [] rest low is = absurd (let one = sym (number-none 1 [] omega) ∙ is in grind only one)
+one-byte (x ∷ text) rest low is = ap (λ n. some (n, text)) (let it : x ≡ x + 256 * 0 = omega in it)
+  ∙ sym (ap (λ fits. on_some {A = List ℕ × List ℕ} (cond fits (some (x ∷ [], text)) none) (λ it. some (little it.0, it.1))) (fits-yes 1 (length (x ∷ text)) omega)) ∙ is
+
+near-head : (tag low : ℕ) (text rest : List ℕ) → tag % 4 ≡ 1 → number_in 1 text ≡ some (low, rest) → copy_head tag text ≡ some ((tag / 4 % 8 + 4, tag / 32 * 256 + low), rest)
+near-head tag low text rest near is =
+  ap (λ near. cond near (on_some (byte_in text) (λ low. some ((tag / 4 % 8 + 4, tag / 32 * 256 + low.0), low.1))) (on_some (number_in (cond (eqb (tag % 4) 2) 2 4) text) (λ offset. some ((tag / 4 + 1, offset.0), offset.1)))) (let it : eqb (tag % 4) 1 ≡ true = grind only near in it)
+    ∙ ap (λ it. on_some it (λ low. some ((tag / 4 % 8 + 4, tag / 32 * 256 + low.0), low.1))) (one-byte text rest low is)
+
+far-head : (tag low count : ℕ) (text rest : List ℕ) → (tag % 4 ≡ 1 → ⊥) → cond (eqb (tag % 4) 2) 2 4 ≡ count → number_in count text ≡ some (low, rest) → copy_head tag text ≡ some ((tag / 4 + 1, low), rest)
+far-head tag low count text rest near long is =
+  ap (λ near. cond near (on_some (byte_in text) (λ low. some ((tag / 4 % 8 + 4, tag / 32 * 256 + low.0), low.1))) (on_some (number_in (cond (eqb (tag % 4) 2) 2 4) text) (λ offset. some ((tag / 4 + 1, offset.0), offset.1)))) (let it : eqb (tag % 4) 1 ≡ false = grind only near in it)
+    ∙ ap (λ count. on_some (number_in count text) (λ offset. some ((tag / 4 + 1, offset.0), offset.1))) long
+    ∙ ap (λ it. on_some it (λ offset. some ((tag / 4 + 1, offset.0), offset.1))) is
+
+copy : (expected tag len offset : ℕ) (out text rest : List ℕ) → (tag % 4 ≡ 0 → ⊥) → copy_head tag text ≡ some ((len, offset), rest) → (offset ≡ 0 → ⊥) → offset ≤ length out → len ≤ expected - length out
+  → snappy_step expected out tag text ≡ some (copied offset len out, rest)
+copy expected tag len offset out text rest not is one two three =
+  ap (λ plain. cond plain (Literal (literal_size (tag / 4) text)) (Copy (copy_head tag text))) (let it : eqb (tag % 4) 0 ≡ false = grind only not in it)
+    ∙ ap Copy is ∙ ap (λ bad. cond bad none (some (copied offset len out, rest))) (let it : (eqb offset 0 || (ltb (length out) offset || ltb (expected - length out) len)) ≡ false = grind only (one, two, three) in it)
+  where
+    Literal : Option (ℕ × List ℕ) → Option (List ℕ × List ℕ)
+    Literal it = on_some it (λ last. cond (leb (expected - length out) last.0) none (on_some (taken (last.0 + 1) last.1) (λ it. some (out ++ it.0, it.1))))
+    Copy : Option ((ℕ × ℕ) × List ℕ) → Option (List ℕ × List ℕ)
+    Copy it = on_some it (λ it. cond (eqb it.0.1 0 || (ltb (length out) it.0.1 || ltb (expected - length out) it.0.0)) none (some (copied it.0.1 it.0.0 out, it.1)))
+
+-- ---- One element
+
+-- A number of one byte is that byte.
+one-low : (text rest : List ℕ) (low : ℕ) → ByteList text → number_in 1 text ≡ some (low, rest) → low < 256
+one-low text rest low fits is = by text fits (one-byte text rest low is)
+  where
+    by : (text : List ℕ) → ByteList text → byte_in text ≡ some (low, rest) → low < 256
+    by [] _ is = absurd (grind only is)
+    by (x ∷ text) fits is = let one : x ≡ low = grind only is in subst (λ n. n < 256) one (fits 0 x refl)
+
+number-of : (count : ℕ) (text : List ℕ) (value : ℕ) → LowNumber count text (some value) → number_in count text ≡ some (value, drop count text)
+number-of count text value (_, is) = ap (number_in count) (sym (append-nil text)) ∙ is [] ∙ ap (λ rest. some (value, rest)) (append-nil (drop count text))
+
+-- The size of a literal, whether it stands in the tag or after it.
+abbrev Sized : (after : List ℕ) (code last long : ℕ) → Type 0
+Sized after code last long = (long ≤ length after) × ((more : List ℕ) → literal_size code (after ++ more) ≡ some (last, drop long after ++ more))
+
+sized-short : (after : List ℕ) (code : ℕ) → code < 60 → Sized after code code 0
+sized-short after code less = (omega, λ more. short-size code (after ++ more) less)
+
+sized-long : (after : List ℕ) (code last long : ℕ) → 60 ≤ code → long ≡ code - 59 → LowNumber long after (some last) → Sized after code last long
+sized-long after code last long less is (fits, number) = (fits, λ more. long-size code (after ++ more) less ∙ ap (λ count. number_in count (after ++ more)) (sym is) ∙ number more)
+
+at-end : (after : List ℕ) (code last long : ℕ) → Sized after code last long → literal_size code after ≡ some (last, drop long after)
+at-end after code last long (_, is) = ap (literal_size code) (sym (append-nil after)) ∙ is [] ∙ ap (λ rest. some (last, rest)) (append-nil (drop long after))
+
+pub walk-element-returns-then-len-last : needs.walk-element-returns-then-len-last-goal {𝓁}
+walk-element-returns-then-len-last known out same =
+  let rest = known.args.rest.now in let tag = known.element-rest.value in let after = drop 1 rest in let last = known.if-long-eq0.last in let long = known.if-tag-lt60.long in
+  let tag-is : known.tag.result ≡ tag = known.tag.is in let plain : tag % 4 ≡ 0 = ap (λ n. n % 4) (sym tag-is) ∙ known.if-tag-eq0.is in
+  let after-is : known.index-after.result.now ≡ after = grind (auto, known.index-after.ensures.value) in
+  let read : LowNumber long after (some known.in-Some.field-0) = subst (λ text. LowNumber long text (some known.in-Some.field-0)) after-is (subst (LowNumber long known.index-after.result.now) known.in-Some.is known.number-number.ensures.value) in
+  let sized : Sized after (tag / 4) last long = elim known.if-tag-lt60.branch [
+      inl small ↦ (let short : tag / 4 < 60 = (let a = small.if-tag-lt60.is in omega only (a, tag-is)) in let none-more = small.long-is in elim known.if-long-eq0.branch [
+          inl way ↦ (let same : last ≡ tag / 4 = way.last-is ∙ way.last.is ∙ ap (λ n. n / 4) tag-is in subst (λ long. Sized after (tag / 4) last long) (sym none-more) (subst (λ last. Sized after (tag / 4) last 0) (sym same) (sized-short after (tag / 4) short)))
+        | inr way ↦ absurd (way.if-long-eq0.is none-more)
+        ])
+    | inr large ↦ (let far : 60 ≤ tag / 4 = (let a = large.if-tag-lt60.is in omega only (a, tag-is)) in let long-is : long ≡ tag / 4 - 59 = large.long-is ∙ large.long.is ∙ ap (λ n. n / 4 - 59) tag-is in elim known.if-long-eq0.branch [
+          inl way ↦ absurd (let a = way.if-long-eq0.is in omega only (a, far, long-is))
+        | inr way ↦ subst (λ last. Sized after (tag / 4) last long) (sym way.last-is) (sized-long after (tag / 4) known.in-Some.field-0 long far long-is read)
+        ])
+    ] in
+  let free : last < known.args.expected - known.args.made = known.if-last-expected.is in let size : known.len.result ≡ length after = known.len.ensures.value ∙ ap length after-is in
+  let tagged = first-is rest tag known.element-rest.is in
+  ap (λ tag. snappy_step known.args.expected out tag after) tagged
+    ∙ literal-early known.args.expected tag last long out after plain (at-end after (tag / 4) last long sized) (omega only (free, same)) (let a = known.if-len-last.is in omega only (a, size))
+
+pub walk-element-returns-then-tag-eq0 : needs.walk-element-returns-then-tag-eq0-goal {𝓁}
+walk-element-returns-then-tag-eq0 known =
+  let rest = known.args.rest.now in let tag = known.element-rest.value in let after = drop 1 rest in let last = known.if-long-eq0.last in let long = known.if-tag-lt60.long in
+  let tag-is : known.tag.result ≡ tag = known.tag.is in let plain : tag % 4 ≡ 0 = ap (λ n. n % 4) (sym tag-is) ∙ known.if-tag-eq0.is in
+  let after-is : known.index-after.result.now ≡ after = grind (auto, known.index-after.ensures.value) in
+  let read : LowNumber long after (some known.in-Some.field-0) = subst (λ text. LowNumber long text (some known.in-Some.field-0)) after-is (subst (LowNumber long known.index-after.result.now) known.in-Some.is known.number-number.ensures.value) in
+  let sized : Sized after (tag / 4) last long = elim known.if-tag-lt60.branch [
+      inl small ↦ (let short : tag / 4 < 60 = (let a = small.if-tag-lt60.is in omega only (a, tag-is)) in let none-more = small.long-is in elim known.if-long-eq0.branch [
+          inl way ↦ (let same : last ≡ tag / 4 = way.last-is ∙ way.last.is ∙ ap (λ n. n / 4) tag-is in subst (λ long. Sized after (tag / 4) last long) (sym none-more) (subst (λ last. Sized after (tag / 4) last 0) (sym same) (sized-short after (tag / 4) short)))
+        | inr way ↦ absurd (way.if-long-eq0.is none-more)
+        ])
+    | inr large ↦ (let far : 60 ≤ tag / 4 = (let a = large.if-tag-lt60.is in omega only (a, tag-is)) in let long-is : long ≡ tag / 4 - 59 = large.long-is ∙ large.long.is ∙ ap (λ n. n / 4 - 59) tag-is in elim known.if-long-eq0.branch [
+          inl way ↦ absurd (let a = way.if-long-eq0.is in omega only (a, far, long-is))
+        | inr way ↦ subst (λ last. Sized after (tag / 4) last long) (sym way.last-is) (sized-long after (tag / 4) known.in-Some.field-0 long far long-is read)
+        ])
+    ] in
+  let free : last < known.args.expected - known.args.made = known.if-last-expected.is in let size : known.len.result ≡ length after = known.len.ensures.value ∙ ap length after-is in
+  let tagged = first-is rest tag known.element-rest.is in
+  let enough : last < length after - long = (let a = known.if-len-last.is in omega only (a, size)) in let one = drop-long 1 rest in
+  (omega, omega only (one, enough), omega only free, λ out same.
+    (out ++ take (last + 1) (drop long after)
+    , (let a = length-append out (take (last + 1) (drop long after)) in let b = take-long (last + 1) (drop long after) (let c = drop-long long after in omega only (c, enough)) in omega only (a, b, same))
+    , λ more. ap (λ tag. snappy_step known.args.expected out tag (after ++ more)) tagged
+        ∙ literal-whole known.args.expected tag last long out after more plain (sized.1 more) (omega only (free, same)) enough
+        ∙ ap (λ after. some (out ++ take (last + 1) (drop long (drop 1 rest)), after ++ more)) (drop-both 1 (long + (last + 1)) rest ∙ ap (λ n. drop n rest) (let it : 1 + (long + (last + 1)) ≡ last + 2 + long = omega in it))))
+
+pub walk-element-overflow_add-offset : needs.walk-element-overflow_add-offset-goal {𝓁}
+walk-element-overflow_add-offset known =
+  let text = known.index-after.result.now in let long : known.if-tag-eq1.long ≡ 1 = elim known.if-tag-eq1.branch [ inl way ↦ way.long-is | inr way ↦ absurd (way.if-tag-eq1.is known.if-tag-eq1-3.is) ] in
+  let read = subst (LowNumber known.if-tag-eq1.long text) known.in-Some-number.is known.number-low.ensures.value in
+  let low = one-low text (drop 1 text) known.in-Some-number.field-0 known.index-after.range-items (subst (λ count. number_in count text ≡ some (known.in-Some-number.field-0, drop count text)) long (number-of known.if-tag-eq1.long text known.in-Some-number.field-0 read)) in
+  let one = known.tag.is in let two = known.ranges-rest.value in let three = known.wide_words.address_space in omega only (low, one, two, three)
+
+pub walk-element-returns : needs.walk-element-returns-goal {𝓁}
+walk-element-returns known =
+  let rest = known.args.rest.now in let tag = known.element-rest.value in let after = drop 1 rest in let long = known.if-tag-eq1.long in let low = known.in-Some-number.field-0 in let len = known.if-tag-eq1-2.len in let offset = known.if-tag-eq1-3.offset in
+  let tag-is : known.tag.result ≡ tag = known.tag.is in let not : tag % 4 ≡ 0 → ⊥ = λ is. known.if-tag-eq0.is (ap (λ n. n % 4) tag-is ∙ is) in
+  let after-is : known.index-after.result.now ≡ after = grind (auto, known.index-after.ensures.value) in
+  let read : LowNumber long after (some low) = subst (λ text. LowNumber long text (some low)) after-is (subst (LowNumber long known.index-after.result.now) known.in-Some-number.is known.number-low.ensures.value) in
+  let head : (more : List ℕ) → copy_head tag (after ++ more) ≡ some ((len, offset), drop long after ++ more) = λ more. elim known.if-tag-eq1.branch [
+      inl near ↦ (let far-near : known.if-tag-eq1-3.offset ≡ tag / 32 * 256 + low = elim known.if-tag-eq1-3.branch [ inl way ↦ way.offset-is ∙ way.offset.is ∙ ap (λ n. n / 32 * 256 + low) tag-is | inr way ↦ absurd (way.if-tag-eq1-3.is near.if-tag-eq1.is) ] in let len-near : known.if-tag-eq1-2.len ≡ tag / 4 % 8 + 4 = elim known.if-tag-eq1-2.branch [ inl way ↦ (way.len-is ∙ way.len.is ∙ ap (λ n. n / 4 % 8 + 4) tag-is) | inr way ↦ absurd (way.if-tag-eq1-2.is near.if-tag-eq1.is) ] in let one : tag % 4 ≡ 1 = ap (λ n. n % 4) (sym tag-is) ∙ near.if-tag-eq1.is in
+        near-head tag low (after ++ more) (drop long after ++ more) one (ap (λ count. number_in count (after ++ more)) (sym near.long-is) ∙ read.1 more)
+          ∙ (λ i. some ((sym len-near i
+              , sym far-near i), drop long after ++ more)))
+    | inr far ↦ (let far-far : known.if-tag-eq1-3.offset ≡ low = elim known.if-tag-eq1-3.branch [ inl way ↦ absurd (far.if-tag-eq1.is way.if-tag-eq1-3.is) | inr way ↦ way.offset-is ] in let len-far : known.if-tag-eq1-2.len ≡ tag / 4 + 1 = elim known.if-tag-eq1-2.branch [ inl way ↦ absurd (far.if-tag-eq1.is way.if-tag-eq1-2.is) | inr way ↦ (way.len-is ∙ way.len.is ∙ ap (λ n. n / 4 + 1) tag-is) ] in let not-one : tag % 4 ≡ 1 → ⊥ = λ is. far.if-tag-eq1.is (ap (λ n. n % 4) tag-is ∙ is) in
+        far-head tag low long (after ++ more) (drop long after ++ more) not-one (elim far.if-tag-eq2.branch [
+              inl way ↦ (let two : tag % 4 ≡ 2 = ap (λ n. n % 4) (sym tag-is) ∙ way.if-tag-eq2.is in let is : eqb (tag % 4) 2 ≡ true = grind only two in ap (λ two. cond two 2 4) is ∙ sym (far.long-is ∙ way.long-is))
+            | inr way ↦ (let two : tag % 4 ≡ 2 → ⊥ = λ is. way.if-tag-eq2.is (ap (λ n. n % 4) tag-is ∙ is) in let is : eqb (tag % 4) 2 ≡ false = grind only two in ap (λ two. cond two 2 4) is ∙ sym (far.long-is ∙ way.long-is))
+            ]) (read.1 more)
+          ∙ (λ i. some ((sym len-far i
+              , sym far-far i), drop long after ++ more)))
+    ] in
+  let one = drop-long 1 rest in let some-on = known.requires.some in let fits = read.0 in let room = known.requires.room in let free = known.if-len-expected.is in let near = known.if-offset-made.is in
+  (omega, omega only (one, some-on, fits), omega only (room, free), λ out same.
+    (copied offset len out, (let a = copied-long offset len out in omega only (a, same)), λ more.
+      ap (λ tag. snappy_step known.args.expected out tag (after ++ more)) (first-is rest tag known.element-rest.is)
+        ∙ copy known.args.expected tag len offset out (after ++ more) (drop long after ++ more) not (head more) known.if-offset-eq0.is (omega only (near, same)) (omega only (free, same))
+        ∙ ap (λ after. some (copied offset len out, after ++ more)) (drop-both 1 long rest ∙ ap (λ n. drop n rest) (let it : 1 + long ≡ long + 1 = omega in it))))
+
+-- ---- All of them
+
+-- One element further.
+scan-on : (expected : ℕ) (input rest after out next : List ℕ) (tag : ℕ) → rest ≡ tag ∷ drop 1 rest → Scanned expected input rest out → ((more : List ℕ) → snappy_step expected out tag (drop 1 rest ++ more) ≡ some (next, after ++ more)) → Scanned expected input after next
+scan-on expected input rest after out next tag opens so step more = so more ∙ ap (λ text. snappy_from (length (text ++ more)) expected out (text ++ more)) opens ∙ one-step expected out tag (drop 1 rest ++ more) next (after ++ more) (step more)
+
+opened : (rest : List ℕ) → 0 < length rest → rest ≡ get_or rest 0 0 ∷ drop 1 rest
+opened [] less = absurd (omega only less)
+opened (x ∷ rest) _ = refl
+
+pub walk-early-loop-rest-init : needs.walk-early-loop-rest-init-goal {𝓁}
+walk-early-loop-rest-init known = (omega, [], refl, λ more. refl)
+
+some-left : {this : List ℕ} {empty : Bool} → empty ≡ eqb (length this) 0 → empty ≡ false → 0 < length this
+some-left is not = let one = sym is ∙ not in grind only one
+
+pub walk-early-element-requires-clause-some : needs.walk-early-element-requires-clause-some-goal {𝓁}
+walk-early-element-requires-clause-some known = some-left known.is_empty.ensures.value known.loop-rest-test.is
+
+pub walk-early-element-requires-clause-room : needs.walk-early-element-requires-clause-room-goal {𝓁}
+walk-early-element-requires-clause-room known = known.loop-rest.invariant.0
+
+pub walk-early-overflow_add-made : needs.walk-early-overflow_add-made-goal {𝓁}
+walk-early-overflow_add-made known = let read = subst (ElementRead known.loop-rest.rest.now known.loop-rest.made known.args.expected) known.in-Is.is known.element.ensures.value in let one = read.2 in let two = known.ranges.expected in omega only (one, two)
+
+pub walk-early-index-rest-requires : needs.walk-early-index-rest-requires-goal {𝓁}
+walk-early-index-rest-requires known = let read = subst (ElementRead known.loop-rest.rest.now known.loop-rest.made known.args.expected) known.in-Is.is known.element.ensures.value in read.1
+
+pub walk-early-returns-in-Early : needs.walk-early-returns-in-Early-goal {𝓁}
+walk-early-returns-in-Early known =
+  let (_, out, long, so) = known.loop-rest.invariant in
+  (out, known.loop-rest.rest.now, so, inr (subst (ElementRead known.loop-rest.rest.now known.loop-rest.made known.args.expected) known.in-Early.is known.element.ensures.value out long))
+
+pub walk-early-returns-in-Never : needs.walk-early-returns-in-Never-goal {𝓁}
+walk-early-returns-in-Never known more =
+  let (_, out, long, so) = known.loop-rest.invariant in let rest = known.loop-rest.rest.now in let expected = known.args.expected in
+  let bad = subst (ElementRead rest known.loop-rest.made expected) known.in-Never.is known.element.ensures.value more out long in
+  so more ∙ ap (λ text. snappy_from (length (text ++ more)) expected out (text ++ more)) (opened rest (some-left known.is_empty.ensures.value known.loop-rest-test.is))
+    ∙ ap (λ it. on_some it (λ it. snappy_from (length (drop 1 rest ++ more)) expected it.0 it.1)) bad
+
+pub walk-early-loop-rest-preserved : needs.walk-early-loop-rest-preserved-goal {𝓁}
+walk-early-loop-rest-preserved known =
+  let (_, out, long, so) = known.loop-rest.invariant in let rest = known.loop-rest.rest.now in let expected = known.args.expected in
+  let (_, _, room, goes) = subst (ElementRead rest known.loop-rest.made expected) known.in-Is.is known.element.ensures.value in
+  let (next, size, step) = goes out long in
+  let after : known.index-rest.result.now ≡ drop known.in-Is.field-1 rest = grind (auto, known.index-rest.ensures.value) in
+  ( (let one = known.made.is in omega only (one, room)), next, size ∙ sym known.made.is
+  , subst (λ after. Scanned expected known.args.input.now after next) (sym after)
+      (scan-on expected known.args.input.now rest (drop known.in-Is.field-1 rest) out next (get_or rest 0 0) (opened rest (some-left known.is_empty.ensures.value known.loop-rest-test.is)) so step) )
+
+pub walk-early-loop-rest-smaller : needs.walk-early-loop-rest-smaller-goal {𝓁}
+walk-early-loop-rest-smaller known =
+  let rest = known.loop-rest.rest.now in let (some-on, _, _, _) = subst (ElementRead rest known.loop-rest.made known.args.expected) known.in-Is.is known.element.ensures.value in
+  let after : known.index-rest.result.now ≡ drop known.in-Is.field-1 rest = grind (auto, known.index-rest.ensures.value) in
+  let one = ap length after in let two = drop-long known.in-Is.field-1 rest in let three = some-left {this = rest} known.is_empty.ensures.value known.loop-rest-test.is in omega only (one, two, three, some-on)
+
+pub walk-early-returns : needs.walk-early-returns-goal {𝓁}
+walk-early-returns known =
+  let (_, out, _, so) = known.loop-rest.invariant in
+  (out, known.loop-rest.rest.now, so, inl (nothing known.loop-rest.rest.now (sym known.is_empty.ensures.value ∙ known.loop-rest-test.is)))
+  where
+    nothing : (text : List ℕ) → eqb (length text) 0 ≡ true → text ≡ []
+    nothing [] _ = refl
+    nothing (_ ∷ _) is = absurd (grind only is)

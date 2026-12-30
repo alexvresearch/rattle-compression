@@ -5,6 +5,7 @@ rattle_library(
     visibility = ["//visibility:public"],
     deps = [
         "//compression_brotli:compression_brotli",
+        "//compression_checked:compression_checked",
         "//compression_codecs:compression_codecs",
         "//compression_lz4:compression_lz4",
         "//compression_pages:compression_pages",

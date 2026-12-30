@@ -1,0 +1,231 @@
+//! One stream in small pieces, to find out why it doesn't read.
+
+use crate::Fault;
+use compression_codecs::{Progress, gzip, raw, snappy, zlib};
+
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { use Rattle.compression_codecs.specs as codecs };
+ghost { from native.List use length };
+ghost { from std.List use List, [], ◌∷◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// A reader that gives its output in pieces.
+pub(crate) trait Pieces {
+    /// What the reader gives if this input still comes, and what follows it.
+    ghost come: { Self → List ℕ → specs.Read };
+
+    /// The input after the end.
+    ghost over: { Self → List ℕ };
+
+    fn more(&mut self, input: &[u8], output: &mut Vec<u8>, room: usize) -> Progress
+        ensures same { codecs.Reads (come self.old) (come self.new) input.now output.old output.new room }
+        ensures tells { codecs.Reports result (come self.new) (over self.new) (length output.new - length output.old) room };
+    fn left(&self) -> &[u8]
+        ensures { result.now ≡ over self.now };
+}
+
+impl Pieces for raw::Reader {
+    ghost come = { codecs.raw_to_come };
+    ghost over = { codecs.raw_rest };
+
+    fn more(&mut self, input: &[u8], output: &mut Vec<u8>, room: usize) -> Progress { self.read(input, output, room) }
+    fn left(&self) -> &[u8] { self.rest() }
+}
+
+impl Pieces for zlib::Reader {
+    ghost come = { codecs.zlib_to_come };
+    ghost over = { codecs.zlib_rest };
+
+    fn more(&mut self, input: &[u8], output: &mut Vec<u8>, room: usize) -> Progress { self.read(input, output, room) }
+    fn left(&self) -> &[u8] { self.rest() }
+}
+
+impl Pieces for gzip::Reader {
+    ghost come = { codecs.gzip_to_come };
+    ghost over = { codecs.gzip_rest };
+
+    fn more(&mut self, input: &[u8], output: &mut Vec<u8>, room: usize) -> Progress { self.read(input, output, room) }
+    fn left(&self) -> &[u8] { self.rest() }
+}
+
+/// How a stream ends.
+#[derive(Clone, Copy, Drop, PartialEq, Eq)]
+pub(crate) enum End {
+    /// Complete, with so many bytes after it.
+    Whole(usize),
+    Early,
+    Never,
+    /// Its output is over the limit.
+    Over,
+}
+
+const PIECE: usize = 65536;
+
+/// Read on to the end, or until there is more than `limit`, and keep nothing.
+pub(crate) fn walk<R: Pieces + Drop>(mut reader: R, input: &[u8], limit: usize) -> End
+    ensures { specs.Ends (R-Pieces.come reader) result limit input.now }
+{
+    let mut left = limit;
+    let mut piece = Vec::new();
+    let mut said = reader.more(input, &mut piece, PIECE);
+    loop {
+        if piece.len() > left { return End::Over; }
+        left -= piece.len();
+        match said {
+            Progress::Output => {
+                piece.clear();
+                said = reader.more(&[], &mut piece, PIECE);
+            }
+            Progress::Input => { return End::Early; }
+            Progress::Done => { return End::Whole(reader.left().len()); }
+            Progress::Failed => { return End::Never; }
+        }
+    }
+}
+
+/// Why a stream doesn't read, if nothing can come after it. The reader has no
+/// budget of its own.
+pub(crate) fn blame<R: Pieces + Drop>(reader: R, input: &[u8], limit: usize) -> Fault
+    ensures { specs.Blamed (R-Pieces.come reader) result limit input.now }
+{
+    match walk(reader, input, limit) {
+        End::Whole(rest) => Fault::Trailing(rest),
+        End::Early => Fault::Incomplete,
+        End::Never => Fault::Damaged,
+        End::Over => Fault::Output,
+    }
+}
+
+/// `raw::decode_within`, with an error.
+pub fn raw(input: &[u8], limit: usize) -> Result<Vec<u8>, Fault>
+    ensures { specs.Alone (codecs.plain_step [] specs.endless) (codecs.plain_out [] limit input.now) limit input.now result }
+{
+    match raw::decode_within(input, limit) {
+        Some(out) => Ok(out),
+        None => Err(blame(raw::Reader::new(usize::MAX), input, limit)),
+    }
+}
+
+/// The checksum of the dictionary that a zlib header asks for.
+fn asked(input: &[u8]) -> Option<u32>
+    ensures { result ≡ specs.asked input.now }
+{
+    if input.len() < 6 || input[0] % 16 != 8 || input[0] >= 128 { return None; }
+    if (input[0] as u32 * 256 + input[1] as u32) % 31 != 0 || input[1] / 32 % 2 == 0 { return None; }
+    Some(u32::from_be_bytes([input[2], input[3], input[4], input[5]]))
+}
+
+/// `zlib::decode_within`, with an error.
+pub fn zlib(input: &[u8], limit: usize) -> Result<Vec<u8>, Fault>
+    ensures { specs.ZlibRead (codecs.zlib_out [] limit input.now) (codecs.zlib_step [] specs.endless) limit input.now result }
+{
+    if let Some(out) = zlib::decode_within(input, limit) { return Ok(out); }
+    // No dictionary is an empty one, and 1 is its checksum.
+    if let Some(sum) = asked(input) {
+        if sum != 1 { return Err(Fault::Dictionary(sum)); }
+    }
+    Err(blame(zlib::Reader::new(usize::MAX), input, limit))
+}
+
+/// The number at the front of a Snappy block, and how long it is.
+enum Size { Is(usize, usize), Early, Never }
+
+fn size(input: &[u8]) -> Size
+    ensures { specs.SizeRead input.now result }
+{
+    let mut value = 0u64;
+    let mut unit = 1u64;
+    let mut i = 0usize;
+    while i < 5 {
+        if i >= input.len() { return Size::Early; }
+        let byte = input[i];
+        value += (byte % 128) as u64 * unit;
+        if value >= 4294967296 { return Size::Never; }
+        if byte < 128 { return Size::Is(value as usize, i + 1); }
+        unit *= 128;
+        i += 1;
+    }
+    Size::Never
+}
+
+/// The little-endian number in the next `count` bytes, up to four.
+fn number(rest: &[u8], count: usize) -> Option<usize>
+    requires { count ≤ 4 }
+    ensures { specs.LowNumber count rest.now result }
+{
+    if rest.len() < count { return None; }
+    let mut value = 0usize;
+    let mut i = count;
+    while i > 0 {
+        i -= 1;
+        value = value * 256 + rest[i] as usize;
+    }
+    Some(value)
+}
+
+/// What the next element of a block adds to the output, and how many bytes of
+/// input it takes.
+enum Element { Is(usize, usize), Early, Never }
+
+/// `rest` isn't empty, and `made` bytes of output came before it.
+fn element(rest: &[u8], made: usize, expected: usize) -> Element
+    requires some { 0 < length rest.now }
+    requires room { made ≤ expected }
+    ensures { specs.ElementRead rest.now made expected result }
+{
+    let tag = rest[0] as usize;
+    let after = &rest[1..];
+    if tag % 4 == 0 {
+        let long = if tag / 4 < 60 { 0 } else { tag / 4 - 59 };
+        let Some(number) = number(after, long) else { return Element::Early; };
+        let last = if long == 0 { tag / 4 } else { number };
+        if last >= expected - made { return Element::Never; }
+        if after.len() - long <= last { return Element::Early; }
+        return Element::Is(last + 1, last + 2 + long);
+    }
+    let long = if tag % 4 == 1 { 1 } else if tag % 4 == 2 { 2 } else { 4 };
+    let Some(low) = number(after, long) else { return Element::Early; };
+    let len = if tag % 4 == 1 { tag / 4 % 8 + 4 } else { tag / 4 + 1 };
+    let offset = if tag % 4 == 1 { tag / 32 * 256 + low } else { low };
+    if offset == 0 || offset > made || len > expected - made { return Element::Never; }
+    Element::Is(len, long + 1)
+}
+
+/// Whether more input could make this the elements of a block.
+fn early(input: &[u8], expected: usize) -> bool
+    ensures { specs.Early input.now expected result }
+{
+    let mut rest = input;
+    let mut made = 0usize;
+    while !rest.is_empty() {
+        match element(rest, made, expected) {
+            Element::Is(len, long) => {
+                made += len;
+                rest = &rest[long..];
+            }
+            Element::Early => { return true; }
+            Element::Never => { return false; }
+        }
+    }
+    true
+}
+
+/// `snappy::decode`, with an error. The block says how large its content is, so
+/// a wrong `expected` is found before any of it is read.
+pub fn snappy(input: &[u8], expected: usize) -> Result<Vec<u8>, Fault>
+    ensures { specs.SnappyRead expected input.now result }
+{
+    let start = match size(input) {
+        Size::Early => { return Err(Fault::Incomplete); }
+        Size::Never => { return Err(Fault::Damaged); }
+        Size::Is(size, start) => {
+            if size != expected { return Err(Fault::Size(size)); }
+            start
+        }
+    };
+    match snappy::decode(input, expected) {
+        Some(out) => Ok(out),
+        None => Err(if early(&input[start..], expected) { Fault::Incomplete } else { Fault::Damaged }),
+    }
+}

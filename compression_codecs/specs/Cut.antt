@@ -1,0 +1,414 @@
+-- A budget for the output only ever refuses, and output that came earlier
+-- doesn't matter to what comes.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.compression_codecs.specs.Gzip use Pair, Rows, after_header, after_member, all_bits, block_step, blocks_from, bytes_left, coded_step, crc32, dynamic_in, fixed_pair, member_step, number_bits, pair_in, repeat_step, stored_step, symbol_in, symbol_step, symbols_from
+from Rattle.compression_codecs.specs.Snappy use Read, copied, number_in, on_some, taken
+from Rattle.compression_codecs.specs.Zlib use plain_step
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_or, length, length-append, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌, append-nil, append_assoc
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The same output after `before`, if there are at most `most` bytes of it.
+abbrev pub Cut : (before : List ℕ) (most : ℕ) → Read → Read
+Cut before most it = on_some it (λ it. cond (leb (length it.0) most) (some (before ++ it.0, it.1)) none)
+
+leb-yes : (a b : ℕ) → a ≤ b → leb a b ≡ true
+leb-yes a b less = grind only less
+
+leb-no : (a b : ℕ) → b < a → leb a b ≡ false
+leb-no a b more = grind only more
+
+pub cut-in : (before : List ℕ) (most : ℕ) (made rest : List ℕ) → length made ≤ most → Cut before most (some (made, rest)) ≡ some (before ++ made, rest)
+cut-in before most made rest small = ap (λ fits. cond fits (some (before ++ made, rest)) none) (leb-yes (length made) most small)
+
+pub cut-out : (before : List ℕ) (most : ℕ) (made rest : List ℕ) → most < length made → Cut before most (some (made, rest)) ≡ none
+cut-out before most made rest large = ap (λ fits. cond fits (some (before ++ made, rest)) none) (leb-no (length made) most large)
+
+-- What goes on after a step only adds to it.
+abbrev pub Grows : (List ℕ × List ℕ → Read) → List ℕ × List ℕ → Type 0
+Grows go it = (last : List ℕ × List ℕ) → go it ≡ some last → length it.0 ≤ length last.0
+
+pub cut-all : (before : List ℕ) (most : ℕ) (it : Read) → ((last : List ℕ × List ℕ) → it ≡ some last → most < length last.0) → none ≡ Cut before most it
+cut-all before most none _ = refl
+cut-all before most (some last) large = sym (cut-out before most last.0 last.1 (large last refl))
+
+-- A step and then the rest.
+pub cut-on : (before : List ℕ) (most : ℕ) (step : Read) (new old : List ℕ × List ℕ → Read)
+    → ((it : List ℕ × List ℕ) → step ≡ some it → length it.0 ≤ most → new (before ++ it.0, it.1) ≡ Cut before most (old it))
+    → ((it : List ℕ × List ℕ) → step ≡ some it → Grows old it)
+    → on_some (Cut before most step) new ≡ Cut before most (on_some step old)
+cut-on before most none new old _ _ = refl
+cut-on before most (some it) new old same grows = by (leb (length it.0) most) refl
+  where
+    by : (fits : Bool) → leb (length it.0) most ≡ fits → on_some (cond fits (some (before ++ it.0, it.1)) none) new ≡ Cut before most (old it)
+    by true is = same it refl (grind only is)
+    by false is = cut-all before most (old it) (λ last done. let more = grows it refl last done in let large : most < length it.0 = grind only is in omega only (more, large))
+
+pub on-each : {A : Type 0} (it : Option A) (f g : A → Read) → ((a : A) → it ≡ some a → f a ≡ g a) → on_some it f ≡ on_some it g
+on-each none f g _ = refl
+on-each (some a) f g same = same a refl
+
+pub cut-past : {A : Type 0} (before : List ℕ) (most : ℕ) (it : Option A) (f : A → Read) → on_some it (λ a. Cut before most (f a)) ≡ Cut before most (on_some it f)
+cut-past before most none f = refl
+cut-past before most (some a) f = refl
+
+-- Both at once.
+pub cut-each : {A : Type 0} (before : List ℕ) (most : ℕ) (it : Option A) (new old : A → Read) → ((a : A) → it ≡ some a → new a ≡ Cut before most (old a)) → on_some it new ≡ Cut before most (on_some it old)
+cut-each before most it new old same = on-each it new (λ a. Cut before most (old a)) same ∙ cut-past before most it old
+
+-- ---- Copies
+
+pub got-behind : (before out : List ℕ) (i : ℕ) → get_or (before ++ out) (length before + i) 0 ≡ get_or out i 0
+got-behind [] out i = ap (λ n. get_or out n 0) (let it : 0 + i ≡ i = omega in it)
+got-behind (first ∷ before) out i = ap (λ n. get_or (first ∷ (before ++ out)) n 0) (let it : length (first ∷ before) + i ≡ suc (length before + i) = omega in it) ∙ got-behind before out i
+
+pub copied-behind : (before : List ℕ) (back count : ℕ) (out : List ℕ) → back ≤ length out → copied back count (before ++ out) ≡ before ++ copied back count out
+copied-behind _ _ zero _ _ = refl
+copied-behind before back (suc count) out near =
+  let long = length-append before out in
+  let byte = get_or out (length out - back) 0 in
+  let same : get_or (before ++ out) (length (before ++ out) - back) 0 ≡ byte =
+        ap (λ n. get_or (before ++ out) n 0) (let it : length (before ++ out) - back ≡ length before + (length out - back) = omega (long, near) in it) ∙ got-behind before out (length out - back) in
+  ap (λ it. copied back count ((before ++ out) ++ (it ∷ []))) same ∙ ap (copied back count) (append_assoc before out (byte ∷ []))
+    ∙ copied-behind before back count (out ++ (byte ∷ [])) (let more = length-append out (byte ∷ []) in omega (more, near))
+
+pub copied-long : (back count : ℕ) (out : List ℕ) → length (copied back count out) ≡ length out + count
+copied-long back zero out = omega
+copied-long back (suc count) out =
+  let byte = get_or out (length out - back) 0 in
+  let one = copied-long back count (out ++ (byte ∷ [])) in let two = length-append out (byte ∷ []) in omega (one, two)
+
+-- ---- Symbols
+
+abbrev Copy : (limit start : ℕ) (out : List ℕ) → (ℕ × ℕ) × List ℕ → Read
+Copy limit start out it = cond (ltb (length out - start) it.0.1 || ltb (limit - length out) it.0.0) none (some (copied it.0.1 it.0.0 out, it.1))
+
+copy-cut : (before : List ℕ) (most big : ℕ) (out : List ℕ) (it : (ℕ × ℕ) × List ℕ) → length out ≤ most → most ≤ big
+  → Copy (length before + most) (length before) (before ++ out) it ≡ Cut before most (Copy big 0 out it)
+copy-cut before most big out it here less = by (ltb (length out) it.0.1) refl (ltb (most - length out) it.0.0) refl
+  where
+    long : length (before ++ out) ≡ length before + length out
+    long = length-append before out
+    made : List ℕ
+    made = copied it.0.1 it.0.0 out
+    grown : length made ≡ length out + it.0.0
+    grown = copied-long it.0.1 it.0.0 out
+    near : length (before ++ out) - length before ≡ length out
+    near = omega only long
+    left : length before + most - length (before ++ out) ≡ most - length out
+    left = omega only long
+    first : Copy (length before + most) (length before) (before ++ out) it ≡ cond (ltb (length out) it.0.1 || ltb (most - length out) it.0.0) none (some (copied it.0.1 it.0.0 (before ++ out), it.1))
+    first = (λ i. cond (ltb (near i) it.0.1 || ltb (left i) it.0.0) none (some (copied it.0.1 it.0.0 (before ++ out), it.1)))
+    wide : ltb (length out - 0) it.0.1 ≡ ltb (length out) it.0.1
+    wide = ap (λ n. ltb n it.0.1) (let same : length out - 0 ≡ length out = omega in same)
+    last : cond (ltb (length out) it.0.1 || ltb (big - length out) it.0.0) none (some (made, it.1)) ≡ Copy big 0 out it
+    last = sym (ap (λ far. cond (far || ltb (big - length out) it.0.0) none (some (made, it.1))) wide)
+    over : (full : Bool) → most < length made → none ≡ Cut before most (cond full none (some (made, it.1)))
+    over true _ = refl
+    over false large = sym (cut-out before most made it.1 large)
+    by : (far : Bool) → ltb (length out) it.0.1 ≡ far → (full : Bool) → ltb (most - length out) it.0.0 ≡ full
+      → Copy (length before + most) (length before) (before ++ out) it ≡ Cut before most (Copy big 0 out it)
+    by true far full _ = first ∙ ap (λ b. cond (b || ltb (most - length out) it.0.0) none (some (copied it.0.1 it.0.0 (before ++ out), it.1))) far
+      ∙ ap (Cut before most) (sym (ap (λ b. cond (b || ltb (big - length out) it.0.0) none (some (made, it.1))) far) ∙ last)
+    by false far true full = first ∙ (λ i. cond (far i || full i) none (some (copied it.0.1 it.0.0 (before ++ out), it.1)))
+      ∙ over (ltb (big - length out) it.0.0) (let more : most - length out < it.0.0 = grind only full in omega only (grown, more, here))
+      ∙ ap (Cut before most) (sym (ap (λ b. cond (b || ltb (big - length out) it.0.0) none (some (made, it.1))) far) ∙ last)
+    by false far false full =
+      let fits : it.0.0 ≤ most - length out = grind only full in
+      let room : ltb (big - length out) it.0.0 ≡ false = (let small : it.0.0 ≤ big - length out = omega only (fits, less) in grind only small) in
+      let close : it.0.1 ≤ length out = grind only far in
+      first ∙ (λ i. cond (far i || full i) none (some (copied it.0.1 it.0.0 (before ++ out), it.1)))
+        ∙ ap (λ made. some (made, it.1)) (copied-behind before it.0.1 it.0.0 out close)
+        ∙ sym (cut-in before most made it.1 (omega only (grown, fits, here)))
+        ∙ ap (Cut before most) (sym (λ i. cond (far i || room i) none (some (made, it.1))) ∙ last)
+
+symbol-cut : (before : List ℕ) (most big : ℕ) (distances : Option Rows) (out : List ℕ) (symbol : ℕ) (bits : List ℕ) → length out ≤ most → most ≤ big
+  → symbol_step (length before + most) (length before) distances (before ++ out) symbol bits ≡ Cut before most (symbol_step big 0 distances out symbol bits)
+symbol-cut before most big distances out symbol bits here less = by (ltb symbol 256)
+  where
+    long : length (before ++ out) ≡ length before + length out
+    long = length-append before out
+    next : List ℕ
+    next = out ++ (symbol ∷ [])
+    grown : length next ≡ length out + 1
+    grown = length-append out (symbol ∷ [])
+    plain : (full : Bool) → leb most (length out) ≡ full
+      → cond (leb (length before + most) (length (before ++ out))) none (some ((before ++ out) ++ (symbol ∷ []), bits)) ≡ Cut before most (cond (leb big (length out)) none (some (next, bits)))
+    plain true is =
+      let a : leb (length before + most) (length (before ++ out)) ≡ true = (let one : most ≤ length out = grind only is in leb-yes _ _ (omega only (one, long))) in
+      ap (λ full. cond full none (some ((before ++ out) ++ (symbol ∷ []), bits))) a ∙ over (leb big (length out))
+      where
+        over : (full : Bool) → none ≡ Cut before most (cond full none (some (next, bits)))
+        over true = refl
+        over false = sym (cut-out before most next bits (let one : most ≤ length out = grind only is in omega only (one, grown)))
+    plain false is =
+      let one : length out < most = grind only is in
+      ap (λ full. cond full none (some ((before ++ out) ++ (symbol ∷ []), bits))) (leb-no (length before + most) (length (before ++ out)) (omega only (one, long)))
+        ∙ ap (λ made. some (made, bits)) (append_assoc before out (symbol ∷ []))
+        ∙ sym (cut-in before most next bits (omega only (one, grown)))
+        ∙ ap (λ full. Cut before most (cond full none (some (next, bits)))) (sym (leb-no big (length out) (omega only (one, less))))
+    by : (small : Bool)
+      → cond small (cond (leb (length before + most) (length (before ++ out))) none (some ((before ++ out) ++ (symbol ∷ []), bits))) (repeat_step (length before + most) (length before) distances (before ++ out) symbol bits)
+      ≡ Cut before most (cond small (cond (leb big (length out)) none (some (next, bits))) (repeat_step big 0 distances out symbol bits))
+    by true = plain (leb most (length out)) refl
+    by false = cut-each before most (pair_in distances symbol bits) (Copy (length before + most) (length before) (before ++ out)) (Copy big 0 out) (λ it _. copy-cut before most big out it here less)
+
+-- ---- Output only grows
+
+abbrev pub Longer : (out : List ℕ) → Read → Type 0
+Longer out it = (last : List ℕ × List ℕ) → it ≡ some last → length out ≤ length last.0
+
+longer-this : (out made rest : List ℕ) → length out ≤ length made → Longer out (some (made, rest))
+longer-this out made rest more last is = let same : made ≡ last.0 = grind only is in subst (λ made. length out ≤ length made) same more
+
+longer-not : (out : List ℕ) (full : Bool) (made rest : List ℕ) → length out ≤ length made → Longer out (cond full none (some (made, rest)))
+longer-not out true made rest _ = λ last is. absurd (grind only is)
+longer-not out false made rest more = longer-this out made rest more
+
+longer-if : (out : List ℕ) (fits : Bool) (it : Read) → Longer out it → Longer out (cond fits it none)
+longer-if out true it more = more
+longer-if out false it _ = λ last is. absurd (grind only is)
+
+longer-each : {A : Type 0} (out : List ℕ) (it : Option A) (f : A → Read) → ((a : A) → Longer out (f a)) → Longer out (on_some it f)
+longer-each out none f _ = λ last is. absurd (grind only is)
+longer-each out (some a) f more = more a
+
+longer-on : (out : List ℕ) (it : Read) (go : List ℕ × List ℕ → Read) → Longer out it → ((next : List ℕ × List ℕ) → Longer next.0 (go next)) → Longer out (on_some it go)
+longer-on out none go _ _ last is = absurd (grind only is)
+longer-on out (some next) go one two last is = let a = one next refl in let b = two next last is in omega only (a, b)
+
+symbol-longer : (limit : ℕ) (distances : Option Rows) (out : List ℕ) (symbol : ℕ) (bits : List ℕ) → Longer out (symbol_step limit 0 distances out symbol bits)
+symbol-longer limit distances out symbol bits = by (ltb symbol 256)
+  where
+    by : (small : Bool) → Longer out (cond small (cond (leb limit (length out)) none (some (out ++ (symbol ∷ []), bits))) (repeat_step limit 0 distances out symbol bits))
+    by true = longer-not out (leb limit (length out)) (out ++ (symbol ∷ [])) bits (let long = length-append out (symbol ∷ []) in omega only long)
+    by false = longer-each out (pair_in distances symbol bits) (Copy limit 0 out)
+      (λ it. longer-not out (ltb (length out - 0) it.0.1 || ltb (limit - length out) it.0.0) (copied it.0.1 it.0.0 out) it.1 (let long = copied-long it.0.1 it.0.0 out in omega only long))
+
+pub symbols-longer : (steps limit : ℕ) (literals : Rows) (distances : Option Rows) (out bits : List ℕ) → Longer out (symbols_from steps limit 0 literals distances out bits)
+symbols-longer zero limit literals distances out bits = λ last is. absurd (grind only is)
+symbols-longer (suc steps) limit literals distances out bits = longer-each out (symbol_in literals bits) After (λ it. by (λ next. symbols-longer steps limit literals distances next.0 next.1) it (eqb it.0 256))
+  where
+    Go : List ℕ × List ℕ → Read
+    Go it = symbols_from steps limit 0 literals distances it.0 it.1
+    After : ℕ × List ℕ → Read
+    After it = cond (eqb it.0 256) (some (out, it.1)) (on_some (symbol_step limit 0 distances out it.0 it.1) Go)
+    by : ((next : List ℕ × List ℕ) → Longer next.0 (Go next)) → (it : ℕ × List ℕ) (ends : Bool) → Longer out (cond ends (some (out, it.1)) (on_some (symbol_step limit 0 distances out it.0 it.1) Go))
+    by _ it true = longer-this out out it.1 omega
+    by deep it false = longer-on out (symbol_step limit 0 distances out it.0 it.1) Go (symbol-longer limit distances out it.0 it.1) deep
+
+pub symbols-cut : (steps : ℕ) (before : List ℕ) (most big : ℕ) (literals : Rows) (distances : Option Rows) (out bits : List ℕ) → length out ≤ most → most ≤ big
+  → symbols_from steps (length before + most) (length before) literals distances (before ++ out) bits ≡ Cut before most (symbols_from steps big 0 literals distances out bits)
+symbols-cut zero _ _ _ _ _ _ _ _ _ = refl
+symbols-cut (suc steps) before most big literals distances out bits here less = cut-each before most (symbol_in literals bits) New Old (λ it _. by (λ next fits. symbols-cut steps before most big literals distances next.0 next.1 fits less) it (eqb it.0 256))
+  where
+    NewGo : List ℕ × List ℕ → Read
+    NewGo it = symbols_from steps (length before + most) (length before) literals distances it.0 it.1
+    Go : List ℕ × List ℕ → Read
+    Go it = symbols_from steps big 0 literals distances it.0 it.1
+    New : ℕ × List ℕ → Read
+    New it = cond (eqb it.0 256) (some (before ++ out, it.1)) (on_some (symbol_step (length before + most) (length before) distances (before ++ out) it.0 it.1) NewGo)
+    Old : ℕ × List ℕ → Read
+    Old it = cond (eqb it.0 256) (some (out, it.1)) (on_some (symbol_step big 0 distances out it.0 it.1) Go)
+    by : ((next : List ℕ × List ℕ) → length next.0 ≤ most → NewGo (before ++ next.0, next.1) ≡ Cut before most (Go next)) → (it : ℕ × List ℕ) (ends : Bool) → cond ends (some (before ++ out, it.1)) (on_some (symbol_step (length before + most) (length before) distances (before ++ out) it.0 it.1) NewGo)
+      ≡ Cut before most (cond ends (some (out, it.1)) (on_some (symbol_step big 0 distances out it.0 it.1) Go))
+    by _ it true = sym (cut-in before most out it.1 here)
+    by deep it false = ap (λ step. on_some step NewGo) (symbol-cut before most big distances out it.0 it.1 here less)
+      ∙ cut-on before most (symbol_step big 0 distances out it.0 it.1) NewGo Go
+          (λ next _ fits. deep next fits)
+          (λ next _. symbols-longer steps big literals distances next.0 next.1)
+
+-- ---- Blocks
+
+take-long : (count : ℕ) (text : List ℕ) → count ≤ length text → length (take count text) ≡ count
+take-long zero text _ = refl
+take-long (suc count) [] less = absurd (omega only less)
+take-long (suc count) (_ ∷ text) less = ap suc (take-long count text (omega only less))
+
+taken-long : (count : ℕ) (text : List ℕ) (it : List ℕ × List ℕ) → taken count text ≡ some it → length it.0 ≡ count
+taken-long count text it is = by (leb count (length text)) refl is
+  where
+    by : (fits : Bool) → leb count (length text) ≡ fits → cond fits (some (take count text, drop count text)) none ≡ some it → length it.0 ≡ count
+    by true fits is = let same : take count text ≡ it.0 = grind only is in sym (ap length same) ∙ take-long count text (grind only fits)
+    by false _ is = absurd (grind only is)
+
+abbrev Sized : (free : ℕ) (out : List ℕ) → (size turned : ℕ × List ℕ) → Read
+Sized free out size turned = cond (eqb (size.0 + turned.0) 65535 && leb size.0 free) (on_some (taken size.0 turned.1) (λ it. some (out ++ it.0, all_bits it.1))) none
+
+sized-cut : (before : List ℕ) (most big : ℕ) (out : List ℕ) (size turned : ℕ × List ℕ) → length out ≤ most → most ≤ big
+  → Sized (length before + most - length (before ++ out)) (before ++ out) size turned ≡ Cut before most (Sized (big - length out) out size turned)
+sized-cut before most big out size turned here less = by (eqb (size.0 + turned.0) 65535) (leb size.0 (most - length out)) refl
+  where
+    New : List ℕ × List ℕ → Read
+    New it = some ((before ++ out) ++ it.0, all_bits it.1)
+    Old : List ℕ × List ℕ → Read
+    Old it = some (out ++ it.0, all_bits it.1)
+    left : length before + most - length (before ++ out) ≡ most - length out
+    left = let long = length-append before out in omega only long
+    by : (right fits : Bool) → leb size.0 (most - length out) ≡ fits
+      → cond (right && leb size.0 (length before + most - length (before ++ out))) (on_some (taken size.0 turned.1) New) none ≡ Cut before most (cond (right && leb size.0 (big - length out)) (on_some (taken size.0 turned.1) Old) none)
+    by false _ _ = refl
+    by true true is =
+      let one : size.0 ≤ most - length out = grind only is in
+      ap (λ free. cond (leb size.0 free) (on_some (taken size.0 turned.1) New) none) left
+        ∙ ap (λ fits. cond fits (on_some (taken size.0 turned.1) New) none) is
+        ∙ cut-each before most (taken size.0 turned.1) New Old (λ part there. ap (λ made. some (made, all_bits part.1)) (append_assoc before out part.0)
+            ∙ sym (cut-in before most (out ++ part.0) (all_bits part.1) (let a = taken-long size.0 turned.1 part there in let b = length-append out part.0 in omega only (a, b, one, here))))
+        ∙ ap (λ fits. Cut before most (cond fits (on_some (taken size.0 turned.1) Old) none)) (sym (leb-yes size.0 (big - length out) (omega only (one, less))))
+    by true false is =
+      let one : most - length out < size.0 = grind only is in
+      ap (λ free. cond (leb size.0 free) (on_some (taken size.0 turned.1) New) none) left
+        ∙ ap (λ fits. cond fits (on_some (taken size.0 turned.1) New) none) is
+        ∙ over one (leb size.0 (big - length out))
+      where
+        over : most - length out < size.0 → (fits : Bool) → none ≡ Cut before most (cond fits (on_some (taken size.0 turned.1) Old) none)
+        over _ false = refl
+        over large true = parts (taken size.0 turned.1) (λ part there. taken-long size.0 turned.1 part there)
+          where
+            parts : (it : Option (List ℕ × List ℕ)) → ((part : List ℕ × List ℕ) → it ≡ some part → length part.0 ≡ size.0) → none ≡ Cut before most (on_some it Old)
+            parts none _ = refl
+            parts (some part) long = sym (cut-out before most (out ++ part.0) (all_bits part.1) (let a = long part refl in let b = length-append out part.0 in omega only (a, b, large, here)))
+
+stored-cut : (before : List ℕ) (most big : ℕ) (out text : List ℕ) → length out ≤ most → most ≤ big
+  → stored_step (length before + most) (before ++ out) text ≡ Cut before most (stored_step big out text)
+stored-cut before most big out text here less =
+  cut-each before most (number_in 2 text) (λ size. on_some (number_in 2 size.1) (Sized (length before + most - length (before ++ out)) (before ++ out) size)) (λ size. on_some (number_in 2 size.1) (Sized (big - length out) out size))
+    (λ size _. cut-each before most (number_in 2 size.1) (Sized (length before + most - length (before ++ out)) (before ++ out) size) (Sized (big - length out) out size) (λ turned _. sized-cut before most big out size turned here less))
+
+stored-longer : (limit : ℕ) (out text : List ℕ) → Longer out (stored_step limit out text)
+stored-longer limit out text = longer-each out (number_in 2 text) (λ size. on_some (number_in 2 size.1) (Sized (limit - length out) out size))
+  (λ size. longer-each out (number_in 2 size.1) (Sized (limit - length out) out size) (λ turned. longer-if out (eqb (size.0 + turned.0) 65535 && leb size.0 (limit - length out)) (on_some (taken size.0 turned.1) (λ it. some (out ++ it.0, all_bits it.1)))
+    (longer-each out (taken size.0 turned.1) (λ it. some (out ++ it.0, all_bits it.1)) (λ it. longer-this out (out ++ it.0) (all_bits it.1) (let long = length-append out it.0 in omega only long)))))
+
+coded-cut : (before : List ℕ) (most big : ℕ) (out : List ℕ) (codes : Option (Pair × List ℕ)) → length out ≤ most → most ≤ big
+  → coded_step (length before + most) (length before) (before ++ out) codes ≡ Cut before most (coded_step big 0 out codes)
+coded-cut before most big out codes here less = cut-each before most codes (λ it. symbols_from (length it.1) (length before + most) (length before) it.0.0 it.0.1 (before ++ out) it.1) (λ it. symbols_from (length it.1) big 0 it.0.0 it.0.1 out it.1)
+  (λ it _. symbols-cut (length it.1) before most big it.0.0 it.0.1 out it.1 here less)
+
+coded-longer : (limit : ℕ) (out : List ℕ) (codes : Option (Pair × List ℕ)) → Longer out (coded_step limit 0 out codes)
+coded-longer limit out codes = longer-each out codes (λ it. symbols_from (length it.1) limit 0 it.0.0 it.0.1 out it.1) (λ it. symbols-longer (length it.1) limit it.0.0 it.0.1 out it.1)
+
+block-cut : (before : List ℕ) (most big : ℕ) (out : List ℕ) (kind : ℕ) (bits : List ℕ) → length out ≤ most → most ≤ big
+  → block_step (length before + most) (length before) (before ++ out) kind bits ≡ Cut before most (block_step big 0 out kind bits)
+block-cut before most big out kind bits here less = by (eqb kind 0) (eqb kind 1) (eqb kind 2)
+  where
+    fixed : Option (Pair × List ℕ)
+    fixed = on_some fixed_pair (λ pair. some (pair, bits))
+    by : (a b c : Bool)
+      → cond a (stored_step (length before + most) (before ++ out) (bytes_left bits)) (cond b (coded_step (length before + most) (length before) (before ++ out) fixed) (cond c (coded_step (length before + most) (length before) (before ++ out) (dynamic_in bits)) none))
+      ≡ Cut before most (cond a (stored_step big out (bytes_left bits)) (cond b (coded_step big 0 out fixed) (cond c (coded_step big 0 out (dynamic_in bits)) none)))
+    by true _ _ = stored-cut before most big out (bytes_left bits) here less
+    by false true _ = coded-cut before most big out fixed here less
+    by false false true = coded-cut before most big out (dynamic_in bits) here less
+    by false false false = refl
+
+block-longer : (limit : ℕ) (out : List ℕ) (kind : ℕ) (bits : List ℕ) → Longer out (block_step limit 0 out kind bits)
+block-longer limit out kind bits = by (eqb kind 0) (eqb kind 1) (eqb kind 2)
+  where
+    fixed : Option (Pair × List ℕ)
+    fixed = on_some fixed_pair (λ pair. some (pair, bits))
+    by : (a b c : Bool) → Longer out (cond a (stored_step limit out (bytes_left bits)) (cond b (coded_step limit 0 out fixed) (cond c (coded_step limit 0 out (dynamic_in bits)) none)))
+    by true _ _ = stored-longer limit out (bytes_left bits)
+    by false true _ = coded-longer limit out fixed
+    by false false true = coded-longer limit out (dynamic_in bits)
+    by false false false = λ last is. absurd (grind only is)
+
+abbrev Blocks : (steps limit start last : ℕ) → List ℕ × List ℕ → Read
+Blocks steps limit start last it = cond (eqb last 0) (blocks_from steps limit start it.0 it.1) (some it)
+
+pub blocks-longer : (steps limit : ℕ) (out bits : List ℕ) → Longer out (blocks_from steps limit 0 out bits)
+blocks-longer zero limit out bits = λ last is. absurd (grind only is)
+blocks-longer (suc steps) limit out bits = longer-each out (number_bits 1 bits) (λ last. on_some (number_bits 2 last.1) (λ kind. on_some (block_step limit 0 out kind.0 kind.1) (Blocks steps limit 0 last.0)))
+  (λ last. longer-each out (number_bits 2 last.1) (λ kind. on_some (block_step limit 0 out kind.0 kind.1) (Blocks steps limit 0 last.0))
+    (λ kind. longer-on out (block_step limit 0 out kind.0 kind.1) (Blocks steps limit 0 last.0) (block-longer limit out kind.0 kind.1) (λ next. ends (blocks-longer steps limit) next (eqb last.0 0))))
+  where
+    ends : ((out bits : List ℕ) → Longer out (blocks_from steps limit 0 out bits)) → (next : List ℕ × List ℕ) (more : Bool) → Longer next.0 (cond more (blocks_from steps limit 0 next.0 next.1) (some next))
+    ends deep next true = deep next.0 next.1
+    ends _ next false = longer-this next.0 next.0 next.1 omega
+
+pub blocks-cut : (steps : ℕ) (before : List ℕ) (most big : ℕ) (out bits : List ℕ) → length out ≤ most → most ≤ big
+  → blocks_from steps (length before + most) (length before) (before ++ out) bits ≡ Cut before most (blocks_from steps big 0 out bits)
+blocks-cut zero _ _ _ _ _ _ _ = refl
+blocks-cut (suc steps) before most big out bits here less =
+  cut-each before most (number_bits 1 bits) (λ last. on_some (number_bits 2 last.1) (New last.0)) (λ last. on_some (number_bits 2 last.1) (Old last.0))
+    (λ last _. cut-each before most (number_bits 2 last.1) (New last.0) (Old last.0) (λ kind _.
+      ap (λ step. on_some step (Blocks steps (length before + most) (length before) last.0)) (block-cut before most big out kind.0 kind.1 here less)
+        ∙ cut-on before most (block_step big 0 out kind.0 kind.1) (Blocks steps (length before + most) (length before) last.0) (Blocks steps big 0 last.0)
+            (λ next _ fits. ends (λ out bits fits. blocks-cut steps before most big out bits fits less) next fits (eqb last.0 0)) (λ next _. grows next (eqb last.0 0))))
+  where
+    New : ℕ → ℕ × List ℕ → Read
+    New last kind = on_some (block_step (length before + most) (length before) (before ++ out) kind.0 kind.1) (Blocks steps (length before + most) (length before) last)
+    Old : ℕ → ℕ × List ℕ → Read
+    Old last kind = on_some (block_step big 0 out kind.0 kind.1) (Blocks steps big 0 last)
+    ends : ((out bits : List ℕ) → length out ≤ most → blocks_from steps (length before + most) (length before) (before ++ out) bits ≡ Cut before most (blocks_from steps big 0 out bits))
+      → (next : List ℕ × List ℕ) → length next.0 ≤ most → (more : Bool)
+      → cond more (blocks_from steps (length before + most) (length before) (before ++ next.0) next.1) (some (before ++ next.0, next.1)) ≡ Cut before most (cond more (blocks_from steps big 0 next.0 next.1) (some next))
+    ends deep next fits true = deep next.0 next.1 fits
+    ends _ next fits false = sym (cut-in before most next.0 next.1 fits)
+    grows : (next : List ℕ × List ℕ) (more : Bool) → Longer next.0 (cond more (blocks_from steps big 0 next.0 next.1) (some next))
+    grows next true = blocks-longer steps big next.0 next.1
+    grows next false = longer-this next.0 next.0 next.1 omega
+
+-- ---- Streams and members
+
+no-front : (n : ℕ) → 0 + n ≡ n
+no-front n = omega
+
+drop-before : (before made : List ℕ) → drop (length before) (before ++ made) ≡ made
+drop-before [] made = refl
+drop-before (_ ∷ before) made = drop-before before made
+
+pub blocks-within : (steps most big : ℕ) (bits : List ℕ) → most ≤ big → blocks_from steps most 0 [] bits ≡ Cut [] most (blocks_from steps big 0 [] bits)
+blocks-within steps most big bits less = sym (ap (λ limit. blocks_from steps limit 0 [] bits) (no-front most)) ∙ blocks-cut steps [] most big [] bits omega less
+
+-- `limit` only refuses.
+pub plain-cut : (most big : ℕ) (text : List ℕ) → most ≤ big → plain_step [] most text ≡ Cut [] most (plain_step [] big text)
+unfolding plain_step
+plain-cut most big text less = ap (λ limit. on_some (blocks_from (length bits) limit 0 [] bits) Last) (no-front most)
+    ∙ ap (λ it. on_some it Last) (blocks-within (length bits) most big bits less)
+    ∙ cut-on [] most (blocks_from (length bits) big 0 [] bits) Last Last (λ it _ fits. sym (cut-in [] most it.0 (bytes_left it.1) fits)) (λ it _. longer-this it.0 it.0 (bytes_left it.1) omega)
+    ∙ ap (λ limit. Cut [] most (on_some (blocks_from (length bits) limit 0 [] bits) Last)) (sym (no-front big))
+  where
+    bits : List ℕ
+    bits = all_bits text
+    Last : List ℕ × List ℕ → Read
+    Last it = some (it.0, bytes_left it.1)
+
+-- A member reads the same after other output, with what is left of the budget.
+pub member-cut : (before : List ℕ) (most big : ℕ) (text : List ℕ) → most ≤ big → member_step (length before + most) before text ≡ Cut before most (member_step big [] text)
+member-cut before most big text less = cut-each before most (after_header text) New Old (λ rest _.
+    ap (λ out. on_some (blocks_from (length (all_bits rest)) (length before + most) (length before) out (all_bits rest)) NewLast) (sym (append-nil before))
+      ∙ ap (λ it. on_some it NewLast) (blocks-cut (length (all_bits rest)) before most big [] (all_bits rest) omega less)
+      ∙ cut-on before most (blocks_from (length (all_bits rest)) big 0 [] (all_bits rest)) NewLast OldLast (λ it _ fits. last it fits) (λ it _. grows it))
+  where
+    NewLast : List ℕ × List ℕ → Read
+    NewLast it = after_member (length before) it.0 (bytes_left it.1)
+    OldLast : List ℕ × List ℕ → Read
+    OldLast it = after_member 0 it.0 (bytes_left it.1)
+    New : List ℕ → Read
+    New rest = on_some (blocks_from (length (all_bits rest)) (length before + most) (length before) before (all_bits rest)) NewLast
+    Old : List ℕ → Read
+    Old rest = on_some (blocks_from (length (all_bits rest)) big 0 [] (all_bits rest)) OldLast
+    right : (made : List ℕ) (sum size : ℕ) → eqb sum (crc32 (drop (length before) (before ++ made))) && eqb size ((length (before ++ made) - length before) % 2 ^ 32) ≡ eqb sum (crc32 made) && eqb size ((length made - 0) % 2 ^ 32)
+    right made sum size = let long = length-append before made in let same : length (before ++ made) - length before ≡ length made - 0 = omega only long in
+      (λ i. eqb sum (crc32 (drop-before before made i)) && eqb size (same i % 2 ^ 32))
+    last : (it : List ℕ × List ℕ) → length it.0 ≤ most → NewLast (before ++ it.0, it.1) ≡ Cut before most (OldLast it)
+    last it fits = cut-each before most (number_in 4 (bytes_left it.1))
+      (λ sum. on_some (number_in 4 sum.1) (λ size. cond (eqb sum.0 (crc32 (drop (length before) (before ++ it.0))) && eqb size.0 ((length (before ++ it.0) - length before) % 2 ^ 32)) (some (before ++ it.0, size.1)) none))
+      (λ sum. on_some (number_in 4 sum.1) (λ size. cond (eqb sum.0 (crc32 it.0) && eqb size.0 ((length it.0 - 0) % 2 ^ 32)) (some (it.0, size.1)) none))
+      (λ sum _. cut-each before most (number_in 4 sum.1)
+        (λ size. cond (eqb sum.0 (crc32 (drop (length before) (before ++ it.0))) && eqb size.0 ((length (before ++ it.0) - length before) % 2 ^ 32)) (some (before ++ it.0, size.1)) none)
+        (λ size. cond (eqb sum.0 (crc32 it.0) && eqb size.0 ((length it.0 - 0) % 2 ^ 32)) (some (it.0, size.1)) none)
+        (λ size _. ap (λ fine. cond fine (some (before ++ it.0, size.1)) none) (right it.0 sum.0 size.0) ∙ ends (eqb sum.0 (crc32 it.0) && eqb size.0 ((length it.0 - 0) % 2 ^ 32)) size.1))
+      where
+        ends : (fine : Bool) (rest : List ℕ) → cond fine (some (before ++ it.0, rest)) none ≡ Cut before most (cond fine (some (it.0, rest)) none)
+        ends true rest = sym (cut-in before most it.0 rest fits)
+        ends false _ = refl
+    grows : (it : List ℕ × List ℕ) → Longer it.0 (OldLast it)
+    grows it = longer-each it.0 (number_in 4 (bytes_left it.1)) (λ sum. on_some (number_in 4 sum.1) (λ size. cond (eqb sum.0 (crc32 it.0) && eqb size.0 ((length it.0 - 0) % 2 ^ 32)) (some (it.0, size.1)) none))
+      (λ sum. longer-each it.0 (number_in 4 sum.1) (λ size. cond (eqb sum.0 (crc32 it.0) && eqb size.0 ((length it.0 - 0) % 2 ^ 32)) (some (it.0, size.1)) none)
+        (λ size. longer-if it.0 (eqb sum.0 (crc32 it.0) && eqb size.0 ((length it.0 - 0) % 2 ^ 32)) (some (it.0, size.1)) (longer-this it.0 it.0 size.1 omega)))

@@ -1,0 +1,184 @@
+-- A budget for an LZ4 frame only ever refuses.
+pub mod Shorter
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌
+from Rattle.compression_checked.types use Fault, Limits, walk-Element, walk-End, walk-Size
+from Rattle.compression_codecs.specs use ByteList, Reads, Reports, after_header, after_zero, good_start, gzip_within, member_step, size_in, snappy_from, snappy_out, snappy_step
+use Rattle.compression_codecs.specs as codecs
+from Rattle.compression_codecs.types use flow-Progress
+from Rattle.compression_lz4.specs use frames_within, lz4_step
+from Rattle.compression_zstd.specs use decoded_within, frame_step, header_in, id_in
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use eqb
+from native.List use drop, get_or, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The output of one stream or frame, and what follows it.
+abbrev pub Read : Type 0
+Read = Option (List ℕ × List ℕ)
+
+-- More than any output in memory.
+abbrev pub endless : ℕ
+endless = 18446744073709551615
+
+-- What an error says about its input. `step` reads without a budget. For incomplete input it says only that there is
+-- no result, and not that more input would give one.
+abbrev pub Blamed : (step : List ℕ → Read) → Fault → (limit : ℕ) → (input : List ℕ) → Type 0
+Blamed step Fault.Incomplete _ input = step input ≡ none
+Blamed step Fault.Damaged _ input = (more : List ℕ) → ByteList more → step (input ++ more) ≡ none
+Blamed step Fault.Output limit input = (more : List ℕ) (it : List ℕ × List ℕ) → ByteList more → step (input ++ more) ≡ some it → limit < length it.0
+Blamed step (Fault.Trailing count) limit input = (it : List ℕ × List ℕ) × (step input ≡ some it) × (length it.1 ≡ count) × (length it.0 ≤ limit)
+Blamed _ _ _ _ = ⊥
+
+-- The same for how the walk ended.
+abbrev pub Ends : (step : List ℕ → Read) → walk-End → (limit : ℕ) → (input : List ℕ) → Type 0
+Ends step walk-End.Early limit input = Blamed step Fault.Incomplete limit input
+Ends step walk-End.Never limit input = Blamed step Fault.Damaged limit input
+Ends step walk-End.Over limit input = Blamed step Fault.Output limit input
+Ends step (walk-End.Whole count) limit input = Blamed step (Fault.Trailing count) limit input
+
+-- So much of the input is read, and gave this output, of which the last piece isn't counted yet.
+abbrev pub Walks : (step now : List ℕ → Read) → (input over piece : List ℕ) → (left limit : ℕ) → flow-Progress → Type 0
+Walks step now input over piece left limit said = (gave : List ℕ) × ((more : List ℕ) → ByteList more → step (input ++ more) ≡ elim (now more) [ none ↦ none | some it ↦ some (gave ++ it.0, it.1) ])
+  × (length gave + left ≡ limit + length piece) × (left ≤ limit) × Reports said now over (length piece) 65536
+
+-- ---- One stream, with nothing after it
+
+abbrev pub Alone : (step : List ℕ → Read) → (plain : Option (List ℕ)) → (limit : ℕ) → (input : List ℕ) → Result (List ℕ) Fault → Type 0
+Alone step plain limit input (Ok out) = plain ≡ some out
+Alone step plain limit input (Err fault) = (plain ≡ none) × Blamed step fault limit input × (fault ≡ Fault.Trailing 0 → ⊥)
+
+-- What a zlib header asks for, if it is complete and asks for something.
+abbrev pub asked : List ℕ → Option ℕ
+asked (first ∷ (second ∷ rest)) = cond (good_start first second && codecs.asks second) (codecs.on_some (codecs.big_in rest) (λ it. some it.0)) none
+asked _ = none
+
+abbrev pub ZlibRead : (plain : Option (List ℕ)) → (step : List ℕ → Read) → (limit : ℕ) → (input : List ℕ) → Result (List ℕ) Fault → Type 0
+ZlibRead plain step limit input (Err (Fault.Dictionary sum)) = (plain ≡ none) × (asked input ≡ some sum) × (sum ≡ 1 → ⊥)
+ZlibRead plain step limit input result = Alone step plain limit input result
+
+-- ---- Snappy
+
+abbrev pub SnappyRead : (expected : ℕ) → (input : List ℕ) → Result (List ℕ) Fault → Type 0
+SnappyRead expected input (Ok out) = snappy_out expected input ≡ some out
+SnappyRead expected input (Err Fault.Incomplete) = snappy_out expected input ≡ none
+SnappyRead expected input (Err Fault.Damaged) = (more : List ℕ) → snappy_out expected (input ++ more) ≡ none
+SnappyRead expected input (Err (Fault.Size size)) = (rest : List ℕ) × (size_in input ≡ some (size, rest)) × (size ≡ expected → ⊥)
+SnappyRead _ _ (Err _) = ⊥
+
+-- The number at the front, and how long it is.
+abbrev pub SizeRead : List ℕ → walk-Size → Type 0
+SizeRead input (walk-Size.Is size start) = (start ≤ length input) × (size_in input ≡ some (size, drop start input))
+  × ((more : List ℕ) → size_in (input ++ more) ≡ some (size, drop start input ++ more))
+SizeRead input walk-Size.Early = size_in input ≡ none
+SizeRead input walk-Size.Never = (more : List ℕ) → size_in (input ++ more) ≡ none
+
+abbrev pub LowNumber : (count : ℕ) → List ℕ → Option ℕ → Type 0
+LowNumber count rest none = length rest < count
+LowNumber count rest (some value) = (count ≤ length rest) × ((more : List ℕ) → codecs.number_in count (rest ++ more) ≡ some (value, drop count rest ++ more))
+
+-- A step of the plain reader depends on the output so far only by its length.
+abbrev pub ElementRead : List ℕ → (made expected : ℕ) → walk-Element → Type 0
+ElementRead rest made expected (walk-Element.Is len long) = (0 < long) × (long ≤ length rest) × (made + len ≤ expected)
+  × ((out : List ℕ) → length out ≡ made → (next : List ℕ) × (length next ≡ made + len)
+    × ((more : List ℕ) → snappy_step expected out (get_or rest 0 0) (drop 1 rest ++ more) ≡ some (next, drop long rest ++ more)))
+ElementRead rest made expected walk-Element.Early = (out : List ℕ) → length out ≡ made → snappy_step expected out (get_or rest 0 0) (drop 1 rest) ≡ none
+ElementRead rest made expected walk-Element.Never = (more out : List ℕ) → length out ≡ made → snappy_step expected out (get_or rest 0 0) (drop 1 rest ++ more) ≡ none
+
+-- The elements up to `rest` give this output, whatever comes later.
+abbrev pub Scanned : (expected : ℕ) → (input rest out : List ℕ) → Type 0
+Scanned expected input rest out = (more : List ℕ) → snappy_from (length (input ++ more)) expected [] (input ++ more) ≡ snappy_from (length (rest ++ more)) expected out (rest ++ more)
+
+-- Whether the input stops at the end of an element or inside one, and not at one that is wrong.
+abbrev pub Early : List ℕ → (expected : ℕ) → Bool → Type 0
+Early input expected true = (out rest : List ℕ) × Scanned expected input rest out × ((rest ≡ []) ⊎ (snappy_step expected out (get_or rest 0 0) (drop 1 rest) ≡ none))
+Early input expected false = (more : List ℕ) → snappy_from (length (input ++ more)) expected [] (input ++ more) ≡ none
+
+-- ---- Frames
+
+-- Frames one after another, each with what the others leave of the budget.
+abbrev pub Walked : (step : List ℕ → (limit : ℕ) → Read) → (limit : ℕ) → (parts : List (List ℕ)) → (input rest : List ℕ) → Type 0
+Walked step limit [] input rest = input ≡ rest
+Walked step limit (part ∷ parts) input rest = (after : List ℕ) × (step input limit ≡ some (part, after)) × Walked step (limit - length part) parts after rest
+
+abbrev pub all_of : List (List ℕ) → List ℕ
+all_of [] = []
+all_of (part ∷ parts) = part ++ all_of parts
+
+abbrev pub gzip_one : List ℕ → (limit : ℕ) → Read
+gzip_one text limit = member_step limit [] text
+
+-- Whether these frames are all of the input, or what stopped the reader after them. `whole` reads one frame without a
+-- budget, and `plain` is what the plain reader gives.
+abbrev pub Stopped : (step : List ℕ → (limit : ℕ) → Read) → (plain : Option (List ℕ)) → (limits : Limits) → (input : List ℕ) → Fault → Type 0
+Stopped step plain limits input fault = (parts : List (List ℕ)) × (rest : List ℕ) × Walked step limits.output parts input rest × elim fault [
+    Fault.Frames ↦ (length parts ≡ limits.frames) × (0 < length rest)
+  | fault ↦ (length parts ≤ limits.frames) × (plain ≡ none) × Blamed (λ text. step text endless) fault (limits.output - length (all_of parts)) rest × ((count : ℕ) → fault ≡ Fault.Trailing count → ⊥)
+  ]
+
+abbrev pub Finished : (step : List ℕ → (limit : ℕ) → Read) → (plain : Option (List ℕ)) → (limits : Limits) → (input out : List ℕ) → Type 0
+Finished step plain limits input out = (parts : List (List ℕ)) × Walked step limits.output parts input [] × (out ≡ all_of parts) × (length parts ≤ limits.frames) × (length out ≤ limits.output) × (plain ≡ some out)
+
+-- Frames that readers skip start with one of sixteen numbers.
+abbrev pub skips : List ℕ → Bool
+skips text = elim (codecs.number_in 4 text) as (λ _. Bool) [ none ↦ false | some it ↦ eqb (it.0 / 16) 25481893 ]
+
+-- ---- GZIP
+
+abbrev pub TextRead : List ℕ → (from budget : ℕ) → Option ℕ → Type 0
+TextRead input from budget (some at) = (from ≤ at) × (at ≤ length input) × (at - from ≤ budget)
+  × ((more rest : List ℕ) → after_zero (drop from input ++ more) ≡ some rest → (rest ≡ drop at input ++ more) ⊎ ((at ≡ length input) × (length rest < length more)))
+TextRead input from budget none = (more rest : List ℕ) → after_zero (drop from input ++ more) ≡ some rest → budget + length rest < length (drop from input ++ more)
+
+-- So much of the budget for optional fields is left after these members.
+abbrev pub Headed : (limit budget : ℕ) → (parts : List (List ℕ)) → (input : List ℕ) → (left : ℕ) → Type 0
+Headed limit budget [] input left = left ≡ budget
+Headed limit budget (part ∷ parts) input left = (after body : List ℕ) × (used : ℕ) × (gzip_one input limit ≡ some (part, after)) × (after_header input ≡ some body)
+  × (length input ≡ length body + 10 + used) × (used ≤ budget) × Headed (limit - length part) (budget - used) parts after left
+
+abbrev pub Optional : (input : List ℕ) → (budget : ℕ) → Option ℕ → Type 0
+Optional input budget (some used) = (used ≤ budget) × ((body : List ℕ) → after_header input ≡ some body → length input ≡ length body + 10 + used)
+Optional input budget none = (more body : List ℕ) → after_header (input ++ more) ≡ some body → 10 + budget + length body < length (input ++ more)
+
+abbrev pub GzipRead : (limits : Limits) → (input : List ℕ) → Result (List ℕ) Fault → Type 0
+GzipRead limits input (Ok out) = Finished gzip_one (gzip_within limits.output input) limits input out
+  × ((parts : List (List ℕ)) × (left : ℕ) × Walked gzip_one limits.output parts input [] × Headed limits.output limits.header parts input left)
+GzipRead limits input (Err Fault.Header) = (parts : List (List ℕ)) × (rest : List ℕ) × (left : ℕ) × Walked gzip_one limits.output parts input rest × Headed limits.output limits.header parts input left × Optional rest left none
+GzipRead limits input (Err fault) = Stopped gzip_one (gzip_within limits.output input) limits input fault
+
+-- ---- LZ4
+
+-- The identifier in a header, if all of it is there.
+abbrev pub lz4_named : List ℕ → Option ℕ
+lz4_named text = codecs.on_some (codecs.number_in 4 text) (λ magic. cond (eqb magic.0 407708164) (codecs.on_some (codecs.byte_in magic.1) (λ flags.
+  cond (eqb (flags.0 / 64) 1 && eqb (flags.0 % 2) 1) (codecs.on_some (codecs.taken (cond (eqb (flags.0 / 8 % 2) 1) 9 1) flags.1) (λ fields. codecs.on_some (codecs.number_in 4 fields.1) (λ id. some id.0))) none)) none)
+
+abbrev pub Lz4Read : (limits : Limits) → (input : List ℕ) → Result (List ℕ) Fault → Type 0
+Lz4Read limits input (Ok out) = Finished lz4_step (frames_within limits.output input) limits input out
+Lz4Read limits input (Err (Fault.Dictionary id)) = (parts : List (List ℕ)) × (rest : List ℕ) × Walked lz4_step limits.output parts input rest × (frames_within limits.output input ≡ none) × (lz4_named rest ≡ some id)
+Lz4Read limits input (Err fault) = Stopped lz4_step (frames_within limits.output input) limits input fault
+
+-- ---- Zstandard
+
+abbrev pub zstd_one : (window : ℕ) → List ℕ → (limit : ℕ) → Read
+zstd_one window text limit = frame_step text limit window
+
+-- What the header of a frame without a dictionary asks to reach.
+abbrev pub reach_in : List ℕ → Option ℕ
+reach_in text = codecs.on_some (codecs.number_in 4 text) (λ magic. cond (eqb magic.0 4247762216) (codecs.on_some (header_in magic.1 0 0 endless) (λ head. some head.0.0)) none)
+
+-- It starts a frame, and whatever comes after it, no header asks for another reach.
+abbrev pub Reach : List ℕ → Option ℕ → Type 0
+Reach text (some size) = (more : List ℕ) → (codecs.number_in 4 (text ++ more) ≡ some (4247762216, drop 4 text ++ more)) × ((reach : ℕ) → reach_in (text ++ more) ≡ some reach → size ≡ reach)
+Reach text none = reach_in text ≡ none
+
+abbrev pub ZstdRead : (limits : Limits) → (input : List ℕ) → Result (List ℕ) Fault → Type 0
+ZstdRead limits input (Ok out) = Finished (zstd_one limits.window) (decoded_within input limits.output) limits input out
+ZstdRead limits input (Err (Fault.Dictionary id)) = (parts : List (List ℕ)) × (rest : List ℕ) × Walked (zstd_one limits.window) limits.output parts input rest × (id_in rest ≡ some id) × (0 < id)
+ZstdRead limits input (Err Fault.Window) = (parts : List (List ℕ)) × (rest : List ℕ) × (size : ℕ) × Walked (zstd_one limits.window) limits.output parts input rest × Reach rest (some size) × (min limits.window 536870912 < size)
+  × ((more : List ℕ) → zstd_one limits.window (rest ++ more) endless ≡ none)
+ZstdRead limits input (Err fault) = Stopped (zstd_one limits.window) (decoded_within input limits.output) limits input fault

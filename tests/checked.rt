@@ -1,0 +1,135 @@
+//! Errors that say what is wrong, compared with the plain readers.
+use compression::checked::{self, Fault, Limits};
+use compression::{gzip, lz4, raw, snappy, zlib, zstd};
+
+fn text(n: usize, seed: u32) -> Vec<u8> {
+    let mut x = seed;
+    let mut out = Vec::new();
+    for i in 0..n {
+        x = x.wrapping_mul(1103515245).wrapping_add(12345);
+        out.push(if (x >> 16) % 4 == 0 { (x >> 20) as u8 } else { (i % 23) as u8 + 65 });
+    }
+    out
+}
+
+type Read = fn(&[u8], usize) -> Result<Vec<u8>, Fault>;
+type Plain = fn(&[u8], usize) -> Option<Vec<u8>>;
+
+fn gz(input: &[u8], limit: usize) -> Result<Vec<u8>, Fault> { checked::gzip(input, &Limits::output(limit)) }
+fn lz(input: &[u8], limit: usize) -> Result<Vec<u8>, Fault> { checked::lz4(input, &Limits::output(limit)) }
+fn zs(input: &[u8], limit: usize) -> Result<Vec<u8>, Fault> { checked::zstd(input, &Limits::output(limit)) }
+
+/// Every cut, many damaged bytes and every kind of limit.
+fn compare(name: &str, stream: &[u8], content: &[u8], read: Read, plain: Plain, sized: bool) {
+    let n = content.len();
+    assert_eq!(read(stream, n), Ok(content.to_vec()));
+    for cut in 0..stream.len() {
+        assert_eq!(read(&stream[..cut], n), Err(Fault::Incomplete), "{name} cut at {cut}");
+    }
+    if !sized {
+        assert_eq!(read(stream, n + 100), Ok(content.to_vec()));
+        for limit in [0, 1, n / 2, n - 1] { assert_eq!(read(stream, limit), Err(Fault::Output), "{name} limit {limit}"); }
+    }
+    let mut damaged = 0;
+    let mut refused = 0;
+    for at in 0..stream.len() {
+        for flip in [1u8, 16, 128] {
+            let mut bad = stream.to_vec();
+            bad[at] ^= flip;
+            let result = read(&bad, n);
+            assert_eq!(result.clone().ok(), plain(&bad, n), "{name} at {at}");
+            if result.is_err() { refused += 1; }
+            if result == Err(Fault::Damaged) {
+                damaged += 1;
+                // No bytes behind it help.
+                for more in [&[0u8; 40][..], &[255; 40], stream] {
+                    bad.truncate(stream.len());
+                    bad.extend_from_slice(more);
+                    assert!(plain(&bad, n).is_none(), "{name} at {at}");
+                }
+            }
+        }
+    }
+    println!("{name}: {refused} refused, {damaged} of them damaged");
+}
+
+fn main() {
+    let content = text(700, 3);
+    compare("raw", &raw::encode(&content), &content, checked::raw, raw::decode_within, false);
+    compare("zlib", &zlib::encode(&content), &content, checked::zlib, zlib::decode_within, false);
+    compare("gzip", &gzip::encode(&content), &content, gz, gzip::decode_within, false);
+    compare("lz4", &lz4::encode_frame(&content), &content, lz, lz4::decode_frames_within, false);
+    compare("zstd", &zstd::encode_with_checksum(&content), &content, zs, zstd::decode_within, false);
+    compare("snappy", &snappy::encode(&content), &content, checked::snappy, snappy::decode, true);
+
+    // Bytes after a single stream.
+    let mut more = raw::encode(&content);
+    more.extend_from_slice(&[1, 2, 3]);
+    assert_eq!(checked::raw(&more, 700), Err(Fault::Trailing(3)));
+    let mut more = zlib::encode(&content);
+    more.push(9);
+    assert_eq!(checked::zlib(&more, 700), Err(Fault::Trailing(1)));
+    // Where members can follow, it is a damaged member.
+    let mut more = gzip::encode(&content);
+    more.push(9);
+    assert_eq!(gz(&more, 700), Err(Fault::Damaged));
+
+    // Dictionaries.
+    let dictionary = text(300, 8);
+    let asks = zlib::encode_with(&dictionary, &content, 6);
+    assert_eq!(checked::zlib(&asks, 700), Err(Fault::Dictionary(compression::adler::adler32(&dictionary))));
+    let mut named = lz4::encode_frame(&content);
+    named[4] |= 1;
+    assert_eq!(lz(&named, 700).is_err(), true);
+
+    // A block says its size.
+    assert_eq!(checked::snappy(&snappy::encode(&content), 5), Err(Fault::Size(700)));
+    assert_eq!(checked::snappy(&[], 0), Err(Fault::Incomplete));
+    assert_eq!(checked::snappy(&[0], 0), Ok(vec![]));
+    assert_eq!(checked::snappy(&[255, 255, 255, 255, 16], 0), Err(Fault::Damaged));
+
+    // Budgets for all frames together.
+    let mut file = Vec::new();
+    for _ in 0..3 { file.extend_from_slice(&gzip::encode_member(&content, 6, 0, b"orders.csv", b"of today", 99).unwrap()); }
+    let all = Limits::output(2100);
+    assert_eq!(checked::gzip(&file, &all).unwrap().len(), 2100);
+    assert_eq!(checked::gzip(&file, &Limits { output: 2099, ..all }), Err(Fault::Output));
+    assert_eq!(checked::gzip(&file, &Limits { frames: 3, ..all }).unwrap().len(), 2100);
+    assert_eq!(checked::gzip(&file, &Limits { frames: 2, ..all }), Err(Fault::Frames));
+    assert_eq!(checked::gzip(&file, &Limits { header: 60, ..all }).unwrap().len(), 2100);
+    assert_eq!(checked::gzip(&file, &Limits { header: 59, ..all }), Err(Fault::Header));
+    assert_eq!(checked::gzip(&file, &Limits { header: 0, ..all }), Err(Fault::Header));
+
+    assert_eq!(checked::gzip(&[], &Limits { frames: 0, ..all }), Err(Fault::Incomplete));
+
+    // A flood of empty frames.
+    let mut flood = Vec::new();
+    for _ in 0..20000 { flood.extend_from_slice(&zstd::encode(&[])); }
+    assert_eq!(checked::zstd(&flood, &Limits::output(0)), Ok(vec![]));
+    assert_eq!(checked::zstd(&flood, &Limits { frames: 100, ..Limits::output(0) }), Err(Fault::Frames));
+    let mut skips = Vec::new();
+    for _ in 0..1000 { skips.extend_from_slice(&[0x50, 0x2a, 0x4d, 0x18, 0, 0, 0, 0]); }
+    assert_eq!(zs(&skips, 10), Err(Fault::Incomplete));
+    assert_eq!(lz(&skips, 10), Err(Fault::Incomplete));
+    skips.extend_from_slice(&lz4::encode_frame(&content));
+    assert_eq!(lz(&skips, 700), Ok(content.clone()));
+    assert_eq!(checked::lz4(&skips, &Limits { frames: 1000, ..Limits::output(700) }), Err(Fault::Frames));
+
+    // Zeros expand a lot. A small budget stops them.
+    let zeros = vec![0u8; 3_000_000];
+    assert_eq!(gz(&gzip::encode(&zeros), 1000), Err(Fault::Output));
+    assert_eq!(zs(&zstd::encode(&zeros), 1000), Err(Fault::Output));
+    assert_eq!(lz(&lz4::encode_frame(&zeros), 1000), Err(Fault::Output));
+
+    // A header that asks for a window of 1 GiB, and one of 1 MiB.
+    let wide = [40u8, 181, 47, 253, 0, 160, 1, 0, 0];
+    assert_eq!(zs(&wide, 0), Err(Fault::Window));
+    let mib = [40u8, 181, 47, 253, 0, 80, 1, 0, 0];
+    assert_eq!(zs(&mib, 0), Ok(vec![]));
+    assert_eq!(checked::zstd(&mib, &Limits { window: 1 << 20, ..Limits::output(0) }), Ok(vec![]));
+    assert_eq!(checked::zstd(&mib, &Limits { window: (1 << 20) - 1, ..Limits::output(0) }), Err(Fault::Window));
+    // One that declares 4 GiB of content.
+    let huge = [40u8, 181, 47, 253, 128, 80, 255, 255, 255, 255, 1, 0, 0];
+    assert_eq!(zs(&huge, 1000), Err(Fault::Damaged));
+    println!("ok checked reads");
+}

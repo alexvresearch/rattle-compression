@@ -39,7 +39,8 @@ All readers want complete input and nothing after it. `None` means one of these.
 - The result doesn't have the size you gave, or passes the limit.
 - The file needs a dictionary, and the format's reader here has none.
 
-The reader doesn't say which. Nothing that was read before the fault is returned.
+Nothing that was read before the fault is returned. On main, the
+[`checked` readers](../API.md#errors-that-say-what-is-wrong-unreleased-on-main) say which it is.
 
 ## Use a dictionary
 

@@ -35,6 +35,7 @@ it runs. If it ends with `No space left on device`, that is the reason.
 | [compression_brotli](compression_brotli/src/lib.rt) | Stored streams, a writer that accepts input in pieces, simple compressed blocks and byte runs |
 | [compression_codecs](compression_codecs/src/lib.rt) | GZIP, zlib, DEFLATE, Snappy, checksums, and Parquet's run-length encoding |
 | [compression_lz4](compression_lz4/src/lib.rt), [compression_zstd](compression_zstd/src/lib.rt) | One format each. Their readers in pieces take `Progress` from compression_codecs |
+| [compression_checked](compression_checked/src/lib.rt) | The readers again, with budgets and errors that say what is wrong |
 | [compression_pages](compression_pages/src/lib.rt) | Pages, limits and Parquet |
 
 ## Change or add something
@@ -55,6 +56,7 @@ bad indices, integer overflow, endless loops and panics.
 | --- | --- |
 | Readers of [DEFLATE](compression_codecs/specs/Deflate.antt), [GZIP](compression_codecs/specs/Gzip.antt), [zlib](compression_codecs/specs/Zlib.antt), [Snappy](compression_codecs/specs/Snappy.antt), [LZ4](compression_lz4/specs/Lib.antt) and [Zstandard](compression_zstd/specs) | The result is what the format's rules give, and `None` exactly if they give nothing, the size is wrong or a limit is passed |
 | Reading [DEFLATE](compression_codecs/specs/Flow.antt), [zlib and GZIP](compression_codecs/specs/Sealed.antt), [Zstandard](compression_zstd/specs/Pieces.antt) and [LZ4](compression_lz4/specs/Lib.antt) in pieces, and writing [DEFLATE](compression_codecs/specs/Pour.antt), [zlib and GZIP](compression_codecs/specs/Wrap.antt) and [Zstandard](compression_zstd/specs/Pour.antt) in pieces | Any way of cutting the input and the output gives what the whole stream gives. The reader asks for input only if it has none to go on with |
+| [Errors that say what is wrong](compression_checked/specs/Lib.antt) | A result is the one of the plain reader, and there is an error exactly if that gives nothing or a budget is passed. Each error has its meaning, such as that no more bytes could repair damaged input |
 | Writers | Decoding the result by those same rules gives the input back, for every input and level. A Snappy block needs less than 4 GiB |
 | [Brotli compressed blocks](compression_brotli/specs/Compressed.antt) | Exact command and context selection, insertions, history copies and terminal bits with a checked output count |
 | [Brotli dictionary references](compression_brotli/specs/Dictionary.antt) | One command uses the supplied dictionary bytes, transform and exact output length. Authenticity of those bytes is outside the contract. |
@@ -74,6 +76,8 @@ is proved by itself too: played back, the steps spell the input.
 - How small a result gets. The writers may choose any match, table or block, as long as the
   bytes come back. The [tests](tests) and [benchmarks](benches/README.md) measure the sizes.
 - That a higher level is smaller.
+- That `Incomplete` input can be completed. The proof says that it doesn't read, and the
+  [test](tests/checked.rt) that every cut of a good stream is called `Incomplete`.
 - That the rules in `specs` are the ones in the format documents. People have to read them,
   and [interop.py](tests/interop.py) compares them with other implementations.
 - Speed and memory. The proofs rely on the toolchain and its standard library.

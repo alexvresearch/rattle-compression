@@ -1,0 +1,295 @@
+from RattleGenerated.Prelude use ThisTarget
+-- A stream in small pieces, and what its end says about the input.
+mod Walking {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_checked.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.compression_checked.specs use Alone, Blamed, Ends, Read, Walks, ZlibRead, asked, endless
+from Rattle.compression_checked.types use Fault, walk-End
+from Rattle.compression_codecs.specs use ByteList, on_some
+from Rattle.compression_codecs.specs.Flow use ReadOn, Tells, rest_of, to_come
+from Rattle.compression_codecs.specs.Sealed use Reads, Reports, zlib_to_come
+from Rattle.compression_codecs.specs.Snappy use taken
+from Rattle.compression_codecs.specs.Zlib use adler32, after_blocks, after_start, asks, big_in, checked_stream, good_start, plain_out, plain_step, zlib_out, zlib_step
+from Rattle.compression_codecs.specs.Cut use Cut, Longer, cut-each, cut-in, cut-on, plain-cut
+from Rattle.compression_codecs.types use flow-Flow, flow-Progress
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, length-append
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+bytes-both : (a b : List ℕ) → ByteList a → ByteList b → ByteList (a ++ b)
+bytes-both [] b _ two i byte is = two i byte is
+bytes-both (x ∷ a) b one two zero byte is = one zero byte is
+bytes-both (x ∷ a) b one two (suc i) byte is = bytes-both a b (λ i byte is. one (suc i) byte is) two i byte is
+
+bytes-none : ByteList []
+bytes-none i byte is = absurd (grind only is)
+
+-- ---- The walk
+
+abbrev After : (gave : List ℕ) → Read → Read
+After gave it = elim it [ none ↦ none | some it ↦ some (gave ++ it.0, it.1) ]
+
+started : (step now : List ℕ → Read) (input over piece : List ℕ) (limit : ℕ) (said : flow-Progress) → Reads step now input [] piece 65536 → Reports said now over (length piece - length {A = ℕ} []) 65536 → Walks step now input over piece limit limit said
+unfolding Reads
+started step now input over piece limit said (added, same, fits, goes) tells =
+  (piece, λ more good. goes more good ∙ by more (now more) same, omega, omega, subst (λ n. Reports said now over n 65536) (omega) tells)
+  where
+    by : (more : List ℕ) (it : Read) → piece ≡ [] ++ added → on_some it (λ it. some (added ++ it.0, it.1)) ≡ After piece it
+    by more none _ = refl
+    by more (some it) same = ap (λ added. some (added ++ it.0, it.1)) (sym same)
+
+further : (step old now : List ℕ → Read) (input under over piece next : List ℕ) (left limit : ℕ) (was said : flow-Progress) → Walks step old input under piece left limit was → length piece ≤ left
+  → Reads old now [] [] next 65536 → Reports said now over (length next - length {A = ℕ} []) 65536 → Walks step now input over next (left - length piece) limit said
+unfolding Reads
+further step old now input under over piece next left limit was said (gave, all, long, small, _) fits (added, same, _, goes) tells =
+  (gave ++ next, λ more good. all more good ∙ ap (After gave) (goes more good) ∙ by more (now more) same,
+    (let one = length-append gave next in omega only (one, long, fits)), omega only small, subst (λ n. Reports said now over n 65536) omega tells)
+  where
+    by : (more : List ℕ) (it : Read) → next ≡ [] ++ added → After gave (on_some it (λ it. some (added ++ it.0, it.1))) ≡ After (gave ++ next) it
+    by more none _ = refl
+    by more (some it) same = ap (λ added. some (gave ++ (added ++ it.0), it.1)) (sym same) ∙ ap (λ made. some (made, it.1)) (sym (append_assoc gave next it.0))
+
+pub walk-walk-loop-piece-init : needs.walk-walk-loop-piece-init-goal {𝓁}
+walk-walk-loop-piece-init generics known =
+  let same = known.more-said.ensures.same in let tells = known.more-said.ensures.tells in let empty = known.new-piece.ensures.value in
+  started (generics.R-Pieces.come known.args.reader) (generics.R-Pieces.come known.borrow-more-2.new) known.args.input.now (generics.R-Pieces.over known.borrow-more-2.new) known.borrow-more.new known.args.limit known.more-said.result
+    (subst (λ old. Reads (generics.R-Pieces.come known.args.reader) (generics.R-Pieces.come known.borrow-more-2.new) known.args.input.now old known.borrow-more.new 65536) empty same)
+    (subst (λ old. Reports known.more-said.result (generics.R-Pieces.come known.borrow-more-2.new) (generics.R-Pieces.over known.borrow-more-2.new) (length known.borrow-more.new - length old) 65536) empty tells)
+
+pub walk-walk-loop-piece-preserved : needs.walk-walk-loop-piece-preserved-goal {𝓁}
+walk-walk-loop-piece-preserved generics known =
+  let same = known.more-said-in-Output.ensures.same in let tells = known.more-said-in-Output.ensures.tells in let empty = known.clear.ensures.empties in
+  let long = known.len-2.ensures.value in
+  subst (λ left. Walks (generics.R-Pieces.come known.args.reader) (generics.R-Pieces.come known.borrow-more-in-Output-2.new) known.args.input.now (generics.R-Pieces.over known.borrow-more-in-Output-2.new) known.borrow-more-in-Output.new left known.args.limit known.more-said-in-Output.result)
+    (sym (known.left.is ∙ ap (λ n. known.loop-piece.left - n) long))
+    (further (generics.R-Pieces.come known.args.reader) (generics.R-Pieces.come known.loop-piece.reader) (generics.R-Pieces.come known.borrow-more-in-Output-2.new) known.args.input.now
+      (generics.R-Pieces.over known.loop-piece.reader) (generics.R-Pieces.over known.borrow-more-in-Output-2.new) known.loop-piece.piece known.borrow-more-in-Output.new known.loop-piece.left known.args.limit known.loop-piece.said known.more-said-in-Output.result
+      known.loop-piece.invariant (let one = known.if-len-left.is in let two = known.len.ensures.value in omega only (one, two))
+      (subst (λ old. Reads (generics.R-Pieces.come known.loop-piece.reader) (generics.R-Pieces.come known.borrow-more-in-Output-2.new) [] old known.borrow-more-in-Output.new 65536) empty same)
+      (subst (λ old. Reports known.more-said-in-Output.result (generics.R-Pieces.come known.borrow-more-in-Output-2.new) (generics.R-Pieces.over known.borrow-more-in-Output-2.new) (length known.borrow-more-in-Output.new - length old) 65536) empty tells))
+
+-- A full piece costs some of the budget.
+full : (step now : List ℕ → Read) (input over piece : List ℕ) (left limit : ℕ) (said : flow-Progress) → Walks step now input over piece left limit said → said ≡ flow-Progress.Output → length piece ≡ 65536
+unfolding Reports
+full step now input over piece left limit said (_, _, _, _, tells) is = subst (λ said. Reports said now over (length piece) 65536) is tells
+
+pub walk-walk-loop-piece-smaller : needs.walk-walk-loop-piece-smaller-goal {𝓁}
+walk-walk-loop-piece-smaller generics known =
+  let one = full (generics.R-Pieces.come known.args.reader) (generics.R-Pieces.come known.loop-piece.reader) known.args.input.now (generics.R-Pieces.over known.loop-piece.reader) known.loop-piece.piece known.loop-piece.left known.args.limit known.loop-piece.said known.loop-piece.invariant known.in-Output.is in
+  let two = known.left.is in let three = known.len-2.ensures.value in let four = known.if-len-left.is in let five = known.len.ensures.value in omega only (one, two, three, four, five)
+
+ends-over : (step now : List ℕ → Read) (input over piece : List ℕ) (left limit : ℕ) (said : flow-Progress) → Walks step now input over piece left limit said → left < length piece → Ends step walk-End.Over limit input
+ends-over step now input over piece left limit said (gave, all, long, small, _) more-than more it good is = by (now more) (sym (all more good) ∙ is)
+  where
+    by : (last : Read) → After gave last ≡ some it → limit < length it.0
+    by none is = absurd (grind only is)
+    by (some last) is = let one : gave ++ last.0 ≡ it.0 = grind only is in let two = ap length one in let three = length-append gave last.0 in omega only (two, three, long, more-than)
+
+ends-early : (step now : List ℕ → Read) (input over piece : List ℕ) (left limit : ℕ) (said : flow-Progress) → Walks step now input over piece left limit said → said ≡ flow-Progress.Input → Ends step walk-End.Early limit input
+unfolding Reports
+ends-early step now input over piece left limit said (gave, all, _, _, tells) is =
+  let none-yet : now [] ≡ none = subst (λ said. Reports said now over (length piece) 65536) is tells in
+  ap step (sym (append-nil input)) ∙ all [] bytes-none ∙ ap (After gave) none-yet
+
+ends-never : (step now : List ℕ → Read) (input over piece : List ℕ) (left limit : ℕ) (said : flow-Progress) → Walks step now input over piece left limit said → said ≡ flow-Progress.Failed → Ends step walk-End.Never limit input
+unfolding Reports
+ends-never step now input over piece left limit said (gave, all, _, _, tells) is more good =
+  let never : (more : List ℕ) → now more ≡ none = subst (λ said. Reports said now over (length piece) 65536) is tells in all more good ∙ ap (After gave) (never more)
+
+ends-whole : (step now : List ℕ → Read) (input over piece : List ℕ) (left limit : ℕ) (said : flow-Progress) → Walks step now input over piece left limit said → length piece ≤ left → said ≡ flow-Progress.Done → Ends step (walk-End.Whole (length over)) limit input
+unfolding Reports
+ends-whole step now input over piece left limit said (gave, all, long, _, tells) fits is =
+  let done : (more : List ℕ) → ByteList more → now more ≡ some ([], over ++ more) = subst (λ said. Reports said now over (length piece) 65536) is tells in
+  ((gave ++ [], over ++ []), ap step (sym (append-nil input)) ∙ all [] bytes-none ∙ ap (After gave) (done [] bytes-none), ap length (append-nil over),
+    (let one = ap length (append-nil gave) in omega only (one, long, fits)))
+
+pub walk-walk-returns-then-len-left : needs.walk-walk-returns-then-len-left-goal {𝓁}
+walk-walk-returns-then-len-left generics known = ends-over (generics.R-Pieces.come known.args.reader) (generics.R-Pieces.come known.loop-piece.reader) known.args.input.now (generics.R-Pieces.over known.loop-piece.reader) known.loop-piece.piece known.loop-piece.left known.args.limit known.loop-piece.said
+  known.loop-piece.invariant (let one = known.if-len-left.is in let two = known.len.ensures.value in omega only (one, two))
+
+pub walk-walk-returns-in-Input : needs.walk-walk-returns-in-Input-goal {𝓁}
+walk-walk-returns-in-Input generics known = ends-early (generics.R-Pieces.come known.args.reader) (generics.R-Pieces.come known.loop-piece.reader) known.args.input.now (generics.R-Pieces.over known.loop-piece.reader) known.loop-piece.piece known.loop-piece.left known.args.limit known.loop-piece.said
+  known.loop-piece.invariant known.in-Input.is
+
+pub walk-walk-returns-in-Failed : needs.walk-walk-returns-in-Failed-goal {𝓁}
+walk-walk-returns-in-Failed generics known = ends-never (generics.R-Pieces.come known.args.reader) (generics.R-Pieces.come known.loop-piece.reader) known.args.input.now (generics.R-Pieces.over known.loop-piece.reader) known.loop-piece.piece known.loop-piece.left known.args.limit known.loop-piece.said
+  known.loop-piece.invariant known.in-Failed.is
+
+pub walk-walk-returns-in-Done : needs.walk-walk-returns-in-Done-goal {𝓁}
+walk-walk-returns-in-Done generics known = subst (λ n. Ends (generics.R-Pieces.come known.args.reader) (walk-End.Whole n) known.args.limit known.args.input.now) (sym (known.len-in-Done.ensures.value ∙ ap length known.left-2.ensures.value))
+  (ends-whole (generics.R-Pieces.come known.args.reader) (generics.R-Pieces.come known.loop-piece.reader) known.args.input.now (generics.R-Pieces.over known.loop-piece.reader) known.loop-piece.piece known.loop-piece.left known.args.limit known.loop-piece.said
+    known.loop-piece.invariant (let one = known.if-len-left.is in let two = known.len.ensures.value in omega only (one, two)) known.in-Done.is)
+
+pub walk-blame-returns : needs.walk-blame-returns-goal {𝓁}
+walk-blame-returns generics known = elim known.match-walk.branch [
+    inl way ↦ to (walk-End.Whole way.in-Whole.field-0) (Fault.Trailing way.in-Whole.field-0) way.in-Whole.is way.value-is (λ it. it)
+  | inr way ↦ elim way [
+      inl way ↦ to walk-End.Early Fault.Incomplete way.in-Early.is way.value-is (λ it. it)
+    | inr way ↦ elim way [
+        inl way ↦ to walk-End.Never Fault.Damaged way.in-Never.is way.value-is (λ it. it)
+      | inr way ↦ to walk-End.Over Fault.Output way.in-Over.is way.value-is (λ it. it)
+      ]
+    ]
+  ]
+  where
+    step : List ℕ → Read
+    step = generics.R-Pieces.come known.args.reader
+    to : (end : walk-End) (fault : Fault) → known.walk.result ≡ end → known.match-walk.value ≡ fault → (Ends step end known.args.limit known.args.input.now → Blamed step fault known.args.limit known.args.input.now) → Blamed step known.match-walk.value known.args.limit known.args.input.now
+    to end fault is value go = subst (λ fault. Blamed step fault known.args.limit known.args.input.now) (sym value) (go (subst (λ end. Ends step end known.args.limit known.args.input.now) is known.walk.ensures.value))
+
+-- ---- The readers
+
+said-too : (said : flow-Progress) (flow : flow-Flow) (added room : ℕ) → Tells said flow added room → Reports said (to_come flow) (rest_of flow) added room
+unfolding Tells Reports
+said-too flow-Progress.Input flow added room it = it
+said-too flow-Progress.Output flow added room it = it
+said-too flow-Progress.Done flow added room it = it
+said-too flow-Progress.Failed flow added room it = it
+
+read-too : (old new : flow-Flow) (input before after : List ℕ) (room : ℕ) → ReadOn old new input before after room → Reads (to_come old) (to_come new) input before after room
+unfolding ReadOn Reads
+read-too old new input before after room it = it
+
+pub walk-impl-Pieces-for-raw-Reader-more-returns : needs.walk-impl-Pieces-for-raw-Reader-more-returns-goal {𝓁}
+walk-impl-Pieces-for-raw-Reader-more-returns known = record {
+  same = read-too known.args.self.old.flow known.args.self.new.flow known.args.input.now known.args.output.old known.args.output.new known.args.room known.read.ensures.same;
+  tells = said-too known.read.result known.args.self.new.flow (length known.args.output.new - length known.args.output.old) known.args.room known.read.ensures.tells;
+}
+
+-- ---- Errors of one stream
+
+-- Readers that give the same are to blame for the same.
+pub blamed-same : (a b : List ℕ → Read) (fault : Fault) (limit : ℕ) (input : List ℕ) → ByteList input → ((text : List ℕ) → ByteList text → a text ≡ b text) → Blamed a fault limit input → Blamed b fault limit input
+blamed-same a b Fault.Incomplete limit input good same it = sym (same input good) ∙ it
+blamed-same a b Fault.Damaged limit input good same it = λ more fine. sym (same (input ++ more) (bytes-both input more good fine)) ∙ it more fine
+blamed-same a b Fault.Output limit input good same it = λ more last fine is. it more last fine (same (input ++ more) (bytes-both input more good fine) ∙ is)
+blamed-same a b (Fault.Trailing count) limit input good same (last, is, one, two) = (last, sym (same input good) ∙ is, one, two)
+blamed-same a b (Fault.Dictionary _) limit input good same it = it
+blamed-same a b Fault.Window limit input good same it = it
+blamed-same a b Fault.Header limit input good same it = it
+blamed-same a b Fault.Frames limit input good same it = it
+blamed-same a b (Fault.Size _) limit input good same it = it
+
+-- With nothing after the stream, a budget that was enough would have been enough for the plain reader.
+pub not-whole : (step part : List ℕ → Read) (plain : Option (List ℕ)) (fault : Fault) (limit : ℕ) (input : List ℕ) → part input ≡ Cut [] limit (step input)
+  → ((it : List ℕ × List ℕ) → part input ≡ some it → length it.1 ≡ 0 → plain ≡ some it.0) → plain ≡ none → Blamed step fault limit input → fault ≡ Fault.Trailing 0 → ⊥
+not-whole step part plain fault limit input cut reads nothing blamed is =
+  let (it, whole, left, fits) = subst (λ fault. Blamed step fault limit input) is blamed in
+  let one = cut ∙ ap (Cut [] limit) whole ∙ cut-in [] limit it.0 it.1 fits in
+  absurd (let two = sym nothing ∙ reads it one left in grind only two)
+
+plain-whole : (limit : ℕ) (input : List ℕ) (it : List ℕ × List ℕ) → plain_step [] limit input ≡ some it → length it.1 ≡ 0 → plain_out [] limit input ≡ some it.0
+unfolding plain_out
+plain-whole limit input it is done = ap (λ it. on_some it (λ it. cond (eqb (length it.1) 0) (some it.0) none)) is ∙ ap (λ whole. cond whole (some it.0) none) (let one : eqb (length it.1) 0 ≡ true = grind only done in one)
+
+raw-bad : (limit : ℕ) (input : List ℕ) (fault : Fault) → limit ≤ endless → plain_out [] limit input ≡ none → Blamed (plain_step [] endless) fault limit input → Alone (plain_step [] endless) (plain_out [] limit input) limit input (Err fault)
+raw-bad limit input fault small nothing blamed = (nothing, blamed, not-whole (plain_step [] endless) (plain_step [] limit) (plain_out [] limit input) fault limit input (plain-cut limit endless input small) (plain-whole limit input) nothing blamed)
+
+pub walk-raw-returns : needs.walk-raw-returns-goal {𝓁}
+walk-raw-returns known = elim known.match-decode_within.branch [
+    inl way ↦ to (Ok way.in-Some.field-0) way.value-is (sym known.decode_within.ensures.value ∙ way.in-Some.is)
+  | inr way ↦ to (Err way.blame.result) way.value-is (raw-bad known.args.limit known.args.input.now way.blame.result (let one = known.ranges.limit in let two = known.wide_words.address_space in omega only (one, two)) (sym known.decode_within.ensures.value ∙ way.in-None.is)
+      (blamed-same (to_come way.new.result.flow) (plain_step [] endless) way.blame.result known.args.limit known.args.input.now known.ranges.input-items (λ text _. way.new.ensures.value text) way.blame.ensures.value))
+  ]
+  where
+    to : (result : Result (List ℕ) Fault) → known.match-decode_within.value ≡ result → Alone (plain_step [] endless) (plain_out [] known.args.limit known.args.input.now) known.args.limit known.args.input.now result
+      → Alone (plain_step [] endless) (plain_out [] known.args.limit known.args.input.now) known.args.limit known.args.input.now known.match-decode_within.value
+    to result is it = subst (Alone (plain_step [] endless) (plain_out [] known.args.limit known.args.input.now) known.args.limit known.args.input.now) (sym is) it
+
+-- ---- zlib
+
+abbrev Rest-of : (limit : ℕ) → List ℕ × List ℕ → Read
+Rest-of limit it = on_some (plain_step it.0 limit it.1) checked_stream
+
+pub held : {A B : Type 0} (it : Option A) (f : A → Option B) (b : B) → on_some it f ≡ some b → (a : A) × (it ≡ some a) × (f a ≡ some b)
+held none f b is = absurd (grind only is)
+held (some a) f b is = (a, refl, is)
+
+-- Without a dictionary nothing is in front of the blocks.
+starts-bare : (text : List ℕ) (it : List ℕ × List ℕ) → after_start [] text ≡ some it → it.0 ≡ []
+unfolding after_start
+starts-bare text it is =
+  let (front, _, is) = held (taken 2 text) Front it is in good front (good_start (get_or front.0 0 0) (get_or front.0 1 0)) (asks (get_or front.0 1 0)) is
+  where
+    Asked : List ℕ × List ℕ → Read
+    Asked front = on_some (big_in front.1) (λ sum. cond (eqb sum.0 (adler32 [])) (some ([], sum.1)) none)
+    Front : List ℕ × List ℕ → Read
+    Front front = cond (good_start (get_or front.0 0 0) (get_or front.0 1 0)) (cond (asks (get_or front.0 1 0)) (Asked front) (some ([], front.1))) none
+    ends : (same : Bool) (rest : List ℕ) → cond same (some ([], rest)) none ≡ some it → it.0 ≡ []
+    ends true rest is = let one : [] ≡ it.0 = grind only is in sym one
+    ends false rest is = absurd (grind only is)
+    good : (front : List ℕ × List ℕ) (a b : Bool) → cond a (cond b (Asked front) (some ([], front.1))) none ≡ some it → it.0 ≡ []
+    good front true true is = let (sum, _, is) = held (big_in front.1) (λ sum. cond (eqb sum.0 (adler32 [])) (some ([], sum.1)) none) it is in ends (eqb sum.0 (adler32 [])) sum.1 is
+    good front true false is = ends true front.1 is
+    good front false _ is = absurd (grind only is)
+
+-- The checksum comes after the budget.
+checked-cut : (limit : ℕ) (it : List ℕ × List ℕ) → length it.0 ≤ limit → checked_stream it ≡ Cut [] limit (checked_stream it)
+checked-cut limit it fits = by (big_in it.1)
+  where
+    Sum : ℕ × List ℕ → Read
+    Sum sum = cond (eqb sum.0 (adler32 it.0)) (some (it.0, sum.1)) none
+    ends : (rest : List ℕ) (same : Bool) → cond same (some (it.0, rest)) none ≡ Cut [] limit (cond same (some (it.0, rest)) none)
+    ends rest true = sym (cut-in [] limit it.0 rest fits)
+    ends rest false = refl
+    by : (sum : Option (ℕ × List ℕ)) → on_some sum Sum ≡ Cut [] limit (on_some sum Sum)
+    by none = refl
+    by (some sum) = ends sum.1 (eqb sum.0 (adler32 it.0))
+
+checked-longer : (it : List ℕ × List ℕ) → Longer it.0 (checked_stream it)
+checked-longer it last is =
+  let (sum, _, is) = held (big_in it.1) (λ sum. cond (eqb sum.0 (adler32 it.0)) (some (it.0, sum.1)) none) last is in by sum.1 (eqb sum.0 (adler32 it.0)) is
+  where
+    by : (rest : List ℕ) (same : Bool) → cond same (some (it.0, rest)) none ≡ some last → length it.0 ≤ length last.0
+    by rest true is = let one : it.0 ≡ last.0 = grind only is in let two = ap length one in omega only two
+    by rest false is = absurd (grind only is)
+
+zlib-cut : (most big : ℕ) (text : List ℕ) → most ≤ big → zlib_step [] most text ≡ Cut [] most (zlib_step [] big text)
+unfolding zlib_step
+zlib-cut most big text less = cut-each [] most (after_start [] text) (Rest-of most) (Rest-of big) (λ it is. bare it.0 it.1 (starts-bare text it is))
+  where
+    bare : (front rest : List ℕ) → front ≡ [] → Rest-of most (front, rest) ≡ Cut [] most (Rest-of big (front, rest))
+    bare front rest is = subst (λ front. Rest-of most (front, rest) ≡ Cut [] most (Rest-of big (front, rest))) (sym is)
+      (ap (λ it. on_some it checked_stream) (plain-cut most big rest less) ∙ cut-on [] most (plain_step [] big rest) checked_stream checked_stream (λ it _ fits. checked-cut most it fits) (λ it _. checked-longer it))
+
+zlib-whole : (limit : ℕ) (input : List ℕ) (it : List ℕ × List ℕ) → zlib_step [] limit input ≡ some it → length it.1 ≡ 0 → zlib_out [] limit input ≡ some it.0
+unfolding zlib_step zlib_out after_blocks
+zlib-whole limit input it is done =
+  let (start, one, is) = held (after_start [] input) (Rest-of limit) it is in
+  let (blocks, two, is) = held (plain_step start.0 limit start.1) checked_stream it is in
+  let (sum, three, is) = held (big_in blocks.1) (λ sum. cond (eqb sum.0 (adler32 blocks.0)) (some (blocks.0, sum.1)) none) it is in
+  ap (λ start. on_some start (λ it. on_some (plain_step it.0 limit it.1) after_blocks)) one ∙ ap (λ blocks. on_some blocks after_blocks) two
+    ∙ ap (λ sum. on_some sum (λ sum. cond (eqb sum.0 (adler32 blocks.0) && eqb (length sum.1) 0) (some blocks.0) none)) three ∙ by blocks.0 sum.1 (eqb sum.0 (adler32 blocks.0)) is
+  where
+    by : (out rest : List ℕ) (same : Bool) → cond same (some (out, rest)) none ≡ some it → cond (same && eqb (length rest) 0) (some out) none ≡ some it.0
+    by out rest true is =
+      let one : out ≡ it.0 = grind only is in let two : rest ≡ it.1 = grind only is in
+      ap (λ whole. cond whole (some out) none) (let long = ap length two in let right : eqb (length rest) 0 ≡ true = grind only (long, done) in right) ∙ ap (λ out. some out) one
+    by out rest false is = absurd (grind only is)
+
+zlib-bad : (limit : ℕ) (input : List ℕ) (fault : Fault) → limit ≤ endless → zlib_out [] limit input ≡ none → Blamed (zlib_step [] endless) fault limit input
+  → ZlibRead (zlib_out [] limit input) (zlib_step [] endless) limit input (Err fault)
+zlib-bad limit input fault small nothing blamed = by fault blamed (not-whole (zlib_step [] endless) (zlib_step [] limit) (zlib_out [] limit input) fault limit input (zlib-cut limit endless input small) (zlib-whole limit input) nothing blamed)
+  where
+    by : (fault : Fault) → Blamed (zlib_step [] endless) fault limit input → (fault ≡ Fault.Trailing 0 → ⊥) → ZlibRead (zlib_out [] limit input) (zlib_step [] endless) limit input (Err fault)
+    by (Fault.Dictionary _) blamed _ = absurd blamed
+    by Fault.Incomplete blamed not = (nothing, blamed, not)
+    by Fault.Damaged blamed not = (nothing, blamed, not)
+    by Fault.Output blamed not = (nothing, blamed, not)
+    by (Fault.Trailing _) blamed not = (nothing, blamed, not)
+    by Fault.Window blamed _ = absurd blamed
+    by Fault.Header blamed _ = absurd blamed
+    by Fault.Frames blamed _ = absurd blamed
+    by (Fault.Size _) blamed _ = absurd blamed
+
+pub walk-zlib-returns : needs.walk-zlib-returns-goal {𝓁}
+walk-zlib-returns known = zlib-bad known.args.limit known.args.input.now known.blame.result (let one = known.ranges.limit in let two = known.wide_words.address_space in omega only (one, two))
+  (sym known.decode_within.ensures.value ∙ known.in-None.is)
+  (blamed-same (zlib_to_come known.new.result) (zlib_step [] endless) known.blame.result known.args.limit known.args.input.now known.ranges.input-items (λ text _. known.new.ensures.value text) known.blame.ensures.value)

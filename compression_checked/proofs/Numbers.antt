@@ -1,0 +1,315 @@
+from RattleGenerated.Prelude use ThisTarget
+-- Numbers in the input, and text up to a zero.
+mod Numbers {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_checked.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.compression_checked.specs use LowNumber, SizeRead, TextRead
+from Rattle.compression_checked.types use walk-Size
+from Rattle.compression_codecs.specs use after_zero, number_in, on_some
+from Rattle.compression_codecs.specs.Snappy use little, size_from, size_in, taken
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use None, Some
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, length, length-append, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Lists
+
+pub opens : (text : List ℕ) (at byte : ℕ) → get_elem? text at ≡ some byte → drop at text ≡ byte ∷ drop (suc at) text
+opens [] at byte is = absurd (grind only is)
+opens (x ∷ text) zero byte is = grind only is
+opens (x ∷ text) (suc at) byte is = opens text at byte is
+
+pub drop-long : (count : ℕ) (text : List ℕ) → length (drop count text) ≡ length text - count
+drop-long zero text = omega
+drop-long (suc count) [] = omega
+drop-long (suc count) (_ ∷ text) = let one = drop-long count text in omega only one
+
+pub drop-all : (count : ℕ) (text : List ℕ) → length text ≤ count → drop count text ≡ []
+drop-all zero [] _ = refl
+drop-all zero (_ ∷ _) less = absurd (omega only less)
+drop-all (suc count) [] _ = refl
+drop-all (suc count) (_ ∷ text) less = drop-all count text (omega only less)
+
+pub take-more : (count : ℕ) (text more : List ℕ) → count ≤ length text → take count (text ++ more) ≡ take count text
+take-more zero text more _ = refl
+take-more (suc count) [] more less = absurd (omega only less)
+take-more (suc count) (x ∷ text) more less = ap (λ rest. x ∷ rest) (take-more count text more (omega only less))
+
+pub drop-more : (count : ℕ) (text more : List ℕ) → count ≤ length text → drop count (text ++ more) ≡ drop count text ++ more
+drop-more zero text more _ = refl
+drop-more (suc count) [] more less = absurd (omega only less)
+drop-more (suc count) (x ∷ text) more less = drop-more count text more (omega only less)
+
+pub drop-both : (m n : ℕ) (text : List ℕ) → drop n (drop m text) ≡ drop (m + n) text
+drop-both zero n text = ap (λ n. drop n text) (let it : n ≡ 0 + n = omega in it)
+drop-both (suc m) n [] = drop-all n [] omega ∙ sym (drop-all (suc m + n) [] omega)
+drop-both (suc m) n (x ∷ text) = drop-both m n text ∙ ap (λ n. drop n (x ∷ text)) (let it : suc (m + n) ≡ suc m + n = omega in it)
+
+pub take-long : (count : ℕ) (text : List ℕ) → count ≤ length text → length (take count text) ≡ count
+take-long zero text _ = refl
+take-long (suc count) [] less = absurd (omega only less)
+take-long (suc count) (_ ∷ text) less = let one = take-long count text (omega only less) in omega only one
+
+taken-get : (count : ℕ) (text : List ℕ) (at : ℕ) → at < count → get_elem? (take count text) at ≡ get_elem? text at
+taken-get zero text at less = absurd (omega only less)
+taken-get (suc count) [] at less = refl
+taken-get (suc count) (x ∷ text) zero less = refl
+taken-get (suc count) (x ∷ text) (suc at) less = taken-get count text at (omega only less)
+
+take-all : (count : ℕ) (text : List ℕ) → length (take count text) ≤ count
+take-all zero text = omega
+take-all (suc count) [] = omega
+take-all (suc count) (_ ∷ text) = let one = take-all count text in omega only one
+
+pub fits-yes : (a b : ℕ) → a ≤ b → leb a b ≡ true
+fits-yes a b less = grind only less
+
+pub fits-no : (a b : ℕ) → b < a → leb a b ≡ false
+fits-no a b more = grind only more
+
+-- ---- Little-endian numbers
+
+power : (n : ℕ) → 256 ^ suc n ≡ 256 * 256 ^ n
+power n = grind
+
+power-up : (a b : ℕ) → a ≤ b → 256 ^ a ≤ 256 ^ b
+power-up zero zero _ = omega
+power-up zero (suc b) _ = let one = power-up zero b omega in let two = power b in omega only (one, two)
+power-up (suc a) zero less = absurd (omega only less)
+power-up (suc a) (suc b) less = let one = power-up a b (omega only less) in let two = power a in let three = power b in omega only (one, two, three)
+
+abbrev So : (count : ℕ) (rest : List ℕ) (i value : ℕ) → Type 0
+So count rest i value = (i ≤ count) × (value ≡ little (drop i (take count rest))) × (value < 256 ^ (count - i))
+
+so-first : (count : ℕ) (rest : List ℕ) → So count rest count 0
+so-first count rest = (omega, ap little (sym (drop-all count (take count rest) (take-all count rest))), (let one = power-up 0 (count - count) omega in omega only one))
+
+so-next : (count : ℕ) (rest : List ℕ) (i value byte : ℕ) → So count rest (suc i) value → get_elem? rest i ≡ some byte → byte < 256 → So count rest i (value * 256 + byte)
+so-next count rest i value byte (small, same, fits) there low =
+  let opened = ap little (opens (take count rest) i byte (taken-get count rest i (omega only small) ∙ there)) in
+  let steps : count - i ≡ suc (count - suc i) = omega only small in
+  let one = ap (λ n. 256 ^ n) steps in let two = power (count - suc i) in
+  (omega only small, (let it : value * 256 + byte ≡ byte + 256 * little (drop (suc i) (take count rest)) = omega only same in it) ∙ sym opened, omega only (fits, one, two, low))
+
+so-room : (count : ℕ) (rest : List ℕ) (i value : ℕ) → So count rest i value → 0 < i → count ≤ 8 → value * 256 + 255 < 2 ^ 64
+so-room count rest i value (small, _, fits) some-left less = let one = power-up (count - i) 7 (omega only (some-left, less, small)) in omega only (one, fits)
+
+-- The number in the first bytes, whatever follows.
+number-is : (count : ℕ) (rest more : List ℕ) (value : ℕ) → count ≤ length rest → So count rest 0 value → number_in count (rest ++ more) ≡ some (value, drop count rest ++ more)
+number-is count rest more value less (_, same, _) =
+  ap (λ fits. on_some {A = List ℕ × List ℕ} (cond fits (some (take count (rest ++ more), drop count (rest ++ more))) none) (λ it. some (little it.0, it.1))) (fits-yes count (length (rest ++ more)) (let one = length-append rest more in omega only (one, less)))
+    ∙ (λ i. some (little (take-more count rest more less i), drop-more count rest more less i)) ∙ ap (λ n. some (n, drop count rest ++ more)) (sym same)
+
+pub number-none : (count : ℕ) (rest : List ℕ) → length rest < count → number_in count rest ≡ none
+number-none count rest short = ap (λ fits. on_some {A = List ℕ × List ℕ} (cond fits (some (take count rest, drop count rest)) none) (λ it. some (little it.0, it.1))) (fits-no count (length rest) short)
+
+pub walk-number-loop-i-init : needs.walk-number-loop-i-init-goal {𝓁}
+walk-number-loop-i-init known = so-first known.args.count known.args.rest.now
+
+pub walk-number-overflow_mul-value : needs.walk-number-overflow_mul-value-goal {𝓁}
+walk-number-overflow_mul-value known = let one = so-room known.args.count known.args.rest.now known.loop-i.i known.loop-i.value known.loop-i.invariant known.loop-i-test.is (omega only known.requires) in let two = known.wide_words.address_space in omega only (one, two)
+
+pub walk-number-overflow_add-value : needs.walk-number-overflow_add-value-goal {𝓁}
+walk-number-overflow_add-value known = let one = so-room known.args.count known.args.rest.now known.loop-i.i known.loop-i.value known.loop-i.invariant known.loop-i-test.is (omega only known.requires) in let two = known.wide_words.address_space in let three = known.ranges-rest.value in omega only (one, two, three)
+
+pub walk-number-loop-i-preserved : needs.walk-number-loop-i-preserved-goal {𝓁}
+walk-number-loop-i-preserved known = subst (So known.args.count known.args.rest.now known.i.result) (sym known.value.is)
+  (so-next known.args.count known.args.rest.now known.i.result known.loop-i.value known.element-rest.value
+    (subst (λ i. So known.args.count known.args.rest.now i known.loop-i.value) (let one = known.i.is in let two = known.loop-i-test.is in omega only (one, two)) known.loop-i.invariant) known.element-rest.is known.ranges-rest.value)
+
+pub walk-number-returns : needs.walk-number-returns-goal {𝓁}
+walk-number-returns known =
+  let less : known.args.count ≤ length known.args.rest.now = (let one = known.if-len-count.is in let two = known.len.ensures.value in omega only (one, two)) in
+  (less, λ more. number-is known.args.count known.args.rest.now more known.loop-i.value less (subst (λ i. So known.args.count known.args.rest.now i known.loop-i.value) (let one = known.loop-i-test.is in omega only one) known.loop-i.invariant))
+
+pub frames-number-loop-i-init : needs.frames-number-loop-i-init-goal {𝓁}
+frames-number-loop-i-init known = so-first known.args.count known.args.rest.now
+
+pub frames-number-overflow_mul-value : needs.frames-number-overflow_mul-value-goal {𝓁}
+frames-number-overflow_mul-value known = let one = so-room known.args.count known.args.rest.now known.loop-i.i known.loop-i.value known.loop-i.invariant known.loop-i-test.is known.requires in omega only one
+
+pub frames-number-overflow_add-value : needs.frames-number-overflow_add-value-goal {𝓁}
+frames-number-overflow_add-value known = let one = so-room known.args.count known.args.rest.now known.loop-i.i known.loop-i.value known.loop-i.invariant known.loop-i-test.is known.requires in let two = known.ranges-rest.value in omega only (one, two)
+
+pub frames-number-loop-i-preserved : needs.frames-number-loop-i-preserved-goal {𝓁}
+frames-number-loop-i-preserved known = subst (So known.args.count known.args.rest.now known.i.result) (sym known.value.is)
+  (so-next known.args.count known.args.rest.now known.i.result known.loop-i.value known.element-rest.value
+    (subst (λ i. So known.args.count known.args.rest.now i known.loop-i.value) (let one = known.i.is in let two = known.loop-i-test.is in omega only (one, two)) known.loop-i.invariant) known.element-rest.is known.ranges-rest.value)
+
+pub frames-number-returns-then-len-count : needs.frames-number-returns-then-len-count-goal {𝓁}
+frames-number-returns-then-len-count known = sym (ap (λ it. elim it [ none ↦ none | some it ↦ some it.0 ]) (number-none known.args.count known.args.rest.now (let one = known.if-len-count.is in let two = known.len.ensures.value in omega only (one, two))))
+
+pub frames-number-returns : needs.frames-number-returns-goal {𝓁}
+frames-number-returns known =
+  let less : known.args.count ≤ length known.args.rest.now = (let one = known.if-len-count.is in let two = known.len.ensures.value in omega only (one, two)) in
+  sym (ap (λ it. elim it [ none ↦ none | some it ↦ some it.0 ]) (ap (number_in known.args.count) (sym (append-nil known.args.rest.now))
+    ∙ number-is known.args.count known.args.rest.now [] known.loop-i.value less (subst (λ i. So known.args.count known.args.rest.now i known.loop-i.value) (let one = known.loop-i-test.is in omega only one) known.loop-i.invariant)))
+
+-- ---- The size in front of a Snappy block
+
+-- Seven more bits. With all five bytes there have to be at most 32 of them.
+abbrev Bits : (i unit value byte : ℕ) → Type 0
+Bits i unit value byte = (byte % 128 * unit < 2 ^ 63) × (value + byte % 128 * unit < unit * 128) × (unit * 128 ≡ 2 ^ (suc i * 7)) × (unit * 128 < 2 ^ 63)
+  × (4294967296 ≤ value + byte % 128 * unit → (i ≡ 4) × (15 < byte)) × (value + byte % 128 * unit < 4294967296 → i ≡ 4 → 15 < byte → 128 ≤ byte)
+
+bits : (i unit value byte : ℕ) → i < 5 → unit ≡ 2 ^ (i * 7) → value < unit → byte < 256 → Bits i unit value byte
+bits i unit value byte less is small low = subst (λ unit. value < unit → Bits i unit value byte) (sym is) (by i less) small
+  where
+    by : (i : ℕ) → i < 5 → value < 2 ^ (i * 7) → Bits i (2 ^ (i * 7)) value byte
+    by zero _ small = (omega only low, omega only (low, small), refl, omega, λ big. absurd (omega only (big, low, small)), λ _ no _. absurd (omega only no))
+    by (suc zero) _ small = (omega only low, omega only (low, small), refl, omega, λ big. absurd (omega only (big, low, small)), λ _ no _. absurd (omega only no))
+    by (suc (suc zero)) _ small = (omega only low, omega only (low, small), refl, omega, λ big. absurd (omega only (big, low, small)), λ _ no _. absurd (omega only no))
+    by (suc (suc (suc zero))) _ small = (omega only low, omega only (low, small), refl, omega, λ big. absurd (omega only (big, low, small)), λ _ no _. absurd (omega only no))
+    by (suc (suc (suc (suc zero)))) _ small = (omega only low, omega only (low, small), refl, omega, λ big. (refl, omega only (big, low, small)), λ few _ more. omega only (few, low, small, more))
+    by (suc (suc (suc (suc (suc i))))) less _ = absurd (omega only less)
+
+abbrev Sized : (input : List ℕ) (i unit value : ℕ) → Type 0
+Sized input i unit value = (i ≤ 5) × (i ≤ length input) × (unit ≡ 2 ^ (i * 7)) × (value < unit) × ((more : List ℕ) → size_in (input ++ more) ≡ size_from (5 - i) i value (drop i input ++ more))
+
+-- One byte of it.
+size-step : (input : List ℕ) (i unit value byte : ℕ) → i < 5 → unit ≡ 2 ^ (i * 7) → get_elem? input i ≡ some byte → ((more : List ℕ) → size_in (input ++ more) ≡ size_from (5 - i) i value (drop i input ++ more)) → (more : List ℕ)
+  → size_in (input ++ more) ≡ cond (eqb i 4 && ltb 15 byte) none (cond (ltb byte 128) (some (value + byte % 128 * unit, drop (suc i) input ++ more)) (size_from (5 - suc i) (suc i) (value + byte % 128 * unit) (drop (suc i) input ++ more)))
+size-step input i unit value byte less is there so more = so more
+  ∙ (λ k. size_from ((let one : 5 - i ≡ suc (5 - suc i) = omega only less in one) k) i value (opens input i byte there k ++ more))
+  ∙ ap (λ unit. cond (eqb i 4 && ltb 15 byte) none (cond (ltb byte 128) (some (value + byte % 128 * unit, drop (suc i) input ++ more)) (size_from (5 - suc i) (suc i) (value + byte % 128 * unit) (drop (suc i) input ++ more)))) (sym is)
+
+both-yes : (i byte : ℕ) → i ≡ 4 → 15 < byte → eqb i 4 && ltb 15 byte ≡ true
+both-yes i byte one two = grind only (one, two)
+
+both-no : (i byte : ℕ) → (i ≡ 4 → 15 < byte → ⊥) → eqb i 4 && ltb 15 byte ≡ false
+both-no i byte not = by (eqb i 4) refl (ltb 15 byte) refl
+  where
+    by : (a : Bool) → eqb i 4 ≡ a → (b : Bool) → ltb 15 byte ≡ b → a && b ≡ false
+    by false _ _ _ = refl
+    by true _ false _ = refl
+    by true a true b = absurd (not (grind only a) (grind only b))
+
+pub walk-size-loop-i-init : needs.walk-size-loop-i-init-goal {𝓁}
+walk-size-loop-i-init known = (omega, omega, refl, omega, λ more. refl)
+
+facts : (input : List ℕ) (i unit value byte : ℕ) → Sized input i unit value → i < 5 → byte < 256 → Bits i unit value byte
+facts input i unit value byte (_, _, is, small, _) less low = bits i unit value byte less is small low
+
+pub walk-size-overflow_mul-value : needs.walk-size-overflow_mul-value-goal {𝓁}
+walk-size-overflow_mul-value known = let (one, _, _, _, _, _) = facts known.args.input.now known.loop-i.i known.loop-i.unit known.loop-i.value known.element-input.value known.loop-i.invariant known.loop-i-test.is known.ranges-byte.byte in omega only one
+
+pub walk-size-overflow_add-value : needs.walk-size-overflow_add-value-goal {𝓁}
+walk-size-overflow_add-value known = let (_, one, _, two, _, _) = facts known.args.input.now known.loop-i.i known.loop-i.unit known.loop-i.value known.element-input.value known.loop-i.invariant known.loop-i-test.is known.ranges-byte.byte in omega only (one, two)
+
+pub walk-size-overflow_mul-unit : needs.walk-size-overflow_mul-unit-goal {𝓁}
+walk-size-overflow_mul-unit known = let (_, _, _, two, _, _) = facts known.args.input.now known.loop-i.i known.loop-i.unit known.loop-i.value known.element-input.value known.loop-i.invariant known.loop-i-test.is known.ranges-byte.byte in omega only two
+
+pub walk-size-returns-then-i-len : needs.walk-size-returns-then-i-len-goal {𝓁}
+walk-size-returns-then-i-len known =
+  let (_, _, _, _, so) = known.loop-i.invariant in let input = known.args.input.now in let i = known.loop-i.i in
+  let nothing : drop i input ≡ [] = drop-all i input (let one = known.if-i-len.is in let two = known.len.ensures.value in omega only (one, two)) in
+  ap size_in (sym (append-nil input)) ∙ so [] ∙ (λ k. size_from ((let one : 5 - i ≡ suc (4 - i) = omega only known.loop-i-test.is in one) k) i known.loop-i.value (nothing k ++ []))
+
+pub walk-size-returns-then-value-ge4294967296 : needs.walk-size-returns-then-value-ge4294967296-goal {𝓁}
+walk-size-returns-then-value-ge4294967296 known more =
+  let (_, _, is, _, so) = known.loop-i.invariant in let input = known.args.input.now in let i = known.loop-i.i in let byte = known.element-input.value in
+  let (_, _, _, _, big, _) = facts input i known.loop-i.unit known.loop-i.value byte known.loop-i.invariant known.loop-i-test.is known.ranges-byte.byte in
+  let (four, large) = big (let one = known.if-value-ge4294967296.is in let two = known.value.is in omega only (one, two)) in
+  size-step input i known.loop-i.unit known.loop-i.value byte known.loop-i-test.is is known.element-input.is so more
+    ∙ ap (λ bad. cond bad none (cond (ltb byte 128) (some (known.loop-i.value + byte % 128 * known.loop-i.unit, drop (suc i) input ++ more)) (size_from (5 - suc i) (suc i) (known.loop-i.value + byte % 128 * known.loop-i.unit) (drop (suc i) input ++ more)))) (both-yes i byte four large)
+
+pub walk-size-returns-then-byte-lt128 : needs.walk-size-returns-then-byte-lt128-goal {𝓁}
+walk-size-returns-then-byte-lt128 known =
+  let (_, _, is, _, so) = known.loop-i.invariant in let input = known.args.input.now in let i = known.loop-i.i in let byte = known.element-input.value in let sum = known.loop-i.value + byte % 128 * known.loop-i.unit in
+  let (_, _, _, _, _, few) = facts input i known.loop-i.unit known.loop-i.value byte known.loop-i.invariant known.loop-i-test.is known.ranges-byte.byte in
+  let one = known.if-value-ge4294967296.is in let two = known.value.is in let small = known.if-byte-lt128.is in
+  let right = both-no i byte (λ four large. let it = few (omega only (one, two)) four large in omega only (it, small)) in
+  let always : (more : List ℕ) → size_in (input ++ more) ≡ some (sum, drop (suc i) input ++ more) = λ more. size-step input i known.loop-i.unit known.loop-i.value byte known.loop-i-test.is is known.element-input.is so more
+    ∙ ap (λ bad. cond bad none (cond (ltb byte 128) (some (sum, drop (suc i) input ++ more)) (size_from (5 - suc i) (suc i) sum (drop (suc i) input ++ more)))) right
+    ∙ ap (λ last. cond last (some (sum, drop (suc i) input ++ more)) (size_from (5 - suc i) (suc i) sum (drop (suc i) input ++ more))) (let it : ltb byte 128 ≡ true = grind only small in it) in
+  let next : suc i ≡ i + 1 = omega in
+  subst (λ start. SizeRead input (walk-Size.Is known.value.result start)) next (subst (λ value. SizeRead input (walk-Size.Is value (suc i))) (sym two)
+    ((let a = known.if-i-len.is in let b = known.len.ensures.value in omega only (a, b)), ap size_in (sym (append-nil input)) ∙ always [] ∙ ap (λ rest. some (sum, rest)) (append-nil (drop (suc i) input)), always))
+
+-- After the last byte there is nothing to go on with, bad or not.
+last-one : (i sum : ℕ) (text : List ℕ) (b : Bool) → i < 5 → cond (eqb i 4 && b) none (size_from (5 - suc i) (suc i) sum text) ≡ size_from (5 - suc i) (suc i) sum text
+last-one zero sum text b _ = refl
+last-one (suc zero) sum text b _ = refl
+last-one (suc (suc zero)) sum text b _ = refl
+last-one (suc (suc (suc zero))) sum text b _ = refl
+last-one (suc (suc (suc (suc zero)))) sum text true _ = refl
+last-one (suc (suc (suc (suc zero)))) sum text false _ = refl
+last-one (suc (suc (suc (suc (suc i))))) sum text b less = absurd (omega only less)
+
+pub walk-size-loop-i-preserved : needs.walk-size-loop-i-preserved-goal {𝓁}
+walk-size-loop-i-preserved known =
+  let (_, _, is, _, so) = known.loop-i.invariant in let input = known.args.input.now in let i = known.loop-i.i in let byte = known.element-input.value in let sum = known.loop-i.value + byte % 128 * known.loop-i.unit in
+  let (_, small, powers, _, _, _) = facts input i known.loop-i.unit known.loop-i.value byte known.loop-i.invariant known.loop-i-test.is known.ranges-byte.byte in
+  let next : suc i ≡ known.i.result = omega only known.i.is in
+  subst (λ i. Sized input i known.unit.result known.value.result) next (subst (λ unit. Sized input (suc i) unit known.value.result) (sym known.unit.is) (subst (Sized input (suc i) (known.loop-i.unit * 128)) (sym known.value.is)
+    (omega only known.loop-i-test.is, (let a = known.if-i-len.is in let b = known.len.ensures.value in omega only (a, b)), powers, small, λ more.
+      size-step input i known.loop-i.unit known.loop-i.value byte known.loop-i-test.is is known.element-input.is so more
+        ∙ ap (λ last. cond (eqb i 4 && ltb 15 byte) none (cond last (some (sum, drop (suc i) input ++ more)) (size_from (5 - suc i) (suc i) sum (drop (suc i) input ++ more)))) (let it : ltb byte 128 ≡ false = grind only known.if-byte-lt128.is in it)
+        ∙ last-one i sum (drop (suc i) input ++ more) (ltb 15 byte) known.loop-i-test.is)))
+
+pub walk-size-returns : needs.walk-size-returns-goal {𝓁}
+walk-size-returns known more =
+  let (small, _, _, _, so) = known.loop-i.invariant in let i = known.loop-i.i in
+  so more ∙ ap (λ left. size_from left i known.loop-i.value (drop i known.args.input.now ++ more)) (let it : 5 - i ≡ 0 = omega only known.loop-i-test.is in it)
+
+-- ---- Text up to a zero
+
+abbrev Passed : (input : List ℕ) (from budget at : ℕ) → Type 0
+Passed input from budget at = (from ≤ at) × (at ≤ length input) × (at - from ≤ budget) × ((more : List ℕ) → after_zero (drop from input ++ more) ≡ after_zero (drop at input ++ more))
+
+passed-step : (input : List ℕ) (from budget at byte : ℕ) → Passed input from budget at → get_elem? input at ≡ some byte → (more : List ℕ) → after_zero (drop from input ++ more) ≡ cond (eqb byte 0) (some (drop (suc at) input ++ more)) (after_zero (drop (suc at) input ++ more))
+passed-step input from budget at byte (_, _, _, so) there more = so more ∙ ap (λ text. after_zero (text ++ more)) (opens input at byte there)
+
+pub zero-shorter : (text rest : List ℕ) → after_zero text ≡ some rest → length rest < length text
+zero-shorter [] rest is = absurd (grind only is)
+zero-shorter (byte ∷ text) rest is = by (eqb byte 0) (zero-shorter text rest) is
+  where
+    by : (ends : Bool) → (after_zero text ≡ some rest → length rest < length text) → cond ends (some text) (after_zero text) ≡ some rest → length rest < suc (length text)
+    by true _ is = let one : text ≡ rest = grind only is in let two = ap length one in omega only two
+    by false deep is = let one = deep is in omega only one
+
+pub frames-text-loop-at-init : needs.frames-text-loop-at-init-goal {𝓁}
+frames-text-loop-at-init known = (omega, known.requires, omega, λ more. refl)
+
+pub frames-text-returns-then-at-budget : needs.frames-text-returns-then-at-budget-goal {𝓁}
+frames-text-returns-then-at-budget known more rest is =
+  let (after, small, _, so) = known.loop-at.invariant in let input = known.args.input.now in let from = known.args.from in let at = known.loop-at.at in
+  let one = zero-shorter (drop at input ++ more) rest (sym (so more) ∙ is) in
+  let two = length-append (drop at input) more in let three = length-append (drop from input) more in let four = drop-long at input in let five = drop-long from input in let full = known.if-at-budget.is in
+  omega only (one, two, three, four, five, full, after, small)
+
+at-is : (one two : ℕ) → two ≡ one + 1 → two - 1 ≡ one
+at-is one two is = omega only is
+
+pub frames-text-returns-then-input-eq0 : needs.frames-text-returns-then-input-eq0-goal {𝓁}
+frames-text-returns-then-input-eq0 known =
+  let (after, small, low, so) = known.loop-at.invariant in let input = known.args.input.now in let from = known.args.from in let at = known.loop-at.at in
+  let place = at-is at known.at.result known.at.is in let next : known.at.result ≡ suc at = omega only known.at.is in
+  let there : get_elem? input at ≡ some 0 = ap (get_elem? input) (sym place) ∙ known.element-input.is ∙ ap (λ n. some n) known.if-input-eq0.is in
+  let inside = known.loop-at-test.is in let long = known.len.ensures.value in let free = known.if-at-budget.is in
+  subst (λ place. TextRead input from known.args.budget (some place)) (sym next)
+    (omega only after, omega only (inside, long), omega only (free, after), λ more rest is.
+      let one = passed-step input from known.args.budget at 0 known.loop-at.invariant there more in inl (let it = sym one ∙ is in grind only it))
+
+pub frames-text-loop-at-preserved : needs.frames-text-loop-at-preserved-goal {𝓁}
+frames-text-loop-at-preserved known =
+  let (after, small, low, so) = known.loop-at.invariant in let input = known.args.input.now in let from = known.args.from in let at = known.loop-at.at in let byte = known.element-input.value in
+  let place = at-is at known.at.result known.at.is in let next : known.at.result ≡ suc at = omega only known.at.is in
+  let there : get_elem? input at ≡ some byte = ap (get_elem? input) (sym place) ∙ known.element-input.is in
+  let inside = known.loop-at-test.is in let long = known.len.ensures.value in let free = known.if-at-budget.is in
+  subst (Passed input from known.args.budget) (sym next) (omega only after, omega only (inside, long), omega only (free, after), λ more.
+    passed-step input from known.args.budget at byte known.loop-at.invariant there more
+      ∙ ap (λ zero. cond zero (some (drop (suc at) input ++ more)) (after_zero (drop (suc at) input ++ more))) (let one : eqb byte 0 ≡ false = grind only known.if-input-eq0.is in one))
+
+pub frames-text-returns : needs.frames-text-returns-goal {𝓁}
+frames-text-returns known =
+  let (after, small, low, so) = known.loop-at.invariant in let input = known.args.input.now in let from = known.args.from in let at = known.loop-at.at in
+  let done = known.loop-at-test.is in let long = known.len.ensures.value in
+  let nothing : drop at input ≡ [] = drop-all at input (omega only (done, long)) in
+  (after, small, low, λ more rest is. inr (omega only (done, long, small), zero-shorter more rest (sym (so more ∙ ap (λ text. after_zero (text ++ more)) nothing) ∙ is)))

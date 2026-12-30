@@ -7,6 +7,7 @@ from Rattle.compression_codecs.crate.proofs.Copies {𝓁} use copied-long, copie
 from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use cut, joined, long-drop, long-take, no-more, take-all, take-on
 from Rattle.compression_codecs.crate.proofs.Older {𝓁} use older-later
 from Rattle.compression_codecs.specs use Adds, Begun, HeadOf, Read, SameRun, Writes, byte_in, copied, copy_head, copy_step, literal_size, literal_step, little, number_in, on_some, size_from, size_in, snappy_from, snappy_out, snappy_step, taken
+pub from Rattle.compression_codecs.specs.Shrinks use byte-less, held, never, number-less, one-step, step-less, taken-less
 from Rattle.core.specs.Lemmas.Auto use auto
 from RattleGenerated.Prelude use Some
 from native.Bool use eqb, leb, ltb
@@ -16,96 +17,6 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
-pub never : {A : Type 0} {it : A} → none ≡ some it → ⊥
-never is = grind only is
-
--- ---- How much is left
-
-pub held : {A B : Type 0} (it : Option A) (next : A → Option B) {out : B} → on_some it next ≡ some out → (found : A) × (it ≡ some found) × (next found ≡ some out)
-held none _ is = absurd (never is)
-held (some found) _ is = (found, refl, is)
-
-pub taken-less : (count : ℕ) (text : List ℕ) (it : List ℕ × List ℕ) → taken count text ≡ some it → length it.1 ≤ length text
-taken-less count text it = by (leb count (length text))
-  where
-    by : (enough : Bool) → cond enough (some (take count text, drop count text)) none ≡ some it → length it.1 ≤ length text
-    by true is = let same : drop count text ≡ it.1 = grind only is in let less = long-drop text count in subst (λ rest. length rest ≤ length text) same (omega less)
-    by false is = absurd (never is)
-
-pub byte-less : (text : List ℕ) (it : ℕ × List ℕ) → byte_in text ≡ some it → length it.1 ≤ length text
-byte-less [] _ is = absurd (never is)
-byte-less (byte ∷ rest) it is = let same : rest ≡ it.1 = grind only is in subst (λ text. length text ≤ length (byte ∷ rest)) same omega
-
-pub number-less : (count : ℕ) (text : List ℕ) (it : ℕ × List ℕ) → number_in count text ≡ some it → length it.1 ≤ length text
-number-less count text it is =
-  let (part, there, same) = held (taken count text) (λ it. some (little it.0, it.1)) is in
-  subst (λ rest. length rest ≤ length text) (let it : part.1 ≡ it.1 = grind only same in it) (taken-less count text part there)
-
-literal-less : (limit : ℕ) (out : List ℕ) (code : ℕ) (text : List ℕ) (it : List ℕ × List ℕ) → literal_step limit out code text ≡ some it → length it.1 ≤ length text
-literal-less limit out code text it is =
-  let (last, there, rest) = held (literal_size code text) _ is in
-  let sized : length last.1 ≤ length text = size (ltb code 60) last there in
-  by (leb (limit - length out) last.0) last sized rest
-  where
-    size : (short : Bool) (last : ℕ × List ℕ) → cond short (some (code, text)) (number_in (code - 59) text) ≡ some last → length last.1 ≤ length text
-    size true last is = subst (λ rest. length rest ≤ length text) (let it : text ≡ last.1 = grind only is in it) omega
-    size false last is = number-less (code - 59) text last is
-    by : (full : Bool) (last : ℕ × List ℕ) → length last.1 ≤ length text → cond full none (on_some (taken (last.0 + 1) last.1) (λ it. some (out ++ it.0, it.1))) ≡ some it → length it.1 ≤ length text
-    by true _ _ is = absurd (never is)
-    by false last sized is =
-      let (part, there, same) = held (taken (last.0 + 1) last.1) (λ it. some (out ++ it.0, it.1)) is in
-      let less = taken-less (last.0 + 1) last.1 part there in
-      subst (λ rest. length rest ≤ length text) (let it : part.1 ≡ it.1 = grind only same in it) (omega (less, sized))
-
-head-less : (tag : ℕ) (text : List ℕ) (it : (ℕ × ℕ) × List ℕ) → copy_head tag text ≡ some it → length it.1 ≤ length text
-head-less tag text it = by (eqb (tag % 4) 1)
-  where
-    count : ℕ
-    count = cond (eqb (tag % 4) 2) 2 4
-    by : (near : Bool) → cond near (on_some (byte_in text) (λ low. some ((tag / 4 % 8 + 4, tag / 32 * 256 + low.0), low.1))) (on_some (number_in count text) (λ offset. some ((tag / 4 + 1, offset.0), offset.1))) ≡ some it → length it.1 ≤ length text
-    by true is =
-      let (low, there, same) = held (byte_in text) _ is in
-      subst (λ rest. length rest ≤ length text) (let it : low.1 ≡ it.1 = grind only same in it) (byte-less text low there)
-    by false is =
-      let (offset, there, same) = held (number_in count text) _ is in
-      subst (λ rest. length rest ≤ length text) (let it : offset.1 ≡ it.1 = grind only same in it) (number-less count text offset there)
-
-copy-less : (limit : ℕ) (out : List ℕ) (tag : ℕ) (text : List ℕ) (it : List ℕ × List ℕ) → copy_step limit out tag text ≡ some it → length it.1 ≤ length text
-copy-less limit out tag text it is =
-  let (head, there, rest) = held (copy_head tag text) _ is in
-  by (eqb head.0.1 0 || (ltb (length out) head.0.1 || ltb (limit - length out) head.0.0)) head (head-less tag text head there) rest
-  where
-    by : (bad : Bool) (head : (ℕ × ℕ) × List ℕ) → length head.1 ≤ length text → cond bad none (some (copied head.0.1 head.0.0 out, head.1)) ≡ some it → length it.1 ≤ length text
-    by true _ _ is = absurd (never is)
-    by false head less is = subst (λ rest. length rest ≤ length text) (let it : head.1 ≡ it.1 = grind only is in it) less
-
-step-less : (limit : ℕ) (out : List ℕ) (tag : ℕ) (text : List ℕ) (it : List ℕ × List ℕ) → snappy_step limit out tag text ≡ some it → length it.1 ≤ length text
-step-less limit out tag text it = by (eqb (tag % 4) 0)
-  where
-    by : (plain : Bool) → cond plain (literal_step limit out (tag / 4) text) (copy_step limit out tag text) ≡ some it → length it.1 ≤ length text
-    by true is = literal-less limit out (tag / 4) text it is
-    by false is = copy-less limit out tag text it is
-
--- Any number of steps that is enough gives the same.
-enough : (a b limit : ℕ) (out text : List ℕ) → length text ≤ a → length text ≤ b → snappy_from a limit out text ≡ snappy_from b limit out text
-enough zero zero _ _ _ _ _ = refl
-enough zero (suc _) _ _ [] _ _ = refl
-enough zero (suc _) _ _ (_ ∷ _) short _ = absurd (omega short)
-enough (suc _) zero _ _ [] _ _ = refl
-enough (suc _) zero _ _ (_ ∷ _) _ short = absurd (omega short)
-enough (suc _) (suc _) _ _ [] _ _ = refl
-enough (suc a) (suc b) limit out (tag ∷ text) one two = by (enough a b limit) (snappy_step limit out tag text) refl
-  where
-    by : ((out text : List ℕ) → length text ≤ a → length text ≤ b → snappy_from a limit out text ≡ snappy_from b limit out text) → (it : Read) → snappy_step limit out tag text ≡ it → on_some it (λ it. snappy_from a limit it.0 it.1) ≡ on_some it (λ it. snappy_from b limit it.0 it.1)
-    by _ none _ = refl
-    by later (some (after, rest)) is = let less = step-less limit out tag text (after, rest) is in later after rest (omega (less, one)) (omega (less, two))
-
-pub one-step : (limit : ℕ) (out : List ℕ) (tag : ℕ) (text after rest : List ℕ) → snappy_step limit out tag text ≡ some (after, rest)
-  → snappy_from (length (tag ∷ text)) limit out (tag ∷ text) ≡ snappy_from (length rest) limit after rest
-one-step limit out tag text after rest is =
-  let less = step-less limit out tag text (after, rest) is in
-  ap (λ n. snappy_from n limit out (tag ∷ text)) (let it : length (tag ∷ text) ≡ suc (length text) = omega in it) ∙ ap (λ it. on_some it (λ it. snappy_from (length text) limit it.0 it.1)) is ∙ enough (length text) (length rest) limit after rest less omega
 
 -- ---- Reading
 

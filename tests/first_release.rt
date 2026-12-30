@@ -1,0 +1,126 @@
+//! What release 0.1.0 exports still has the same types, defaults and limits.
+//! This file also compiles and passes with 0.1.0 itself.
+use compression::{adler, crc, gzip, hybrid, lz4, pages, raw, snappy, snappy_frames, zlib, zstd};
+use compression::pages::{Decoder, Descriptor, Encoder, Error, FlatColumn, Format, LevelError, Page, PlainError, ReadError, Reader, V2Descriptor, V2Payload};
+
+type Exact = fn(&[u8], usize) -> Option<Vec<u8>>;
+type With = fn(&[u8], &[u8], usize) -> Option<Vec<u8>>;
+type Encode = fn(&[u8]) -> Vec<u8>;
+type Levels = fn(&[u8], u32) -> Vec<u8>;
+type Primed = fn(&[u8], &[u8], u32) -> Vec<u8>;
+
+fn text(n: usize) -> Vec<u8> {
+    let mut x = 7u32;
+    let mut out = Vec::new();
+    for i in 0..n {
+        x = x.wrapping_mul(1103515245).wrapping_add(12345);
+        out.push(if (x >> 16) % 5 == 0 { (x >> 20) as u8 } else { (i % 31) as u8 + 65 });
+    }
+    out
+}
+
+/// Exact reads want the size, capped ones take at most the limit.
+fn reads(name: &str, stream: &[u8], content: &[u8], exact: Exact, capped: Option<Exact>) {
+    let n = content.len();
+    assert_eq!(exact(stream, n), Some(content.to_vec()), "{name}");
+    assert_eq!(exact(stream, n + 1), None, "{name}");
+    assert_eq!(exact(stream, n - 1), None, "{name}");
+    assert_eq!(exact(&stream[..stream.len() - 1], n), None, "{name}");
+    assert_eq!(exact(&[], 0), None, "{name}");
+    if let Some(capped) = capped {
+        assert_eq!(capped(stream, n), Some(content.to_vec()), "{name}");
+        assert_eq!(capped(stream, usize::MAX), Some(content.to_vec()), "{name}");
+        assert_eq!(capped(stream, n - 1), None, "{name}");
+        assert_eq!(capped(&stream[..stream.len() - 1], n), None, "{name}");
+        assert_eq!(capped(&[], 10), None, "{name}");
+    }
+}
+
+/// One default level, and a highest one that larger numbers mean too.
+fn levels(name: &str, content: &[u8], encode: Encode, at: Levels, usual: u32, exact: Exact) {
+    assert_eq!(encode(content), at(content, usual), "{name}");
+    assert_eq!(at(content, 10), at(content, 9), "{name}");
+    assert_eq!(at(content, u32::MAX), at(content, 9), "{name}");
+    for level in 0..=9u32 {
+        let stream = at(content, level);
+        assert_eq!(exact(&stream, content.len()), Some(content.to_vec()), "{name} at {level}");
+        println!("{name} {level} {} {}", stream.len(), crc::crc32(&stream));
+    }
+}
+
+fn page_types() {
+    let _: fn(usize, usize) -> Decoder = Decoder::new;
+    let _: fn(usize, usize) -> Encoder = Encoder::new;
+    let _: fn(&[u8], u32, usize, usize) -> Result<Vec<u32>, LevelError> = pages::decode_levels;
+    let content = text(500);
+    let mut encoder = Encoder::new(500, 3500);
+    let mut decoder = Decoder::new(500, 3500);
+    for format in [Format::Snappy, Format::Lz4Block, Format::Lz4Frame, Format::Zstd, Format::Gzip] {
+        let checked: Result<(), Error> = encoder.check(format, 500);
+        assert!(checked.is_ok());
+        let made: Result<Page, Error> = encoder.encode(format, &content);
+        let Ok(page) = made else { panic!(); };
+        let read: Result<Vec<u8>, Error> = decoder.decode_page(&page);
+        assert_eq!(read.ok(), Some(content.clone()));
+        let about: Descriptor = page.descriptor();
+        let mut reader: Reader<'_> = Reader::new(&page.bytes, 500, 500);
+        let read: Result<Vec<u8>, ReadError> = reader.read(about);
+        assert_eq!(read.ok(), Some(content.clone()));
+        assert!(reader.finish().is_ok());
+        assert_eq!((reader.position(), reader.remaining(), reader.remainder().len()), (1, 0, 0));
+    }
+    assert_eq!((encoder.position(), encoder.remaining()), (5, 1000));
+    assert_eq!((decoder.position(), decoder.remaining()), (5, 1000));
+}
+
+fn page_results<'a>(payload: &'a V2Payload<'a>, column: FlatColumn, about: V2Descriptor, reader: &mut Reader<'a>) {
+    let _: &[u8] = payload.values();
+    let _: Result<Vec<Option<&[u8]>>, PlainError> = payload.plain_bytes(column, 1);
+    let _: Result<Vec<Option<i32>>, PlainError> = payload.plain_i32(column, 1);
+    let _: Result<V2Payload<'a>, ReadError> = reader.read_v2(about);
+}
+
+fn main() {
+    let content = text(3000);
+    let near = text(400);
+
+    let sums: [fn(&[u8]) -> u32; 3] = [adler::adler32, crc::crc32, crc::crc32c];
+    assert_eq!([sums[0](b"123456789"), sums[1](b"123456789"), sums[2](b"123456789")], [0x091e01de, 0xcbf43926, 0xe3069283]);
+    let bits: fn(&[u8], usize, usize) -> Option<Vec<u32>> = hybrid::decode;
+    assert_eq!(bits(&[16, 1], 8, 1), Some(vec![1; 8]));
+    assert!(matches!(hybrid::flags(&[16, 1], 8), hybrid::Flags::Same(1)));
+
+    reads("gzip", &gzip::encode(&content), &content, gzip::decode, Some(gzip::decode_within));
+    reads("zlib", &zlib::encode(&content), &content, zlib::decode, Some(zlib::decode_within));
+    reads("raw", &raw::encode(&content), &content, raw::decode, Some(raw::decode_within));
+    reads("snappy", &snappy::encode(&content), &content, snappy::decode, None);
+    reads("snappy frames", &snappy_frames::encode(&content), &content, snappy_frames::decode, Some(snappy_frames::decode_within));
+    reads("lz4 block", &lz4::encode_block(&content), &content, lz4::decode_block, None);
+    reads("lz4 frame", &lz4::encode_frame(&content), &content, lz4::decode_frame, Some(lz4::decode_frame_within));
+    reads("zstd", &zstd::encode(&content), &content, zstd::decode, Some(zstd::decode_within));
+
+    levels("gzip", &content, gzip::encode, gzip::encode_at, 6, gzip::decode);
+    levels("zlib", &content, zlib::encode, zlib::encode_at, 6, zlib::decode);
+    levels("raw", &content, raw::encode, raw::encode_at, 6, raw::decode);
+    levels("lz4 block", &content, lz4::encode_block, lz4::encode_block_at, 1, lz4::decode_block);
+    levels("lz4 frame", &content, lz4::encode_frame, lz4::encode_frame_at, 1, lz4::decode_frame);
+    levels("zstd", &content, zstd::encode, zstd::encode_at, 3, zstd::decode);
+
+    let primed: [(Primed, With, With); 2] = [(raw::encode_with, raw::decode_with, zlib::decode_with), (zlib::encode_with, zlib::decode_with, raw::decode_with)];
+    for (encode, decode, other) in primed {
+        let stream = encode(&near, &content, 6);
+        assert_eq!(decode(&near, &stream, 3000), Some(content.clone()));
+        assert_eq!(decode(&near, &stream, 2999), None);
+        assert_eq!(other(&near, &stream, 3000), None);
+    }
+
+    // The empty input has a stream in every format.
+    assert_eq!(snappy::encode(&[]), vec![0]);
+    assert_eq!(snappy::decode(&[0], 0), Some(vec![]));
+    assert_eq!(gzip::decode_within(&gzip::encode(&[]), 0), Some(vec![]));
+    assert_eq!(zstd::decode_within(&zstd::encode(&[]), 0), Some(vec![]));
+    assert_eq!(lz4::decode_frame_within(&lz4::encode_frame(&[]), 0), Some(vec![]));
+
+    page_types();
+    println!("ok everything in 0.1.0");
+}

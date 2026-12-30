@@ -3,7 +3,7 @@ set -eu
 . "$(dirname "$0")/toolchain.sh"
 cd "$(dirname "$0")"
 
-crates='compression_brotli compression_lz4 compression_zstd compression_codecs compression_pages'
+crates='compression_brotli compression_lz4 compression_zstd compression_codecs compression_pages compression_checked'
 
 compile() {
     test -f "$1" || { echo "missing file $1" >&2; exit 2; }
@@ -28,7 +28,8 @@ compile() {
             done
             parts=compression_lz4,compression_zstd,compression_codecs
             rattle "$@" "compression_pages=$PWD/compression_pages/src/lib.rt,core,os,std,$parts" \
-                "compression=$PWD/src/lib.rt,core,os,std,$parts,compression_pages,compression_brotli" \
+                "compression_checked=$PWD/compression_checked/src/lib.rt,core,os,std,$parts" \
+                "compression=$PWD/src/lib.rt,core,os,std,$parts,compression_pages,compression_brotli,compression_checked" \
                 "app=$PWD/main.rt,core,os,std,compression" >&2
             if [ "$mode" = build-workload ]; then exec cat "$PWD/app"; fi
             exec timeout -k 3s 300s "$PWD/app"

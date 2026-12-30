@@ -1,0 +1,200 @@
+//! Files of one frame after another.
+
+use crate::{Fault, Limits};
+use crate::walk::{Pieces, blame};
+use compression_codecs::{Progress, gzip};
+use compression_lz4 as lz4;
+use compression_zstd as zstd;
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { use Rattle.compression_codecs.specs as codecs };
+ghost { from Rattle.compression_lz4.specs use lz4_to_come, lz4_rest };
+ghost { from Rattle.compression_zstd.specs use zstd_to_come, zstd_rest };
+ghost { from native.List use length };
+ghost { from std.List use List, [] };
+ghost { from std.Path use ◌≡◌ };
+
+impl Pieces for zstd::Reader {
+    ghost come = { zstd_to_come };
+    ghost over = { zstd_rest };
+
+    fn more(&mut self, input: &[u8], output: &mut Vec<u8>, room: usize) -> Progress { self.read(input, output, room) }
+    fn left(&self) -> &[u8] { self.rest() }
+}
+
+impl Pieces for lz4::Reader {
+    ghost come = { lz4_to_come };
+    ghost over = { lz4_rest };
+
+    fn more(&mut self, input: &[u8], output: &mut Vec<u8>, room: usize) -> Progress { self.read(input, output, room) }
+    fn left(&self) -> &[u8] { self.rest() }
+}
+
+/// The little-endian number in the next `count` bytes.
+fn number(rest: &[u8], count: usize) -> Option<u64>
+    requires { count ≤ 8 }
+    ensures { result ≡ elim (codecs.number_in count rest.now) [ None ↦ None | Some it ↦ Some it.0 ] }
+{
+    if rest.len() < count { return None; }
+    let mut value = 0u64;
+    let mut i = count;
+    while i > 0 {
+        i -= 1;
+        value = value * 256 + rest[i] as u64;
+    }
+    Some(value)
+}
+
+/// How far back the copies of a Zstandard frame can reach, from its header.
+fn reach(input: &[u8]) -> Option<u64>
+    ensures { specs.Reach input.now result }
+{
+    if input.len() < 6 || input[0] != 40 || input[1] != 181 || input[2] != 47 || input[3] != 253 { return None; }
+    let flags = input[4];
+    if flags / 32 % 2 == 0 {
+        let unit = 1u64 << (input[5] / 8) as u32;
+        return Some(unit * 128 * (8 + (input[5] % 8) as u64));
+    }
+    let start = 5 + match flags % 4 { 0 => 0usize, 1 => 1, 2 => 2, _ => 4 };
+    if start > input.len() { return None; }
+    match flags / 64 {
+        0 => number(&input[start..], 1),
+        1 => Some(number(&input[start..], 2)? + 256),
+        2 => number(&input[start..], 4),
+        _ => number(&input[start..], 8),
+    }
+}
+
+/// Whether this is a frame that readers skip.
+fn skips(input: &[u8]) -> bool
+    ensures { result ≡ specs.skips input.now }
+{
+    input.len() >= 4 && input[0] / 16 == 5 && input[1] == 42 && input[2] == 77 && input[3] == 24
+}
+
+/// Where a run of bytes up to a zero ends, if it takes at most `budget` bytes.
+/// `None` if it takes more. Without a zero it takes the rest of the input.
+fn text(input: &[u8], from: usize, budget: usize) -> Option<usize>
+    requires { from ≤ length input.now }
+    ensures { specs.TextRead input.now from budget result }
+{
+    let mut at = from;
+    while at < input.len() {
+        if at - from >= budget { return None; }
+        at += 1;
+        if input[at - 1] == 0 { return Some(at); }
+    }
+    Some(at)
+}
+
+/// How many bytes a GZIP member has between its first ten and its blocks, or
+/// `None` if that is more than `budget`. It reads no further than the budget.
+fn optional(input: &[u8], budget: usize) -> Option<usize>
+    ensures { specs.Optional input.now budget result }
+{
+    if input.len() < 10 { return Some(0); }
+    let flags = input[3];
+    let mut at = 10usize;
+    if flags / 4 % 2 == 1 {
+        if budget < 2 { return None; }
+        if input.len() < 12 { return Some(input.len() - 10); }
+        let size = input[10] as usize + input[11] as usize * 256;
+        if size > budget - 2 { return None; }
+        if size > input.len() - 12 { return Some(input.len() - 10); }
+        at = 12 + size;
+    }
+    if flags / 8 % 2 == 1 { at = text(input, at, budget - (at - 10))?; }
+    if flags / 16 % 2 == 1 { at = text(input, at, budget - (at - 10))?; }
+    if flags / 2 % 2 == 1 {
+        if budget - (at - 10) < 2 { return None; }
+        at = (at + 2).min(input.len());
+    }
+    Some(at - 10)
+}
+
+/// All members of a GZIP file.
+pub fn gzip(input: &[u8], limits: &Limits) -> Result<Vec<u8>, Fault>
+    ensures { specs.GzipRead limits.now input.now result }
+{
+    let mut rest = input;
+    let mut out = Vec::new();
+    let mut frames = 0usize;
+    let mut header = limits.header;
+    loop {
+        if frames >= limits.frames && !rest.is_empty() { return Err(Fault::Frames); }
+        let Some(size) = optional(rest, header) else { return Err(Fault::Header); };
+        let left = limits.output - out.len();
+        let Some((bytes, after)) = gzip::decode_member(rest, left) else {
+            return Err(blame(gzip::Reader::new(usize::MAX), rest, left));
+        };
+        out.extend_from_slice(&bytes);
+        header -= size;
+        frames += 1;
+        rest = after;
+        if rest.is_empty() { return Ok(out); }
+    }
+}
+
+/// The identifier in the header of an LZ4 frame, if it has one.
+fn named(input: &[u8]) -> Option<u32>
+    ensures { result ≡ specs.lz4_named input.now }
+{
+    if input.len() < 5 || input[0] != 4 || input[1] != 34 || input[2] != 77 || input[3] != 24 { return None; }
+    if input[4] / 64 != 1 || input[4] % 2 == 0 { return None; }
+    let at = if input[4] / 8 % 2 == 1 { 14usize } else { 6usize };
+    if input.len() < at + 4 { return None; }
+    Some(u32::from_le_bytes([input[at], input[at + 1], input[at + 2], input[at + 3]]))
+}
+
+/// All frames of an LZ4 file. At least one has to hold data.
+pub fn lz4(input: &[u8], limits: &Limits) -> Result<Vec<u8>, Fault>
+    ensures { specs.Lz4Read limits.now input.now result }
+{
+    let mut rest = input;
+    let mut out = Vec::new();
+    let mut found = false;
+    let mut frames = 0usize;
+    while !rest.is_empty() {
+        if frames >= limits.frames { return Err(Fault::Frames); }
+        let left = limits.output - out.len();
+        let Some((bytes, after)) = lz4::decode_next(rest, left) else {
+            if let Some(id) = named(rest) { return Err(Fault::Dictionary(id)); }
+            return Err(blame(lz4::Reader::new(usize::MAX), rest, left));
+        };
+        found = found || !skips(rest);
+        out.extend_from_slice(&bytes);
+        frames += 1;
+        rest = after;
+    }
+    if found { Ok(out) } else { Err(Fault::Incomplete) }
+}
+
+/// All frames of a Zstandard file. At least one has to hold data.
+pub fn zstd(input: &[u8], limits: &Limits) -> Result<Vec<u8>, Fault>
+    ensures { specs.ZstdRead limits.now input.now result }
+{
+    let window = limits.window;
+    let mut rest = input;
+    let mut out = Vec::new();
+    let mut found = false;
+    let mut frames = 0usize;
+    while !rest.is_empty() {
+        if frames >= limits.frames { return Err(Fault::Frames); }
+        let left = limits.output - out.len();
+        let Some(frame) = zstd::decode_frame(rest, left, window) else {
+            if let Some(id) = zstd::dictionary_id(rest) {
+                if id != 0 { return Err(Fault::Dictionary(id)); }
+            }
+            if let Some(size) = reach(rest) {
+                if size > window.min(536870912) as u64 { return Err(Fault::Window); }
+            }
+            return Err(blame(zstd::Reader::new(usize::MAX, window), rest, left));
+        };
+        found = found || frame.skipped.is_none();
+        out.extend_from_slice(&frame.data);
+        frames += 1;
+        rest = frame.rest;
+    }
+    if found { Ok(out) } else { Err(Fault::Incomplete) }
+}

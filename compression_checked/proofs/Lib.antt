@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+pub mod Walking
+pub from Walking use *
+pub mod Numbers
+pub from Numbers use *
+pub mod Headers
+pub from Headers use *
+pub mod Elements
+pub from Elements use *
+pub mod Files
+pub from Files use *
+pub mod Zstandard
+pub from Zstandard use *

@@ -1,0 +1,531 @@
+from RattleGenerated.Prelude use ThisTarget
+-- Zstandard frames, one after another, with a budget for how far they reach.
+mod Zstandard {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_checked.crate.needs as needs
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.compression_checked.crate.proofs.Files {𝓁} use Parts, all-on, count-on, nothing-left, something-left, stopped, total, walked-on
+from Rattle.compression_checked.crate.proofs.Numbers {𝓁} use drop-both, drop-more, fits-no, fits-yes, opens, take-more
+from Rattle.compression_checked.crate.proofs.Walking {𝓁} use blamed-same, held
+from Rattle.compression_checked.specs use Blamed, Reach, Read, Stopped, Walked, ZstdRead, all_of, endless, reach_in, zstd_one
+from Rattle.compression_checked.types use Fault, Limits
+from Rattle.compression_codecs.specs use ByteList
+from Rattle.compression_codecs.specs.Snappy use little
+use Rattle.compression_codecs.specs as codecs
+from Rattle.compression_zstd.specs use decoded_within, frame_in, frame_step, frames_in, header_in, one_frame
+from Rattle.compression_zstd.specs.Blocks use byte_in, number_in, taken
+from Rattle.compression_zstd.specs.Cut use Keep, after-content, content, frame-cut
+from Rattle.compression_zstd.specs.Frames use Header, id_long, payload_in, size_in, size_long, window_in
+from Rattle.compression_zstd.specs.Reading use on_some
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, length, length-append, take
+from native.Bits use two-pow-le-two-pow
+from native.Nat use pow-add
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev Headed : Type 0
+Headed = Header × List ℕ
+
+-- The number both formats read is the same.
+same-number : (part : List ℕ) → of_little_endian part ≡ little part
+same-number [] = refl
+same-number (byte ∷ part) = let one = same-number part in omega only one
+
+number-same : (count : ℕ) (text : List ℕ) → number_in count text ≡ codecs.number_in count text
+number-same count text = by (leb count (length text)) refl
+  where
+    by : (fits : Bool) → leb count (length text) ≡ fits → number_in count text ≡ codecs.number_in count text
+    by true is = ap (λ short. on_some {A = List ℕ × List ℕ} (cond short none (some (take count text, drop count text))) (λ it. some (of_little_endian it.0, it.1))) (let one : ltb (length text) count ≡ false = grind only is in one)
+      ∙ ap (λ n. some (n, drop count text)) (same-number (take count text)) ∙ sym (ap (λ fits. codecs.on_some {A = List ℕ × List ℕ} (cond fits (some (take count text, drop count text)) none) (λ it. some (little it.0, it.1))) is)
+    by false is = ap (λ short. on_some {A = List ℕ × List ℕ} (cond short none (some (take count text, drop count text))) (λ it. some (of_little_endian it.0, it.1))) (let one : ltb (length text) count ≡ true = grind only is in one)
+      ∙ sym (ap (λ fits. codecs.on_some {A = List ℕ × List ℕ} (cond fits (some (take count text, drop count text)) none) (λ it. some (little it.0, it.1))) is)
+
+number-at : (count : ℕ) (text : List ℕ) (it : ℕ × List ℕ) → codecs.number_in count text ≡ some it → (count ≤ length text) × (it.0 ≡ little (take count text)) × (it.1 ≡ drop count text)
+number-at count text it = by (leb count (length text)) refl
+  where
+    by : (fits : Bool) → leb count (length text) ≡ fits → codecs.on_some {A = List ℕ × List ℕ} (cond fits (some (take count text, drop count text)) none) (λ it. some (little it.0, it.1)) ≡ some it → (count ≤ length text) × (it.0 ≡ little (take count text)) × (it.1 ≡ drop count text)
+    by true fits is = (grind only fits, sym (let one : little (take count text) ≡ it.0 = grind only is in one), sym (let one : drop count text ≡ it.1 = grind only is in one))
+    by false _ is = absurd (grind only is)
+
+number-more : (count : ℕ) (text more : List ℕ) (it : ℕ × List ℕ) → codecs.number_in count text ≡ some it → codecs.number_in count (text ++ more) ≡ some (it.0, it.1 ++ more)
+number-more count text more it is =
+  let (fits, value, rest) = number-at count text it is in
+  ap (λ fits. codecs.on_some {A = List ℕ × List ℕ} (cond fits (some (take count (text ++ more), drop count (text ++ more))) none) (λ it. some (little it.0, it.1))) (fits-yes count (length (text ++ more)) (let one = length-append text more in omega only (one, fits)))
+    ∙ (λ i. some (little (take-more count text more fits i), drop-more count text more fits i)) ∙ (λ i. some (sym value i, sym rest i ++ more))
+
+got-more : (text more : List ℕ) (at it : ℕ) → get_elem? text at ≡ some it → get_elem? (text ++ more) at ≡ some it
+got-more [] more at it is = absurd (grind only is)
+got-more (x ∷ text) more zero it is = is
+got-more (x ∷ text) more (suc at) it is = got-more text more at it is
+
+-- ---- What a header asks for
+
+abbrev Named : (limit flags : ℕ) → ℕ × List ℕ → ℕ × List ℕ → Option Headed
+Named limit flags window named = cond (cond (eqb named.0 0) true (eqb named.0 0))
+  (size_in named.1 (size_long (flags / 64) (eqb (flags / 32 % 2) 1)) window.0 (eqb (flags / 32 % 2) 1) (eqb (flags / 4 % 2) 1) 0 limit) none
+
+abbrev Windowed : (limit flags : ℕ) → ℕ × List ℕ → Option Headed
+Windowed limit flags window = on_some (number_in (id_long (flags % 4)) window.1) (Named limit flags window)
+
+abbrev Flagged : (limit : ℕ) → ℕ × List ℕ → Option Headed
+Flagged limit flags = cond (eqb (flags.0 / 8 % 2) 0) (on_some (window_in (eqb (flags.0 / 32 % 2) 1) flags.1) (Windowed limit flags.0)) none
+
+only-if : {A : Type 0} (it : Bool) (a : Option A) (b : A) → cond it a none ≡ some b → a ≡ some b
+only-if true a b is = is
+only-if false a b is = absurd (grind only is)
+
+unless : {A : Type 0} (it : Bool) (a : Option A) (b : A) → cond it none a ≡ some b → (it ≡ false) × (a ≡ some b)
+unless true a b is = absurd (grind only is)
+unless false a b is = (refl, is)
+
+reach-held : (text : List ℕ) (flags reach : ℕ) → get_elem? text 4 ≡ some flags → reach_in text ≡ some reach → (head : Headed) × (Flagged endless (flags, drop 5 text) ≡ some head) × (head.0.0 ≡ reach)
+reach-held text flags reach there is =
+  let (magic, one, is) = held (codecs.number_in 4 text) (λ magic. cond (eqb magic.0 4247762216) (on_some (header_in magic.1 0 0 endless) (λ head. some head.0.0)) none) reach is in
+  let (head, two, is) = held (header_in magic.1 0 0 endless) (λ head. some head.0.0) reach (only-if (eqb magic.0 4247762216) (on_some (header_in magic.1 0 0 endless) (λ head. some head.0.0)) reach is) in
+  let (_, _, rest) = number-at 4 text magic one in
+  (head, sym (ap (λ text. on_some (byte_in text) (Flagged endless)) (rest ∙ opens text 4 flags there)) ∙ two, (let it : head.0.0 ≡ reach = grind only is in it))
+
+size-window : (text : List ℕ) (long window : ℕ) (summed : Bool) (limit : ℕ) (head : Headed) → size_in text long window false summed 0 limit ≡ some head → head.0.0 ≡ window
+size-window text long window summed limit head = by (eqb long 0)
+  where
+    Sized : ℕ × List ℕ → Option Headed
+    Sized size = cond (ltb (limit - 0) (size.0 + cond (eqb long 2) 256 0)) none (some ((window, true, 0 + (size.0 + cond (eqb long 2) 256 0), summed), size.1))
+    by : (bare : Bool) → cond bare (some ((window, false, limit, summed), text)) (on_some (number_in long text) Sized) ≡ some head → head.0.0 ≡ window
+    by true is = let one : window ≡ head.0.0 = grind only is in sym one
+    by false is =
+      let (size, _, is) = held (number_in long text) Sized head is in let (_, is) = unless (ltb (limit - 0) (size.0 + cond (eqb long 2) 256 0)) (some ((window, true, 0 + (size.0 + cond (eqb long 2) 256 0), summed), size.1)) head is in
+      let one : window ≡ head.0.0 = grind only is in sym one
+
+flagged-window : (flags code : ℕ) (rest : List ℕ) (head : Headed) → flags / 32 % 2 ≡ 0 → Flagged endless (flags, code ∷ rest) ≡ some head → head.0.0 ≡ 2 ^ (7 + code / 8) * (8 + code % 8)
+flagged-window flags code rest head plain is = by (eqb (flags / 32 % 2) 1) (let one : eqb (flags / 32 % 2) 1 ≡ false = grind only plain in one)
+    (only-if (eqb (flags / 8 % 2) 0) (on_some (window_in (eqb (flags / 32 % 2) 1) (code ∷ rest)) (Windowed endless flags)) head is)
+  where
+    Named-as : Bool → ℕ × List ℕ → ℕ × List ℕ → Option Headed
+    Named-as single window named = cond (cond (eqb named.0 0) true (eqb named.0 0)) (size_in named.1 (size_long (flags / 64) single) window.0 single (eqb (flags / 4 % 2) 1) 0 endless) none
+    Windowed-as : Bool → ℕ × List ℕ → Option Headed
+    Windowed-as single window = on_some (number_in (id_long (flags % 4)) window.1) (Named-as single window)
+    size : ℕ
+    size = 2 ^ (7 + code / 8) * (8 + code % 8)
+    by : (single : Bool) → single ≡ false → on_some (window_in single (code ∷ rest)) (Windowed-as single) ≡ some head → head.0.0 ≡ size
+    by true wrong _ = absurd (grind only wrong)
+    by false _ is =
+      let (window, one, is) = held (cond (ltb 536870912 size) none (some (size, rest))) (Windowed-as false) head is in
+      let (_, one) = unless (ltb 536870912 size) (some (size, rest)) window one in
+      let (named, _, is) = held (number_in (id_long (flags % 4)) window.1) (Named-as false window) head is in
+      let is = only-if (cond (eqb named.0 0) true (eqb named.0 0)) (size_in named.1 (size_long (flags / 64) false) window.0 false (eqb (flags / 4 % 2) 1) 0 endless) head is in
+      size-window named.1 (size_long (flags / 64) false) window.0 (eqb (flags / 4 % 2) 1) endless head is ∙ sym (let two : size ≡ window.0 = grind only one in two)
+
+some-size : (form : ℕ) → eqb (size_long form true) 0 ≡ false
+some-size form = by (eqb form 0) (eqb form 1) (eqb form 2)
+  where
+    by : (a b c : Bool) → eqb (cond a 1 (cond b 2 (cond c 4 8))) 0 ≡ false
+    by true _ _ = refl
+    by false true _ = refl
+    by false false true = refl
+    by false false false = refl
+
+flagged-single : (flags : ℕ) (rest : List ℕ) (head : Headed) → flags / 32 % 2 ≡ 1 → Flagged endless (flags, rest) ≡ some head
+  → (size : ℕ × List ℕ) × (codecs.number_in (size_long (flags / 64) true) (drop (id_long (flags % 4)) rest) ≡ some size) × (head.0.0 ≡ size.0 + cond (eqb (size_long (flags / 64) true) 2) 256 0)
+flagged-single flags rest head single is = by (eqb (flags / 32 % 2) 1) (let one : eqb (flags / 32 % 2) 1 ≡ true = grind only single in one)
+    (only-if (eqb (flags / 8 % 2) 0) (on_some (window_in (eqb (flags / 32 % 2) 1) rest) (Windowed endless flags)) head is)
+  where
+    long : ℕ
+    long = size_long (flags / 64) true
+    Named-as : Bool → ℕ × List ℕ → ℕ × List ℕ → Option Headed
+    Named-as single window named = cond (cond (eqb named.0 0) true (eqb named.0 0)) (size_in named.1 (size_long (flags / 64) single) window.0 single (eqb (flags / 4 % 2) 1) 0 endless) none
+    Windowed-as : Bool → ℕ × List ℕ → Option Headed
+    Windowed-as single window = on_some (number_in (id_long (flags % 4)) window.1) (Named-as single window)
+    Sized : ℕ × List ℕ → Option Headed
+    Sized size = cond (ltb (endless - 0) (size.0 + cond (eqb long 2) 256 0)) none (some ((size.0 + cond (eqb long 2) 256 0, true, 0 + (size.0 + cond (eqb long 2) 256 0), eqb (flags / 4 % 2) 1), size.1))
+    by : (single : Bool) → single ≡ true → on_some (window_in single rest) (Windowed-as single) ≡ some head
+      → (size : ℕ × List ℕ) × (codecs.number_in long (drop (id_long (flags % 4)) rest) ≡ some size) × (head.0.0 ≡ size.0 + cond (eqb long 2) 256 0)
+    by false wrong _ = absurd (grind only wrong)
+    by true _ is =
+      let (named, one, is) = held (number_in (id_long (flags % 4)) rest) (Named-as true (0, rest)) head is in
+      let is = only-if (cond (eqb named.0 0) true (eqb named.0 0)) (size_in named.1 long 0 true (eqb (flags / 4 % 2) 1) 0 endless) head is in
+      let is = sym (ap (λ bare. cond bare (some ((0, false, endless, eqb (flags / 4 % 2) 1), named.1)) (on_some (number_in long named.1) Sized)) (some-size (flags / 64))) ∙ is in
+      let (size, two, is) = held (number_in long named.1) Sized head is in
+      let (_, is) = unless (ltb (endless - 0) (size.0 + cond (eqb long 2) 256 0)) (some ((size.0 + cond (eqb long 2) 256 0, true, 0 + (size.0 + cond (eqb long 2) 256 0), eqb (flags / 4 % 2) 1), size.1)) head is in
+      let (_, _, rest-is) = number-at (id_long (flags % 4)) rest named (sym (number-same (id_long (flags % 4)) rest) ∙ one) in
+      (size, ap (codecs.number_in long) (sym rest-is) ∙ sym (number-same long named.1) ∙ two, (let three : size.0 + cond (eqb long 2) 256 0 ≡ head.0.0 = grind only is in sym three))
+
+-- ---- How far a frame reaches
+
+starts : (text : List ℕ) → 4 ≤ length text → get_elem? text 0 ≡ some 40 → get_elem? text 1 ≡ some 181 → get_elem? text 2 ≡ some 47 → get_elem? text 3 ≡ some 253 → (more : List ℕ) → codecs.number_in 4 (text ++ more) ≡ some (4247762216, drop 4 text ++ more)
+starts text long a b c d more =
+  let four : text ≡ 40 ∷ (181 ∷ (47 ∷ (253 ∷ drop 4 text))) = opens text 0 40 a ∙ ap (λ it. 40 ∷ it) (opens text 1 181 b ∙ ap (λ it. 181 ∷ it) (opens text 2 47 c ∙ ap (λ it. 47 ∷ it) (opens text 3 253 d))) in
+  ap (λ text. codecs.number_in 4 (text ++ more)) four
+    ∙ ap (λ fits. codecs.on_some {A = List ℕ × List ℕ} (cond fits (some (40 ∷ (181 ∷ (47 ∷ (253 ∷ []))), drop 4 text ++ more)) none) (λ it. some (little it.0, it.1))) (fits-yes 4 (length (40 ∷ (181 ∷ (47 ∷ (253 ∷ (drop 4 text ++ more)))))) omega)
+    ∙ ap (λ n. some (n, drop 4 text ++ more)) (let it : little (40 ∷ (181 ∷ (47 ∷ (253 ∷ [])))) ≡ 4247762216 = omega in it)
+
+-- With a window byte.
+reach-window : (text : List ℕ) (flags code : ℕ) → ((more : List ℕ) → codecs.number_in 4 (text ++ more) ≡ some (4247762216, drop 4 text ++ more)) → get_elem? text 4 ≡ some flags → get_elem? text 5 ≡ some code → flags / 32 % 2 ≡ 0
+  → Reach text (some (2 ^ (7 + code / 8) * (8 + code % 8)))
+reach-window text flags code start four five plain more = (start more, λ reach is.
+  let (head, inside, same) = reach-held (text ++ more) flags reach (got-more text more 4 flags four) is in
+  sym (flagged-window flags code (drop 6 (text ++ more)) head plain (sym (ap (λ rest. Flagged endless (flags, rest)) (opens (text ++ more) 5 code (got-more text more 5 code five))) ∙ inside)) ∙ same)
+
+-- With the size of the content, which is how far it reaches.
+reach-single : (text : List ℕ) (flags extra : ℕ) (value : Option ℕ) → ((more : List ℕ) → codecs.number_in 4 (text ++ more) ≡ some (4247762216, drop 4 text ++ more)) → get_elem? text 4 ≡ some flags → flags / 32 % 2 ≡ 1
+  → 5 + id_long (flags % 4) ≤ length text → value ≡ elim (codecs.number_in (size_long (flags / 64) true) (drop (5 + id_long (flags % 4)) text)) [ none ↦ none | some it ↦ some it.0 ]
+  → extra ≡ cond (eqb (size_long (flags / 64) true) 2) 256 0 → Reach text (on_some value (λ n. some (n + extra)))
+reach-single text flags extra value start four single long value-is extra-is = subst (λ value. Reach text (on_some value (λ n. some (n + extra)))) (sym value-is) (by (codecs.number_in count (drop at text)) refl)
+  where
+    count : ℕ
+    count = size_long (flags / 64) true
+    at : ℕ
+    at = 5 + id_long (flags % 4)
+    sized : (whole : List ℕ) (reach : ℕ) → get_elem? whole 4 ≡ some flags → reach_in whole ≡ some reach → (size : ℕ × List ℕ) × (codecs.number_in count (drop at whole) ≡ some size) × (size.0 + extra ≡ reach)
+    sized whole reach there is =
+      let (head, inside, same) = reach-held whole flags reach there is in
+      let (size, number, asks) = flagged-single flags (drop 5 whole) head single inside in
+      (size, ap (codecs.number_in count) (sym (drop-both 5 (id_long (flags % 4)) whole)) ∙ number, ap (λ n. size.0 + n) extra-is ∙ sym asks ∙ same)
+    by : (it : Option (ℕ × List ℕ)) → codecs.number_in count (drop at text) ≡ it → Reach text (on_some (elim it as (λ _. Option ℕ) [ none ↦ none | some it ↦ some it.0 ]) (λ n. some (n + extra)))
+    by none is = nothing (reach_in text) refl
+      where
+        nothing : (it : Option ℕ) → reach_in text ≡ it → it ≡ none
+        nothing none _ = refl
+        nothing (some reach) reads = absurd (let (_, number, _) = sized text reach four reads in let one = sym is ∙ number in grind only one)
+    by (some it) is = λ more. (start more, λ reach reads.
+      let (size, number, same) = sized (text ++ more) reach (got-more text more 4 flags four) reads in
+      let one = sym (ap (codecs.number_in count) (drop-more at text more long) ∙ number-more count (drop at text) more it is) ∙ number in
+      ap (λ n. n + extra) (let two : it.0 ≡ size.0 = grind only one in two) ∙ same)
+
+two-low : (text : List ℕ) (it : ℕ × List ℕ) → ByteList text → codecs.number_in 2 text ≡ some it → it.0 < 65536
+two-low text it fits is = let (long, value, _) = number-at 2 text it is in subst (λ n. n < 65536) (sym value) (by text fits)
+  where
+    by : (text : List ℕ) → ByteList text → little (take 2 text) < 65536
+    by [] _ = omega
+    by (a ∷ []) fits = let one = fits 0 a refl in omega only one
+    by (a ∷ (b ∷ _)) fits = let one = fits 0 a refl in let two = fits 1 b refl in omega only (one, two)
+
+unit-is : (code unit : ℕ) → code < 256 → unit ≡ 1 * 2 ^ (code / 8) % 2 ^ 64 → (unit ≡ 2 ^ (code / 8)) × (unit ≤ 2147483648)
+unit-is code unit low is = let one = two-pow-le-two-pow (code / 8) 31 (let it : code / 8 ≤ 31 = omega only low in it) in let two : unit ≡ 2 ^ (code / 8) = omega only (is, one) in (two, omega only (two, one))
+
+pub frames-reach-overflow_mul-result : needs.frames-reach-overflow_mul-result-goal {𝓁}
+frames-reach-overflow_mul-result known = let (_, one) = unit-is known.element-input-6.value known.unit.result known.ranges-input-5.value known.unit.is in omega only one
+
+pub frames-reach-overflow_mul-result-then-flags-eq0 : needs.frames-reach-overflow_mul-result-then-flags-eq0-goal {𝓁}
+frames-reach-overflow_mul-result-then-flags-eq0 known =
+  let (_, one) = unit-is known.element-input-6.value known.unit.result known.ranges-input-5.value known.unit.is in
+  by known.unit.result (known.element-input-6.value % 8) one omega
+  where
+    by : (unit low : ℕ) → unit ≤ 2147483648 → low < 8 → unit * 128 * (8 + low) < 2 ^ 64
+    by unit zero one _ = omega only one
+    by unit (suc zero) one _ = omega only one
+    by unit (suc (suc zero)) one _ = omega only one
+    by unit (suc (suc (suc zero))) one _ = omega only one
+    by unit (suc (suc (suc (suc zero)))) one _ = omega only one
+    by unit (suc (suc (suc (suc (suc zero))))) one _ = omega only one
+    by unit (suc (suc (suc (suc (suc (suc zero)))))) one _ = omega only one
+    by unit (suc (suc (suc (suc (suc (suc (suc zero))))))) one _ = omega only one
+    by unit (suc (suc (suc (suc (suc (suc (suc (suc low)))))))) _ two = absurd (omega only two)
+
+pub frames-reach-overflow_add-result-in_1 : needs.frames-reach-overflow_add-result-in_1-goal {𝓁}
+frames-reach-overflow_add-result-in_1 known = by (codecs.number_in 2 known.index-in_1.result.now) refl (sym known.in_ok-number.is ∙ known.number-in_1.ensures.value)
+  where
+    by : (it : Option (ℕ × List ℕ)) → codecs.number_in 2 known.index-in_1.result.now ≡ it → some known.in_ok-number.field-0 ≡ elim it as (λ _. Option ℕ) [ none ↦ none | some it ↦ some it.0 ] → known.in_ok-number.field-0 + 256 < 2 ^ 64
+    by none _ is = absurd (grind only is)
+    by (some it) number is = let one = two-low known.index-in_1.result.now it known.index-in_1.range-items number in let two : known.in_ok-number.field-0 ≡ it.0 = grind only is in omega only (one, two)
+
+pub frames-reach-returns-then-flags-eq0 : needs.frames-reach-returns-then-flags-eq0-goal {𝓁}
+frames-reach-returns-then-flags-eq0 known =
+  let text = known.args.input.now in let flags = known.element-input-5.value in let code = known.element-input-6.value in let long = known.len.ensures.value in let six = known.if-len-lt6.is in
+  let start = starts text (omega only (long, six)) (known.element-input.is ∙ ap some known.if-input-ne40.is) (known.element-input-2.is ∙ ap some known.if-input-ne181.is) (known.element-input-3.is ∙ ap some known.if-input-ne47.is) (known.element-input-4.is ∙ ap some known.if-input-ne253.is) in
+  let (unit, _) = unit-is code known.unit.result known.ranges-input-5.value known.unit.is in
+  let size : 2 ^ (7 + code / 8) * (8 + code % 8) ≡ known.unit.result * 128 * (8 + code % 8) = ap (λ n. n * (8 + code % 8)) (pow-add 2 7 (code / 8) ∙ turned (2 ^ (code / 8)) ∙ ap (λ n. n * 128) (sym unit)) in
+  subst (λ n. Reach text (some n)) size (reach-window text flags code start known.element-input-5.is known.element-input-6.is known.if-flags-eq0.is)
+  where
+    turned : (n : ℕ) → 2 ^ 7 * n ≡ n * 128
+    turned n = omega
+
+-- ---- One frame with a budget
+
+-- A header that is read within a budget reads the same with a larger one, as far as the reach goes.
+abbrev Wide : (new old : Option Headed) → Type 0
+Wide new old = (head : Headed) → new ≡ some head → (wide : Headed) × (old ≡ some wide) × (wide.0.0 ≡ head.0.0)
+
+wide-each : {A : Type 0} (it : Option A) (new old : A → Option Headed) → ((a : A) → Wide (new a) (old a)) → Wide (on_some it new) (on_some it old)
+wide-each none new old _ = λ head is. absurd (grind only is)
+wide-each (some a) new old same = same a
+
+wide-if : (it : Bool) (new old : Option Headed) → Wide new old → Wide (cond it new none) (cond it old none)
+wide-if true new old same = same
+wide-if false new old _ = λ head is. absurd (grind only is)
+
+wide-size : (text : List ℕ) (long window : ℕ) (single summed : Bool) (most big : ℕ) → most ≤ big → Wide (size_in text long window single summed 0 most) (size_in text long window single summed 0 big)
+wide-size text long window single summed most big less = by (eqb long 0)
+  where
+    Sized : (limit : ℕ) → ℕ × List ℕ → Option Headed
+    Sized limit size = cond (ltb (limit - 0) (size.0 + cond (eqb long 2) 256 0)) none (some ((cond single (size.0 + cond (eqb long 2) 256 0) window, true, 0 + (size.0 + cond (eqb long 2) 256 0), summed), size.1))
+    fits : (n : ℕ) (head : Headed) (a b : Bool) → ltb (most - 0) n ≡ a → ltb (big - 0) n ≡ b → Wide (cond a none (some head)) (cond b none (some head))
+    fits n head true b _ _ last is = absurd (grind only is)
+    fits n head false false _ _ last is = (head, refl, (let one : head ≡ last = grind only is in ap (λ (it : Headed). it.0.0) one))
+    fits n head false true near far last is = absurd (let one : n ≤ most - 0 = grind only near in let two : big - 0 < n = grind only far in omega only (one, two, less))
+    by : (bare : Bool) → Wide (cond bare (some ((window, false, most, summed), text)) (on_some (number_in long text) (Sized most))) (cond bare (some ((window, false, big, summed), text)) (on_some (number_in long text) (Sized big)))
+    by true = λ last is. (((window, false, big, summed), text), refl, (let one : window ≡ last.0.0 = grind only is in one))
+    by false = wide-each (number_in long text) (Sized most) (Sized big) (λ size. fits (size.0 + cond (eqb long 2) 256 0) ((cond single (size.0 + cond (eqb long 2) 256 0) window, true, 0 + (size.0 + cond (eqb long 2) 256 0), summed), size.1)
+      (ltb (most - 0) (size.0 + cond (eqb long 2) 256 0)) (ltb (big - 0) (size.0 + cond (eqb long 2) 256 0)) refl refl)
+
+wide-header : (text : List ℕ) (most big : ℕ) → most ≤ big → Wide (header_in text 0 0 most) (header_in text 0 0 big)
+wide-header text most big less = wide-each (byte_in text) (Flagged most) (Flagged big) (λ flags. wide-if (eqb (flags.0 / 8 % 2) 0) (on_some (Windows flags) (Windowed most flags.0)) (on_some (Windows flags) (Windowed big flags.0))
+    (wide-each (Windows flags) (Windowed most flags.0) (Windowed big flags.0) (λ window. wide-each (number_in (id_long (flags.0 % 4)) window.1) (Named most flags.0 window) (Named big flags.0 window) (λ named.
+      wide-if (cond (eqb named.0 0) true (eqb named.0 0)) (Size flags window named most) (Size flags window named big) (wide-size named.1 (size_long (flags.0 / 64) (eqb (flags.0 / 32 % 2) 1)) window.0 (eqb (flags.0 / 32 % 2) 1) (eqb (flags.0 / 4 % 2) 1) most big less)))))
+  where
+    Windows : ℕ × List ℕ → Option (ℕ × List ℕ)
+    Windows flags = window_in (eqb (flags.0 / 32 % 2) 1) flags.1
+    Size : (flags window named : ℕ × List ℕ) (limit : ℕ) → Option Headed
+    Size flags window named limit = size_in named.1 (size_long (flags.0 / 64) (eqb (flags.0 / 32 % 2) 1)) window.0 (eqb (flags.0 / 32 % 2) 1) (eqb (flags.0 / 4 % 2) 1) 0 limit
+
+abbrev One : Type 0
+One = Option (List ℕ × Option (ℕ × List ℕ) × List ℕ)
+
+abbrev no-frame : One
+no-frame = none
+
+abbrev Payload : Headed → One
+Payload head = on_some (payload_in head.1 [] head.0) (λ body. some (body.0, none, body.1))
+
+abbrev Inside : (limit window : ℕ) → List ℕ → One
+Inside limit window text = on_some (header_in text 0 0 limit) (λ head. cond (ltb (min window 536870912) head.0.0) none (Payload head))
+
+abbrev Aside : ℕ × List ℕ → One
+Aside magic = cond (eqb (magic.0 / 16) 25481893) (on_some (number_in 4 magic.1) (λ size. on_some (taken size.0 size.1) (λ it. some ([], some (magic.0 % 16, it.0), it.1)))) none
+
+-- A whole frame that doesn't reach too far.
+inside-some : (limit window : ℕ) (text : List ℕ) (body : List ℕ × List ℕ) → frame_in text [] limit ≡ some body → ((head : Headed) → header_in text 0 0 limit ≡ some head → head.0.0 ≤ min window 536870912) → Inside limit window text ≡ some (body.0, none, body.1)
+inside-some limit window text body is near =
+  let (head, one, two) = held (header_in text 0 0 limit) (λ head. payload_in head.1 [] head.0) body is in
+  ap (λ it. on_some it (λ head. cond (ltb (min window 536870912) head.0.0) none (Payload head))) one
+    ∙ ap (λ far. cond far none (Payload head)) (let small = near head one in let it : ltb (min window 536870912) head.0.0 ≡ false = grind only small in it) ∙ ap (λ it. on_some it (λ body. some (body.0, none, body.1))) two
+
+inside-held : (limit window : ℕ) (text : List ℕ) (it : List ℕ × Option (ℕ × List ℕ) × List ℕ) → Inside limit window text ≡ some it
+  → (head : Headed) × (header_in text 0 0 limit ≡ some head) × (head.0.0 ≤ min window 536870912) × (frame_in text [] limit ≡ some (it.0, it.2)) × (none ≡ it.1)
+inside-held limit window text it is =
+  let (head, one, is) = held (header_in text 0 0 limit) (λ head. cond (ltb (min window 536870912) head.0.0) none (Payload head)) it is in
+  let (near, is) = unless (ltb (min window 536870912) head.0.0) (Payload head) it is in
+  let (body, two, is) = held (payload_in head.1 [] head.0) (λ body. some (body.0, none, body.1)) it is in
+  (head, one, grind only near, ap (λ it. on_some it (λ head. payload_in head.1 [] head.0)) one ∙ two ∙ (let same : some body ≡ some (it.0, it.2) = grind only is in same), (let same : none ≡ it.1 = grind only is in same))
+
+frame-fits : (left big : ℕ) (text : List ℕ) (it : List ℕ × List ℕ) → left ≤ big → frame_in text [] big ≡ some it → length it.0 ≤ left → frame_in text [] left ≡ some it
+frame-fits left big text it less is fits = ap (frame_in text []) (let one : left ≡ 0 + left = omega in one) ∙ frame-cut [] left big text less ∙ ap (Keep content (after-content []) left) is ∙ ap (λ fits. cond fits (some it) none) (fits-yes (length it.0) left fits)
+
+inside-fits : (left window : ℕ) (text : List ℕ) (it : List ℕ × Option (ℕ × List ℕ) × List ℕ) → left ≤ endless → Inside endless window text ≡ some it → length it.0 ≤ left → Inside left window text ≡ some it
+inside-fits left window text it less is fits =
+  let (head, one, near, whole, bare) = inside-held endless window text it is in
+  inside-some left window text (it.0, it.2) (frame-fits left endless text (it.0, it.2) less whole fits) (λ small two.
+    let (wide, three, same) = wide-header text left endless less small two in
+    let alike : wide ≡ head = (let it = sym three ∙ one in grind only it) in
+    subst (λ n. n ≤ min window 536870912) (sym (ap (λ (it : Headed). it.0.0) alike) ∙ same) near)
+    ∙ ap (λ skip. some (it.0, skip, it.2)) bare
+
+one-fits : (left window : ℕ) (text : List ℕ) (it : List ℕ × Option (ℕ × List ℕ) × List ℕ) → left ≤ endless → one_frame text endless window ≡ some it → length it.0 ≤ left → one_frame text left window ≡ some it
+one-fits left window text it less is fits =
+  let (magic, one, is) = held (number_in 4 text) (λ magic. cond (eqb magic.0 4247762216) (Inside endless window magic.1) (Aside magic)) it is in
+  ap (λ it. on_some it (λ magic. cond (eqb magic.0 4247762216) (Inside left window magic.1) (Aside magic))) one ∙ by magic (eqb magic.0 4247762216) is
+  where
+    by : (magic : ℕ × List ℕ) (frame : Bool) → cond frame (Inside endless window magic.1) (Aside magic) ≡ some it → cond frame (Inside left window magic.1) (Aside magic) ≡ some it
+    by magic true is = inside-fits left window magic.1 it less is fits
+    by magic false is = is
+
+zstd-fits : (left window : ℕ) (text : List ℕ) → left ≤ endless → (it : List ℕ × List ℕ) → frame_step text endless window ≡ some it → length it.0 ≤ left → frame_step text left window ≡ some it
+zstd-fits left window text less it is fits =
+  let (whole, one, same) = held (one_frame text endless window) (λ it. some (it.0, it.2)) it is in
+  let size : whole.0 ≡ it.0 = grind only same in
+  ap (λ it. on_some it (λ it. some (it.0, it.2))) (one-fits left window text whole less one (subst (λ out. length out ≤ left) (sym size) fits)) ∙ same
+
+-- ---- One frame after the others
+
+abbrev Goes : (steps : ℕ) (found : Bool) (out : List ℕ) (limit : ℕ) → ℕ × List ℕ → Option (List ℕ)
+Goes steps found out limit magic = cond (eqb magic.0 4247762216) (on_some (frame_in magic.1 out limit) (λ after. frames_in steps after.1 true after.0 limit))
+  (cond (eqb (magic.0 / 16) 25481893) (on_some (number_in 4 magic.1) (λ size. on_some (taken size.0 size.1) (λ it. frames_in steps it.1 found out limit))) none)
+
+frame-same : (out : List ℕ) (left : ℕ) (text : List ℕ) → frame_in text out (length out + left) ≡ Keep content (after-content out) left (frame_in text [] left)
+frame-same out left text = frame-cut out left left text omega
+
+abbrev data-frame : Option (ℕ × List ℕ) → Bool
+data-frame it = elim it as (λ _. Bool) [ none ↦ true | some _ ↦ false ]
+
+zstd-goes : (steps : ℕ) (found : Bool) (out text : List ℕ) (left window : ℕ) (it : List ℕ × Option (ℕ × List ℕ) × List ℕ) → 0 < length text → one_frame text left window ≡ some it → length it.0 ≤ left
+  → frames_in (suc steps) text found out (length out + left) ≡ frames_in steps it.2 (cond found true (data-frame it.1)) (out ++ it.0) (length out + left)
+zstd-goes steps found out [] left window it some-on _ _ = absurd (omega only some-on)
+zstd-goes steps found out (first ∷ more) left window it _ is fits =
+  let (magic, one, is) = held (number_in 4 (first ∷ more)) (λ magic. cond (eqb magic.0 4247762216) (Inside left window magic.1) (Aside magic)) it is in
+  ap (λ it. on_some it (Goes steps found out (length out + left))) one ∙ by magic (eqb magic.0 4247762216) is
+  where
+    either : (found : Bool) → true ≡ cond found true true
+    either true = refl
+    either false = refl
+    same : (found : Bool) → found ≡ cond found true false
+    same true = refl
+    same false = refl
+    by : (magic : ℕ × List ℕ) (frame : Bool) → cond frame (Inside left window magic.1) (Aside magic) ≡ some it
+      → cond frame (on_some (frame_in magic.1 out (length out + left)) (λ after. frames_in steps after.1 true after.0 (length out + left)))
+          (cond (eqb (magic.0 / 16) 25481893) (on_some (number_in 4 magic.1) (λ size. on_some (taken size.0 size.1) (λ it. frames_in steps it.1 found out (length out + left)))) none)
+        ≡ frames_in steps it.2 (cond found true (data-frame it.1)) (out ++ it.0) (length out + left)
+    by magic true is =
+      let (_, _, _, whole, bare) = inside-held left window magic.1 it is in
+      ap (λ it. on_some it (λ after. frames_in steps after.1 true after.0 (length out + left))) (frame-same out left magic.1 ∙ ap (Keep content (after-content out) left) whole ∙ ap (λ fits. cond fits (some (out ++ it.0, it.2)) none) (fits-yes (length it.0) left fits))
+        ∙ ap (λ found. frames_in steps it.2 found (out ++ it.0) (length out + left)) (either found ∙ ap (λ skip. cond found true (data-frame skip)) bare)
+    by magic false is =
+      let kind = only-if (eqb (magic.0 / 16) 25481893) (on_some (number_in 4 magic.1) (λ size. on_some (taken size.0 size.1) (λ it. some ([], some (magic.0 % 16, it.0), it.1)))) it is in
+      let (size, one, is-too) = held (number_in 4 magic.1) (λ size. on_some (taken size.0 size.1) (λ it. some ([], some (magic.0 % 16, it.0), it.1))) it kind in
+      let (part, two, last) = held (taken size.0 size.1) (λ part. some ([], some (magic.0 % 16, part.0), part.1)) it is-too in
+      let whole : ([], some (magic.0 % 16, part.0), part.1) ≡ it = grind only last in
+      ap (λ skip. cond skip (on_some (number_in 4 magic.1) (λ size. on_some (taken size.0 size.1) (λ it. frames_in steps it.1 found out (length out + left)))) none) (skips (eqb (magic.0 / 16) 25481893) is)
+        ∙ ap (λ it. on_some it (λ size. on_some (taken size.0 size.1) (λ it. frames_in steps it.1 found out (length out + left)))) one
+        ∙ ap (λ it. on_some it (λ it. frames_in steps it.1 found out (length out + left))) two
+        ∙ (λ i. frames_in steps part.1 (same found i) (sym (append-nil out) i) (length out + left))
+        ∙ ap (λ (it : List ℕ × Option (ℕ × List ℕ) × List ℕ). frames_in steps it.2 (cond found true (data-frame it.1)) (out ++ it.0) (length out + left)) whole
+      where
+        skips : {a : One} (skip : Bool) → cond skip a none ≡ some it → skip ≡ true
+        skips true _ = refl
+        skips false is = absurd (grind only is)
+
+zstd-none : (steps : ℕ) (found : Bool) (out text : List ℕ) (left window : ℕ) → left ≤ endless → 0 < length text → one_frame text left window ≡ none → ((reach : ℕ) → reach_in text ≡ some reach → reach ≤ min window 536870912)
+  → frames_in steps text found out (length out + left) ≡ none
+zstd-none steps found out [] left window _ some-on _ _ = absurd (omega only some-on)
+zstd-none zero found out (_ ∷ _) left window _ _ _ _ = refl
+zstd-none (suc steps) found out (first ∷ more) left window small _ bad near = by (number_in 4 (first ∷ more)) refl
+  where
+    text : List ℕ
+    text = first ∷ more
+    asks : (magic : ℕ × List ℕ) (head : Headed) → number_in 4 text ≡ some magic → eqb magic.0 4247762216 ≡ true → header_in magic.1 0 0 endless ≡ some head → reach_in text ≡ some head.0.0
+    asks magic head one frame two = ap (λ it. on_some it Asked) (sym (number-same 4 text) ∙ one) ∙ ap (λ frame. cond frame (on_some (header_in magic.1 0 0 endless) (λ head. some head.0.0)) none) frame ∙ ap (λ it. on_some it (λ head. some head.0.0)) two
+      where
+        Asked : ℕ × List ℕ → Option ℕ
+        Asked magic = cond (eqb magic.0 4247762216) (on_some (header_in magic.1 0 0 endless) (λ head. some head.0.0)) none
+    kind : (magic : ℕ × List ℕ) (frame : Bool) → number_in 4 text ≡ some magic → eqb magic.0 4247762216 ≡ frame → cond frame (Inside left window magic.1) (Aside magic) ≡ none
+      → cond frame (on_some (frame_in magic.1 out (length out + left)) (λ after. frames_in steps after.1 true after.0 (length out + left)))
+          (cond (eqb (magic.0 / 16) 25481893) (on_some (number_in 4 magic.1) (λ size. on_some (taken size.0 size.1) (λ it. frames_in steps it.1 found out (length out + left)))) none) ≡ none
+    kind magic true one frame bad = ap (λ it. on_some it (λ after. frames_in steps after.1 true after.0 (length out + left))) (frame-same out left magic.1 ∙ ap (Keep content (after-content out) left) (whole (frame_in magic.1 [] left) refl))
+      where
+        whole : (it : Option (List ℕ × List ℕ)) → frame_in magic.1 [] left ≡ it → frame_in magic.1 [] left ≡ none
+        whole none is = is
+        whole (some body) is = absurd (let reads = inside-some left window magic.1 body is (λ head two.
+            let (wide, three, same) = wide-header magic.1 left endless small head two in subst (λ n. n ≤ min window 536870912) same (near wide.0.0 (asks magic wide one frame three))) in
+          let wrong = sym bad ∙ reads in grind only wrong)
+    kind magic false _ _ bad = aside (eqb (magic.0 / 16) 25481893) bad
+      where
+        part : (it : Option (List ℕ × List ℕ)) → on_some it (λ it. some ([], some (magic.0 % 16, it.0), it.1)) ≡ no-frame → on_some it (λ it. frames_in steps it.1 found out (length out + left)) ≡ none
+        part none _ = refl
+        part (some it) is = absurd (grind only is)
+        sized : (it : Option (ℕ × List ℕ)) → on_some it (λ size. on_some (taken size.0 size.1) (λ it. some ([], some (magic.0 % 16, it.0), it.1))) ≡ no-frame
+          → on_some it (λ size. on_some (taken size.0 size.1) (λ it. frames_in steps it.1 found out (length out + left))) ≡ none
+        sized none _ = refl
+        sized (some size) is = part (taken size.0 size.1) is
+        aside : (skip : Bool) → cond skip (on_some (number_in 4 magic.1) (λ size. on_some (taken size.0 size.1) (λ it. some ([], some (magic.0 % 16, it.0), it.1)))) none ≡ no-frame
+          → cond skip (on_some (number_in 4 magic.1) (λ size. on_some (taken size.0 size.1) (λ it. frames_in steps it.1 found out (length out + left)))) none ≡ none
+        aside true is = sized (number_in 4 magic.1) is
+        aside false _ = refl
+    by : (it : Option (ℕ × List ℕ)) → number_in 4 text ≡ it → on_some it (Goes steps found out (length out + left)) ≡ none
+    by none _ = refl
+    by (some magic) is = kind magic (eqb magic.0 4247762216) is refl (sym (ap (λ it. on_some it (λ magic. cond (eqb magic.0 4247762216) (Inside left window magic.1) (Aside magic))) is) ∙ bad)
+
+-- A frame that asks for more than the window is refused, whatever comes.
+too-far : (text : List ℕ) (window size : ℕ) → Reach text (some size) → min window 536870912 < size → (more : List ℕ) → zstd_one window (text ++ more) endless ≡ none
+too-far text window size reaches far more =
+  let (magic, asks) = reaches more in
+  ap (λ it. on_some (on_some it (λ magic. cond (eqb magic.0 4247762216) (Inside endless window magic.1) (Aside magic))) (λ it. some (it.0, it.2))) (number-same 4 (text ++ more) ∙ magic)
+    ∙ ap (λ it. on_some it (λ it. some (it.0, it.2))) (by (header_in rest 0 0 endless) refl (λ reach is. asks reach (ap (λ it. codecs.on_some it (λ magic. cond (eqb magic.0 4247762216) (on_some (header_in magic.1 0 0 endless) (λ head. some head.0.0)) none)) magic ∙ is)))
+  where
+    rest : List ℕ
+    rest = drop 4 text ++ more
+    by : (it : Option Headed) → header_in rest 0 0 endless ≡ it → ((reach : ℕ) → on_some (header_in rest 0 0 endless) (λ head. some head.0.0) ≡ some reach → size ≡ reach)
+      → on_some it (λ head. cond (ltb (min window 536870912) head.0.0) none (Payload head)) ≡ none
+    by none _ _ = refl
+    by (some head) is asks = ap (λ far. cond far none (Payload head)) (let same = asks head.0.0 (ap (λ it. on_some it (λ head. some head.0.0)) is) in let it : ltb (min window 536870912) head.0.0 ≡ true = grind only (same, far) in it)
+
+-- ---- All frames
+
+abbrev Zstd-now : (limits : Limits) (input rest out : List ℕ) (found : Bool) (frames : ℕ) → Type 0
+Zstd-now limits input rest out found frames = (parts : Parts) × Walked (zstd_one limits.window) limits.output parts input rest × (out ≡ all_of parts) × (length parts ≡ frames) × (frames ≤ limits.frames) × (length out ≤ limits.output)
+  × ((steps : ℕ) × (length rest ≤ steps) × (decoded_within input limits.output ≡ frames_in steps rest found out limits.output))
+
+zstd-bad : (limits : Limits) (input rest out : List ℕ) (found : Bool) (frames left : ℕ) (fault : Fault) → limits.output ≤ endless → Zstd-now limits input rest out found frames → 0 < length rest → left ≡ limits.output - length out → one_frame rest left limits.window ≡ none
+  → ((reach : ℕ) → reach_in rest ≡ some reach → reach ≤ min limits.window 536870912) → Blamed (λ text. zstd_one limits.window text endless) fault left rest → ZstdRead limits input (Err fault)
+zstd-bad limits input rest out found frames left fault small (parts, walk, out-is, count, few, room, (steps, _, plain)) some-on left-is bad near blamed = by fault it blamed
+  where
+    less : left ≤ endless
+    less = omega only (small, left-is)
+    it : Stopped (zstd_one limits.window) (decoded_within input limits.output) limits input fault
+    it = stopped (zstd_one limits.window) (decoded_within input limits.output) limits input parts rest fault left walk (omega only (count, few))
+      (plain ∙ ap (frames_in steps rest found out) (total (length out) left limits.output room left-is) ∙ zstd-none steps found out rest left limits.window less some-on bad near)
+      (left-is ∙ ap (λ out. limits.output - length out) out-is) (ap (λ it. on_some it (λ it. some (it.0, it.2))) bad) (zstd-fits left limits.window rest less) blamed
+    by : (fault : Fault) → Stopped (zstd_one limits.window) (decoded_within input limits.output) limits input fault → Blamed (λ text. zstd_one limits.window text endless) fault left rest → ZstdRead limits input (Err fault)
+    by (Fault.Dictionary _) _ blamed = absurd blamed
+    by Fault.Window _ blamed = absurd blamed
+    by Fault.Header it _ = it
+    by Fault.Incomplete it _ = it
+    by Fault.Damaged it _ = it
+    by Fault.Output it _ = it
+    by (Fault.Trailing _) it _ = it
+    by Fault.Frames it _ = it
+    by (Fault.Size _) it _ = it
+
+zstd-next : (limits : Limits) (input rest out grown : List ℕ) (it : List ℕ × Option (ℕ × List ℕ) × List ℕ) (found : Bool) (frames left : ℕ) → Zstd-now limits input rest out found frames → left ≡ limits.output - length out → one_frame rest left limits.window ≡ some it → length it.0 ≤ left
+  → length it.2 < length rest → grown ≡ out ++ it.0 → suc frames ≤ limits.frames → Zstd-now limits input it.2 grown (cond found true (data-frame it.1)) (suc frames)
+zstd-next limits input rest out grown it found frames left (parts, walk, out-is, count, few, room, (steps, enough, plain)) left-is good fits progress grown-is more =
+  let left-too : left ≡ limits.output - length (all_of parts) = left-is ∙ ap (λ out. limits.output - length out) out-is in
+  let (fewer, enough-too, goes) = by steps enough in
+  ( parts ++ (it.0 ∷ []), walked-on (zstd_one limits.window) limits.output parts input rest it.0 it.2 walk (ap (zstd_one limits.window rest) (sym left-too) ∙ ap (λ it. on_some it (λ it. some (it.0, it.2))) good)
+  , grown-is ∙ ap (λ out. out ++ it.0) out-is ∙ sym (all-on parts it.0)
+  , (let one = count-on parts it.0 in omega only (one, count)), more, (let one = ap length grown-is in let two = length-append out it.0 in omega only (one, two, fits, left-is, room))
+  , (fewer, enough-too, plain ∙ goes) )
+  where
+    limit-is : limits.output ≡ length out + left
+    limit-is = total (length out) left limits.output room left-is
+    by : (steps : ℕ) → length rest ≤ steps → (fewer : ℕ) × (length it.2 ≤ fewer) × (frames_in steps rest found out limits.output ≡ frames_in fewer it.2 (cond found true (data-frame it.1)) grown limits.output)
+    by zero none-left = absurd (omega only (none-left, progress))
+    by (suc steps) enough = (steps, omega only (enough, progress), ap (frames_in (suc steps) rest found out) limit-is ∙ zstd-goes steps found out rest left limits.window it (omega only progress) good fits
+      ∙ (λ i. frames_in steps it.2 (cond found true (data-frame it.1)) (sym grown-is i) (sym limit-is i)))
+
+pub frames-zstd-returns-then-size-min : needs.frames-zstd-returns-then-size-min-goal {𝓁}
+frames-zstd-returns-then-size-min known =
+  let rest = known.loop-rest.rest.now in let left = known.left.result in let limits = known.args.limits.now in let some-on = something-left {text = rest} known.is_empty.ensures.value known.loop-rest-test.is in
+  let (parts, walk, _, _, _, _, _) = known.loop-rest.invariant in let size = known.in-Some-reach.field-0 in
+  let reaches : Reach rest (some size) = subst (Reach rest) known.in-Some-reach.is known.reach.ensures.value in
+  let far : min limits.window 536870912 < size = (let one = known.if-size-min.is in let two = known.min.ensures.value in omega only (one, two)) in
+  (parts, rest, size, walk, reaches, far, too-far rest limits.window size reaches far)
+
+pub frames-zstd-returns-else-decode_frame : needs.frames-zstd-returns-else-decode_frame-goal {𝓁}
+frames-zstd-returns-else-decode_frame known =
+  let rest = known.loop-rest.rest.now in let left = known.left.result in let limits = known.args.limits.now in let some-on = something-left {text = rest} known.is_empty.ensures.value known.loop-rest-test.is in
+  let bad : one_frame rest left limits.window ≡ none = known.decode_frame-frame.ensures.exact ∙ ap (λ it. elim it [ Some it ↦ Some (it.data, (elim it.skipped [ Some pair ↦ Some (pair.0, pair.1.now) | None ↦ None ]), it.rest.now) | None ↦ None ]) known.in-None.is in
+  zstd-bad limits known.args.input.now rest known.loop-rest.out known.loop-rest.found known.loop-rest.frames left known.blame.result (let one = known.ranges.limits-output in let two = known.wide_words.address_space in omega only (one, two))
+    known.loop-rest.invariant some-on (known.left.is ∙ ap (λ n. limits.output - n) known.len.ensures.value) bad
+    (λ reach is. elim known.after-match-reach.branch [
+        inl way ↦ (let (_, asks) = subst (Reach rest) way.in-Some-reach.is known.reach.ensures.value [] in let same = asks reach (ap reach_in (append-nil rest) ∙ is) in let one = way.if-size-min.is in let two = way.min.ensures.value in omega only (same, one, two))
+      | inr way ↦ absurd (let one = sym (subst (Reach rest) way.in-None-reach.is known.reach.ensures.value) ∙ is in grind only one)
+      ])
+    (blamed-same _ (λ text. zstd_one limits.window text endless) known.blame.result left rest known.ranges-loop-rest.rest-items (λ text _. known.new.ensures.value text) known.blame.ensures.value)
+
+pub frames-zstd-loop-rest-preserved : needs.frames-zstd-loop-rest-preserved-goal {𝓁}
+frames-zstd-loop-rest-preserved known =
+  let limits = known.args.limits.now in let rest = known.loop-rest.rest.now in let out = known.loop-rest.out in let found = known.loop-rest.found in let frame = known.in-Some.field-0 in let left = known.left.result in let grown = known.borrow-extend_from_slice.new in
+  let skip : Option (ℕ × List ℕ) = elim frame.skipped [ Some pair ↦ Some (pair.0, pair.1.now) | None ↦ None ] in
+  let is = known.in-Some.is in
+  let good : one_frame rest left limits.window ≡ some (frame.data, skip, frame.rest.now) = known.decode_frame-frame.ensures.exact ∙ ap (λ it. elim it [ Some it ↦ Some (it.data, (elim it.skipped [ Some pair ↦ Some (pair.0, pair.1.now) | None ↦ None ]), it.rest.now) | None ↦ None ]) is in
+  let part-is : known.deref.result.now ≡ frame.data = grind (auto, known.deref.ensures.value) in
+  let grown-is : grown ≡ out ++ frame.data = grind only (with_exact_clones, known.extend_from_slice.ensures.value, part-is) in
+  let found-is : cond found true (data-frame skip) ≡ known.after-if-found.value = elim known.after-if-found.branch [
+      inl way ↦ elim way.after-if-found-2.branch [
+          inl way' ↦ ap (λ found. cond found true (data-frame skip)) way'.if-found.is ∙ sym way.value-is
+        | inr way' ↦ (λ i. cond (way'.if-found.is i) true ((bare frame.skipped (λ pair. (pair.0, pair.1.now)) ∙ sym way'.is_none.ensures.value ∙ way'.if-is_none.is) i)) ∙ sym way.value-is
+        ]
+    | inr way ↦ (λ i. cond (way.if-found.is i) true ((bare frame.skipped (λ pair. (pair.0, pair.1.now)) ∙ sym way.is_none.ensures.value ∙ way.if-is_none.is) i)) ∙ sym way.value-is
+    ] in
+  subst (λ found. Zstd-now limits known.args.input.now frame.rest.now grown found known.frames.result) found-is (subst (Zstd-now limits known.args.input.now frame.rest.now grown (cond found true (data-frame skip))) (let one = known.frames.is in omega only one)
+    (zstd-next limits known.args.input.now rest out grown (frame.data, skip, frame.rest.now) found known.loop-rest.frames left known.loop-rest.invariant (known.left.is ∙ ap (λ n. limits.output - n) known.len.ensures.value) good
+      (known.decode_frame-frame.ensures.room frame is) (known.decode_frame-frame.ensures.progress frame is) grown-is known.if-frames-frames.is))
+  where
+    bare : {A : Type 0} (it : Option A) (f : A → ℕ × List ℕ) → data-frame (elim it as (λ _. Option (ℕ × List ℕ)) [ some pair ↦ some (f pair) | none ↦ none ]) ≡ elim it as (λ _. Bool) [ some _ ↦ false | none ↦ true ]
+    bare none f = refl
+    bare (some _) f = refl

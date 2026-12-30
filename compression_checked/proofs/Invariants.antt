@@ -1,0 +1,75 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.compression_checked.crate.given {𝓁} as goal
+use Rattle.compression_checked.specs as specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.compression_codecs.specs use after_zero, gzip_within, members_from
+from Rattle.compression_lz4.specs use frames_after, frames_within, lz4_step
+from Rattle.compression_zstd.specs use decoded_within, frames_in
+from Rattle.compression_codecs.specs.Snappy use little, size_from, size_in
+from native.List use drop, length, take
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub walk-walk : (generics : _) → goal.walk-walk-given {0} generics
+walk-walk generics = record {
+  loop-piece = λ now. specs.Walks (generics.R-Pieces.come now.args.reader) (generics.R-Pieces.come now.reader) now.args.input.now (generics.R-Pieces.over now.reader) now.piece now.left now.args.limit now.said;
+  loop-piece-measure = λ now. now.left;
+}
+
+abbrev pub walk-number : goal.walk-number-given {0}
+walk-number = record {
+  loop-i = λ now. (now.i ≤ now.args.count) × (now.value ≡ little (drop now.i (take now.args.count now.args.rest.now))) × (now.value < 256 ^ (now.args.count - now.i));
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub frames-number : goal.frames-number-given {0}
+frames-number = record {
+  loop-i = λ now. (now.i ≤ now.args.count) × (now.value ≡ little (drop now.i (take now.args.count now.args.rest.now))) × (now.value < 256 ^ (now.args.count - now.i));
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub walk-size : goal.walk-size-given {0}
+walk-size = record {
+  loop-i = λ now. (now.i ≤ 5) × (now.i ≤ length now.args.input.now) × (now.unit ≡ 2 ^ (now.i * 7)) × (now.value < now.unit)
+    × ((more : List ℕ) → size_in (now.args.input.now ++ more) ≡ size_from (5 - now.i) now.i now.value (drop now.i now.args.input.now ++ more));
+  loop-i-measure = λ now. 5 - now.i;
+}
+
+abbrev pub frames-text : goal.frames-text-given {0}
+frames-text = record {
+  loop-at = λ now. (now.args.from ≤ now.at) × (now.at ≤ length now.args.input.now) × (now.at - now.args.from ≤ now.args.budget)
+    × ((more : List ℕ) → after_zero (drop now.args.from now.args.input.now ++ more) ≡ after_zero (drop now.at now.args.input.now ++ more));
+  loop-at-measure = λ now. length now.args.input - now.at;
+}
+
+abbrev pub walk-early : goal.walk-early-given {0}
+walk-early = record {
+  loop-rest = λ now. (now.made ≤ now.args.expected) × (out : List ℕ) × (length out ≡ now.made) × specs.Scanned now.args.expected now.args.input.now now.rest.now out;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub frames-gzip : goal.frames-gzip-given {0}
+frames-gzip = record {
+  loop-frames = λ now. let limits = now.args.limits.now in let input = now.args.input.now in
+    (parts : List (List ℕ)) × specs.Walked specs.gzip_one limits.output parts input now.rest.now × (now.out ≡ specs.all_of parts) × (length parts ≡ now.frames) × (now.frames ≤ limits.frames) × (length now.out ≤ limits.output)
+    × specs.Headed limits.output limits.header parts input now.header
+    × ((steps : ℕ) × (length now.rest.now ≤ steps) × (gzip_within limits.output input ≡ members_from steps limits.output now.out now.rest.now));
+  loop-frames-measure = λ now. length now.rest;
+}
+
+abbrev pub frames-lz4 : goal.frames-lz4-given {0}
+frames-lz4 = record {
+  loop-rest = λ now. let limits = now.args.limits.now in let input = now.args.input.now in
+    (parts : List (List ℕ)) × specs.Walked lz4_step limits.output parts input now.rest.now × (now.out ≡ specs.all_of parts) × (length parts ≡ now.frames) × (now.frames ≤ limits.frames) × (length now.out ≤ limits.output)
+    × ((steps : ℕ) × (length now.rest.now ≤ steps) × (frames_within limits.output input ≡ frames_after steps limits.output now.found now.out now.rest.now));
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub frames-zstd : goal.frames-zstd-given {0}
+frames-zstd = record {
+  loop-rest = λ now. let limits = now.args.limits.now in let input = now.args.input.now in
+    (parts : List (List ℕ)) × specs.Walked (specs.zstd_one limits.window) limits.output parts input now.rest.now × (now.out ≡ specs.all_of parts) × (length parts ≡ now.frames) × (now.frames ≤ limits.frames) × (length now.out ≤ limits.output)
+    × ((steps : ℕ) × (length now.rest.now ≤ steps) × (decoded_within input limits.output ≡ frames_in steps now.rest.now now.found now.out limits.output));
+  loop-rest-measure = λ now. length now.rest;
+}

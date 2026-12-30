@@ -1,0 +1,321 @@
+from RattleGenerated.Prelude use ThisTarget
+-- The optional fields of a GZIP header, and how much input they take.
+mod Headers {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_checked.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.compression_checked.crate.proofs.Numbers {𝓁} use drop-all, drop-both, drop-long, drop-more, fits-yes, opens, take-more, zero-shorter
+from Rattle.compression_checked.specs use Optional, TextRead
+from Rattle.compression_codecs.specs.Gzip use after_check, after_extra, after_header, after_zero, crc32, if_on, on
+from Rattle.compression_codecs.specs.Snappy use little, number_in, on_some, taken
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, length-append, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+held : {A B : Type 0} (it : Option A) (f : A → Option B) (b : B) → on_some it f ≡ some b → (a : A) × (it ≡ some a) × (f a ≡ some b)
+held none f b is = absurd (grind only is)
+held (some a) f b is = (a, refl, is)
+
+-- ---- One field after another
+
+abbrev Stage : Type 0
+Stage = (whole text : List ℕ) → Option (List ℕ)
+
+abbrev Check : ℕ → Stage
+Check flags whole text = if_on (on flags 2) (after_check whole) text
+
+abbrev Comment : ℕ → Stage
+Comment flags whole text = on_some (if_on (on flags 16) after_zero text) (Check flags whole)
+
+abbrev Name : ℕ → Stage
+Name flags whole text = on_some (if_on (on flags 8) after_zero text) (Comment flags whole)
+
+abbrev Extra : ℕ → Stage
+Extra flags whole text = on_some (if_on (on flags 4) after_extra text) (Name flags whole)
+
+-- Where the text of a stage starts. If the input stopped inside a field, that is somewhere in what comes later.
+abbrev Where : (input more : List ℕ) (at : ℕ) (text : List ℕ) → Type 0
+Where input more at text = (text ≡ drop at input ++ more) ⊎ ((at ≡ length input) × (length text < length more))
+
+abbrev At : Stage → (input : List ℕ) (budget at : ℕ) → Type 0
+At stage input budget at = (10 ≤ at) × (at ≤ length input) × (at - 10 ≤ budget)
+  × ((more body : List ℕ) → after_header (input ++ more) ≡ some body → (text : List ℕ) × (stage (input ++ more) text ≡ some body) × Where input more at text)
+
+where-long : (input more : List ℕ) (at : ℕ) (text : List ℕ) → at ≤ length input → Where input more at text → at + length text ≤ length (input ++ more)
+where-long input more at text small (inl same) = let one = ap length same in let two = length-append (drop at input) more in let three = drop-long at input in let four = length-append input more in omega only (one, two, three, four, small)
+where-long input more at text small (inr (last, less)) = let four = length-append input more in omega only (last, less, four)
+
+number-two : (text : List ℕ) (it : ℕ × List ℕ) → number_in 2 text ≡ some it → length it.1 + 2 ≡ length text
+number-two text it is =
+  let (part, one, same) = held (taken 2 text) (λ it. some (little it.0, it.1)) it is in by part it (leb 2 (length text)) refl one same
+  where
+    by : (part : List ℕ × List ℕ) (it : ℕ × List ℕ) (fits : Bool) → leb 2 (length text) ≡ fits → cond fits (some (take 2 text, drop 2 text)) none ≡ some part → some (little part.0, part.1) ≡ some it → length it.1 + 2 ≡ length text
+    by part it true fits is same =
+      let a : drop 2 text ≡ part.1 = grind only is in let b : part.1 ≡ it.1 = grind only same in let c = ap length (a ∙ b) in let d = drop-long 2 text in let e : 2 ≤ length text = grind only fits in omega only (c, d, e)
+    by part it false _ is _ = absurd (grind only is)
+
+abbrev sum-size : Bool → ℕ
+sum-size goes = cond goes 2 0
+
+size-on : (goes : Bool) → goes ≡ true → sum-size goes ≡ 2
+size-on true _ = refl
+size-on false off = absurd (grind only off)
+
+size-off : (goes : Bool) → goes ≡ false → sum-size goes ≡ 0
+size-off false _ = refl
+size-off true off = absurd (grind only off)
+
+check-long : (flags : ℕ) (whole text body : List ℕ) → Check flags whole text ≡ some body → length body + sum-size (on flags 2) ≡ length text
+check-long flags whole text body = by (on flags 2)
+  where
+    by : (goes : Bool) → if_on goes (after_check whole) text ≡ some body → length body + sum-size goes ≡ length text
+    by false is = let one : text ≡ body = grind only is in let two = ap length one in omega only two
+    by true is =
+      let (sum, one, is) = held (number_in 2 text) (λ sum. cond (eqb (crc32 (take (length whole - length text) whole) % 65536) sum.0) (some sum.1) none) body is in
+      right sum (eqb (crc32 (take (length whole - length text) whole) % 65536) sum.0) (number-two text sum one) is
+      where
+        right : (sum : ℕ × List ℕ) (same : Bool) → length sum.1 + 2 ≡ length text → cond same (some sum.1) none ≡ some body → length body + 2 ≡ length text
+        right sum true long is = let one : sum.1 ≡ body = grind only is in let two = ap length one in omega only (two, long)
+        right sum false _ is = absurd (grind only is)
+
+zero-long : (goes : Bool) (text rest : List ℕ) → if_on goes after_zero text ≡ some rest → length rest ≤ length text
+zero-long false text rest is = let one : text ≡ rest = grind only is in let two = ap length one in omega only two
+zero-long true text rest is = let one = zero-shorter text rest is in omega only one
+
+comment-long : (flags : ℕ) (whole text body : List ℕ) → Comment flags whole text ≡ some body → length body ≤ length text
+comment-long flags whole text body is =
+  let (rest, one, is) = held (if_on (on flags 16) after_zero text) (Check flags whole) body is in let a = zero-long (on flags 16) text rest one in let b = check-long flags whole rest body is in omega only (a, b)
+
+name-long : (flags : ℕ) (whole text body : List ℕ) → Name flags whole text ≡ some body → length body ≤ length text
+name-long flags whole text body is =
+  let (rest, one, is) = held (if_on (on flags 8) after_zero text) (Comment flags whole) body is in let a = zero-long (on flags 8) text rest one in let b = comment-long flags whole rest body is in omega only (a, b)
+
+extra-is : (text rest : List ℕ) → after_extra text ≡ some rest → (size : ℕ × List ℕ) × (number_in 2 text ≡ some size) × (rest ≡ drop size.0 size.1) × (length rest + size.0 + 2 ≡ length text)
+extra-is text rest is =
+  let (size, one, is) = held (number_in 2 text) (λ size. on_some (taken size.0 size.1) (λ it. some it.1)) rest is in
+  let (part, two, is) = held (taken size.0 size.1) (λ it. some it.1) rest is in by size part (number-two text size one) one (leb size.0 (length size.1)) refl two is
+  where
+    by : (size : ℕ × List ℕ) (part : List ℕ × List ℕ) → length size.1 + 2 ≡ length text → number_in 2 text ≡ some size → (fits : Bool) → leb size.0 (length size.1) ≡ fits
+      → cond fits (some (take size.0 size.1, drop size.0 size.1)) none ≡ some part → some part.1 ≡ some rest → (size : ℕ × List ℕ) × (number_in 2 text ≡ some size) × (rest ≡ drop size.0 size.1) × (length rest + size.0 + 2 ≡ length text)
+    by size part long one true fits is same =
+      let a : drop size.0 size.1 ≡ part.1 = grind only is in let b : part.1 ≡ rest = grind only same in let whole = a ∙ b in
+      (size, one, sym whole, (let c = ap length whole in let d = drop-long size.0 size.1 in let e : size.0 ≤ length size.1 = grind only fits in omega only (c, d, e, long)))
+    by size part _ _ false _ is _ = absurd (grind only is)
+
+-- ---- From the start of the member
+
+front-get : (count : ℕ) (text more : List ℕ) (at it : ℕ) → at < count → get_elem? text at ≡ some it → get_or (take count (text ++ more)) at 0 ≡ it
+front-get zero text more at it less _ = absurd (omega only less)
+front-get (suc count) [] more at it _ is = absurd (grind only is)
+front-get (suc count) (x ∷ text) more zero it _ is = grind only is
+front-get (suc count) (x ∷ text) more (suc at) it less is = front-get count text more at it (omega only less) is
+
+begun : (input : List ℕ) (budget flags : ℕ) → 10 ≤ length input → get_elem? input 3 ≡ some flags → At (Extra flags) input budget 10
+begun input budget flags long third = (omega, long, omega, λ more body is.
+    let (front, one, is) = held (taken 10 (input ++ more)) (Front (input ++ more)) body is in
+    let fits = fits-yes 10 (length (input ++ more)) (let a = length-append input more in omega only (a, long)) in
+    let two = sym (ap (λ fits. cond fits (some (take 10 (input ++ more), drop 10 (input ++ more))) none) fits) ∙ one in
+    let a : take 10 (input ++ more) ≡ front.0 = grind only two in let b : drop 10 (input ++ more) ≡ front.1 = grind only two in
+    let c : get_or front.0 3 0 ≡ flags = sym (ap (λ text. get_or text 3 0) a) ∙ front-get 10 input more 3 flags omega third in
+    (front.1, subst (λ flags. Extra flags (input ++ more) front.1 ≡ some body) c
+        (good (Extra (get_or front.0 3 0) (input ++ more) front.1) (eqb (get_or front.0 0 0) 31 && (eqb (get_or front.0 1 0) 139 && (eqb (get_or front.0 2 0) 8 && ltb (get_or front.0 3 0) 32))) is),
+      inl (sym b ∙ drop-more 10 input more long)))
+  where
+    Front : List ℕ → List ℕ × List ℕ → Option (List ℕ)
+    Front whole it = cond (eqb (get_or it.0 0 0) 31 && (eqb (get_or it.0 1 0) 139 && (eqb (get_or it.0 2 0) 8 && ltb (get_or it.0 3 0) 32))) (Extra (get_or it.0 3 0) whole it.1) none
+    good : {body : List ℕ} (it : Option (List ℕ)) (fine : Bool) → cond fine it none ≡ some body → it ≡ some body
+    good it true is = is
+    good it false is = absurd (grind only is)
+
+-- A field that isn't there.
+without : (goes : Bool) (field : List ℕ → Option (List ℕ)) (next : Stage) (input : List ℕ) (budget at : ℕ) → goes ≡ false → At (λ whole text. on_some (if_on goes field text) (next whole)) input budget at → At next input budget at
+without true field next input budget at off _ = absurd (grind only off)
+without false field next input budget at _ it = it
+
+two-of : (input more : List ℕ) (a b : ℕ) → get_elem? input 10 ≡ some a → get_elem? input 11 ≡ some b → number_in 2 (drop 10 input ++ more) ≡ some (a + b * 256, drop 12 input ++ more)
+two-of input more a b one two =
+  ap (λ text. number_in 2 (text ++ more)) (opens input 10 a one ∙ ap (λ rest. a ∷ rest) (opens input 11 b two))
+    ∙ ap (λ fits. on_some {A = List ℕ × List ℕ} (cond fits (some (a ∷ (b ∷ []), drop 12 input ++ more)) none) (λ it. some (little it.0, it.1))) (fits-yes 2 (length (a ∷ (b ∷ (drop 12 input ++ more)))) omega)
+    ∙ ap (λ n. some (n, drop 12 input ++ more)) (let it : little (a ∷ (b ∷ [])) ≡ a + b * 256 = omega in it)
+
+past-extra : (goes : Bool) (next : Stage) (input : List ℕ) (budget a b : ℕ) → goes ≡ true → get_elem? input 10 ≡ some a → get_elem? input 11 ≡ some b → 12 + (a + b * 256) ≤ length input → 2 + (a + b * 256) ≤ budget
+  → At (λ whole text. on_some (if_on goes after_extra text) (next whole)) input budget 10 → At next input budget (12 + (a + b * 256))
+past-extra false next input budget a b off _ _ _ _ _ = absurd (grind only off)
+past-extra true next input budget a b _ one two fits room (_, _, _, goes) = (omega, fits, omega only room, λ more body is.
+  let (text, is, place) = goes more body is in
+  let (rest, field, is) = held (after_extra text) (next (input ++ more)) body is in
+  let (size, number, end, _) = extra-is text rest field in
+  let here : text ≡ drop 10 input ++ more = elim place [ inl it ↦ it | inr it ↦ absurd (let short = it.0 in omega only (short, fits)) ] in
+  let same = sym (ap (number_in 2) here ∙ two-of input more a b one two) ∙ number in
+  let c : a + b * 256 ≡ size.0 = grind only same in let d : drop 12 input ++ more ≡ size.1 = grind only same in
+  (rest, is, inl (end ∙ (λ i. drop (sym c i) (sym d i)) ∙ drop-more (a + b * 256) (drop 12 input) more (let long = drop-long 12 input in omega only (long, fits))
+    ∙ ap (λ text. text ++ more) (drop-both 12 (a + b * 256) input))))
+
+past-text : (goes : Bool) (next : Stage) (input : List ℕ) (budget at after : ℕ) → goes ≡ true → TextRead input at (budget - (at - 10)) (some after)
+  → At (λ whole text. on_some (if_on goes after_zero text) (next whole)) input budget at → At next input budget after
+past-text false next input budget at after off _ _ = absurd (grind only off)
+past-text true next input budget at after _ (more-than, small, room, reads) (ten, inside, low, goes) = (omega only (ten, more-than), small, omega only (room, more-than, ten, low), λ more body is.
+  let (text, is, place) = goes more body is in
+  let (rest, field, is) = held (after_zero text) (next (input ++ more)) body is in
+  (rest, is, elim place [
+      inl here ↦ reads more rest (sym (ap after_zero here) ∙ field)
+    | inr (last, less) ↦ inr (omega only (last, more-than, small), (let one = zero-shorter text rest field in omega only (one, less)))
+    ]))
+
+-- ---- What is over the budget
+
+over-extra : (flags : ℕ) (input : List ℕ) (budget : ℕ) → on flags 4 ≡ true → budget < 2 → At (Extra flags) input budget 10 → Optional input budget none
+over-extra flags input budget there low (_, long, _, goes) more body is =
+  let (text, is, place) = goes more body is in let a = where-long input more 10 text long place in
+  let (rest, field, is) = held (if_on (on flags 4) after_extra text) (Name flags (input ++ more)) body is in
+  let (_, _, _, b) = extra-is text rest (sym (ap (λ goes. if_on goes after_extra text) there) ∙ field) in let c = name-long flags (input ++ more) rest body is in omega only (a, b, c, low)
+
+over-size : (flags : ℕ) (input : List ℕ) (budget a b : ℕ) → on flags 4 ≡ true → get_elem? input 10 ≡ some a → get_elem? input 11 ≡ some b → 12 ≤ length input → budget < 2 + (a + b * 256) → At (Extra flags) input budget 10 → Optional input budget none
+over-size flags input budget a b there one two enough low (_, long, _, goes) more body is =
+  let (text, is, place) = goes more body is in let far = where-long input more 10 text long place in
+  let (rest, field, is) = held (if_on (on flags 4) after_extra text) (Name flags (input ++ more)) body is in
+  let (size, number, _, near) = extra-is text rest (sym (ap (λ goes. if_on goes after_extra text) there) ∙ field) in let less = name-long flags (input ++ more) rest body is in
+  let here : text ≡ drop 10 input ++ more = elim place [ inl it ↦ it | inr it ↦ absurd (let short = it.0 in omega only (short, enough)) ] in
+  let same = sym (ap (number_in 2) here ∙ two-of input more a b one two) ∙ number in let c : a + b * 256 ≡ size.0 = grind only same in omega only (far, near, less, low, c)
+
+over-text : (goes : Bool) (next : Stage) (input : List ℕ) (budget at : ℕ) → goes ≡ true → ((whole text body : List ℕ) → next whole text ≡ some body → length body ≤ length text) → TextRead input at (budget - (at - 10)) none
+  → At (λ whole text. on_some (if_on goes after_zero text) (next whole)) input budget at → Optional input budget none
+over-text false next input budget at off _ _ _ = absurd (grind only off)
+over-text true next input budget at _ shrinks reads (ten, inside, low, goes) = λ more body is.
+  let (text, is, place) = goes more body is in let far = where-long input more at text inside place in
+  let (rest, field, is) = held (after_zero text) (next (input ++ more)) body is in let less = shrinks (input ++ more) rest body is in
+  let near : budget - (at - 10) + length rest < length text = elim place [
+      inl here ↦ (let one = reads more rest (sym (ap after_zero here) ∙ field) in let two = ap length here in omega only (one, two))
+    | inr (last, _) ↦ (let nothing : drop at input ≡ [] = drop-all at input (omega only last) in
+        let one = reads text rest (ap (λ front. after_zero (front ++ text)) nothing ∙ field) in let two = ap (λ front. length (front ++ text)) nothing in omega only (one, two))
+    ] in omega only (far, near, less, ten, low)
+
+over-check : (flags : ℕ) (input : List ℕ) (budget at : ℕ) → on flags 2 ≡ true → budget - (at - 10) < 2 → At (Check flags) input budget at → Optional input budget none
+over-check flags input budget at there less (ten, inside, low, goes) more body is =
+  let (text, is, place) = goes more body is in let far = where-long input more at text inside place in
+  let long = check-long flags (input ++ more) text body is in let two = size-on (on flags 2) there in omega only (far, long, two, less, ten, low)
+
+-- ---- The end
+
+ended : (flags : ℕ) (input : List ℕ) (budget at : ℕ) → At (Check flags) input budget at → (body : List ℕ) → after_header input ≡ some body → length input ≡ length body + at + sum-size (on flags 2)
+ended flags input budget at (ten, inside, low, goes) body is =
+  let (text, is, place) = goes [] body (ap after_header (append-nil input) ∙ is) in
+  let long = check-long flags (input ++ []) text body is in
+  let here : text ≡ drop at input ++ [] = elim place [ inl it ↦ it | inr it ↦ absurd (let short = it.1 in omega only short) ] in
+  let one = ap length (here ∙ append-nil (drop at input)) in let two = drop-long at input in omega only (one, two, long, inside)
+
+fits-plain : (flags : ℕ) (input : List ℕ) (budget at : ℕ) → on flags 2 ≡ false → At (Check flags) input budget at → Optional input budget (some (at - 10))
+fits-plain flags input budget at off all = (all.2, λ body is. let one = ended flags input budget at all body is in let two = size-off (on flags 2) off in let ten = all.0 in omega only (one, two, ten))
+
+fits-check : (flags : ℕ) (input : List ℕ) (budget at after : ℕ) → on flags 2 ≡ true → 2 ≤ budget - (at - 10) → (at + 2 ≤ length input → after ≡ at + 2) → after ≤ at + 2 → At (Check flags) input budget at → Optional input budget (some (after - 10))
+fits-check flags input budget at after there room exact most all = ((let low = all.2 in omega only (low, room, most)), λ body is.
+  let one = ended flags input budget at all body is in let two = size-on (on flags 2) there in let ten = all.0 in let three = exact (omega only (one, two)) in omega only (one, two, ten, three))
+
+yes : (flags bit : ℕ) → flags / bit % 2 ≡ 1 → on flags bit ≡ true
+yes flags bit is = grind only is
+
+not : (flags bit : ℕ) → (flags / bit % 2 ≡ 1 → ⊥) → on flags bit ≡ false
+not flags bit is = grind only is
+
+pub frames-optional-returns-then-budget-lt2 : needs.frames-optional-returns-then-budget-lt2-goal {𝓁}
+frames-optional-returns-then-budget-lt2 known =
+  let input = known.args.input.now in let budget = known.args.budget in let flags = known.element-input.value in
+  let long : 10 ≤ length input = (let a = known.if-len-lt10.is in let b = known.len.ensures.value in omega only (a, b)) in
+  let first = begun input budget flags long known.element-input.is in
+  over-extra flags input budget (yes flags 4 known.if-flags-eq1.is) known.if-budget-lt2.is first
+
+pub frames-optional-returns-then-size-budget : needs.frames-optional-returns-then-size-budget-goal {𝓁}
+frames-optional-returns-then-size-budget known =
+  let input = known.args.input.now in let budget = known.args.budget in let flags = known.element-input.value in
+  let long : 10 ≤ length input = (let a = known.if-len-lt10.is in let b = known.len.ensures.value in omega only (a, b)) in
+  let first = begun input budget flags long known.element-input.is in
+  let enough : 12 ≤ length input = (let a = known.if-len-lt12.is in let b = known.len-then-flags-eq1.ensures.value in omega only (a, b)) in
+  over-size flags input budget known.element-input-2.value known.element-input-3.value (yes flags 4 known.if-flags-eq1.is) known.element-input-2.is known.element-input-3.is enough
+    (let a = known.if-size-budget.is in let b = known.size.is in omega only (a, b)) first
+
+pub frames-optional-returns-in_err-at : needs.frames-optional-returns-in_err-at-goal {𝓁}
+frames-optional-returns-in_err-at known =
+  let input = known.args.input.now in let budget = known.args.budget in let flags = known.element-input.value in
+  let long : 10 ≤ length input = (let a = known.if-len-lt10.is in let b = known.len.ensures.value in omega only (a, b)) in
+  let first = begun input budget flags long known.element-input.is in
+  let second : At (Name flags) input budget known.if-flags-eq1.at = elim known.if-flags-eq1.branch [
+      inl way ↦ subst (At (Name flags) input budget) (sym (way.at-is ∙ way.at.is ∙ ap (λ n. 12 + n) way.size.is)) (past-extra (on flags 4) (Name flags) input budget way.element-input-2.value way.element-input-3.value (yes flags 4 way.if-flags-eq1.is) way.element-input-2.is way.element-input-3.is
+        (let a = way.if-size-len.is in let b = way.len-then-flags-eq1-2.ensures.value in let c = way.size.is in let d = way.if-len-lt12.is in let e = way.len-then-flags-eq1.ensures.value in omega only (a, b, c, d, e))
+        (let a = way.if-size-budget.is in let b = way.if-budget-lt2.is in let c = way.size.is in omega only (a, b, c)) first)
+    | inr way ↦ subst (At (Name flags) input budget) (sym way.at-is) (without (on flags 4) after_extra (Name flags) input budget 10 (not flags 4 way.if-flags-eq1.is) first)
+    ] in
+  over-text (on flags 8) (Comment flags) input budget known.if-flags-eq1.at (yes flags 8 known.if-flags-eq1-2.is) (comment-long flags) (subst (TextRead input known.if-flags-eq1.at (budget - (known.if-flags-eq1.at - 10))) known.in_err-at.is known.text-at.ensures.value) second
+
+pub frames-optional-returns-in_err-at-2 : needs.frames-optional-returns-in_err-at-2-goal {𝓁}
+frames-optional-returns-in_err-at-2 known =
+  let input = known.args.input.now in let budget = known.args.budget in let flags = known.element-input.value in
+  let long : 10 ≤ length input = (let a = known.if-len-lt10.is in let b = known.len.ensures.value in omega only (a, b)) in
+  let first = begun input budget flags long known.element-input.is in
+  let second : At (Name flags) input budget known.if-flags-eq1.at = elim known.if-flags-eq1.branch [
+      inl way ↦ subst (At (Name flags) input budget) (sym (way.at-is ∙ way.at.is ∙ ap (λ n. 12 + n) way.size.is)) (past-extra (on flags 4) (Name flags) input budget way.element-input-2.value way.element-input-3.value (yes flags 4 way.if-flags-eq1.is) way.element-input-2.is way.element-input-3.is
+        (let a = way.if-size-len.is in let b = way.len-then-flags-eq1-2.ensures.value in let c = way.size.is in let d = way.if-len-lt12.is in let e = way.len-then-flags-eq1.ensures.value in omega only (a, b, c, d, e))
+        (let a = way.if-size-budget.is in let b = way.if-budget-lt2.is in let c = way.size.is in omega only (a, b, c)) first)
+    | inr way ↦ subst (At (Name flags) input budget) (sym way.at-is) (without (on flags 4) after_extra (Name flags) input budget 10 (not flags 4 way.if-flags-eq1.is) first)
+    ] in
+  let third : At (Comment flags) input budget known.if-flags-eq1-2.at = elim known.if-flags-eq1-2.branch [
+      inl way ↦ subst (At (Comment flags) input budget) (sym way.at-is) (past-text (on flags 8) (Comment flags) input budget known.if-flags-eq1.at way.in_ok-at.field-0 (yes flags 8 way.if-flags-eq1-2.is)
+        (subst (TextRead input known.if-flags-eq1.at (budget - (known.if-flags-eq1.at - 10))) way.in_ok-at.is way.text-at.ensures.value) second)
+    | inr way ↦ subst (At (Comment flags) input budget) (sym way.at-is) (without (on flags 8) after_zero (Comment flags) input budget known.if-flags-eq1.at (not flags 8 way.if-flags-eq1-2.is) second)
+    ] in
+  over-text (on flags 16) (Check flags) input budget known.if-flags-eq1-2.at (yes flags 16 known.if-flags-eq1-3.is) (λ whole text body is. let it = check-long flags whole text body is in omega only it)
+    (subst (TextRead input known.if-flags-eq1-2.at (budget - (known.if-flags-eq1-2.at - 10))) known.in_err-at-2.is known.text-at-then-flags-eq1.ensures.value) third
+
+pub frames-optional-returns-then-budget-lt2-2 : needs.frames-optional-returns-then-budget-lt2-2-goal {𝓁}
+frames-optional-returns-then-budget-lt2-2 known =
+  let input = known.args.input.now in let budget = known.args.budget in let flags = known.element-input.value in
+  let long : 10 ≤ length input = (let a = known.if-len-lt10.is in let b = known.len.ensures.value in omega only (a, b)) in
+  let first = begun input budget flags long known.element-input.is in
+  let second : At (Name flags) input budget known.if-flags-eq1.at = elim known.if-flags-eq1.branch [
+      inl way ↦ subst (At (Name flags) input budget) (sym (way.at-is ∙ way.at.is ∙ ap (λ n. 12 + n) way.size.is)) (past-extra (on flags 4) (Name flags) input budget way.element-input-2.value way.element-input-3.value (yes flags 4 way.if-flags-eq1.is) way.element-input-2.is way.element-input-3.is
+        (let a = way.if-size-len.is in let b = way.len-then-flags-eq1-2.ensures.value in let c = way.size.is in let d = way.if-len-lt12.is in let e = way.len-then-flags-eq1.ensures.value in omega only (a, b, c, d, e))
+        (let a = way.if-size-budget.is in let b = way.if-budget-lt2.is in let c = way.size.is in omega only (a, b, c)) first)
+    | inr way ↦ subst (At (Name flags) input budget) (sym way.at-is) (without (on flags 4) after_extra (Name flags) input budget 10 (not flags 4 way.if-flags-eq1.is) first)
+    ] in
+  let third : At (Comment flags) input budget known.if-flags-eq1-2.at = elim known.if-flags-eq1-2.branch [
+      inl way ↦ subst (At (Comment flags) input budget) (sym way.at-is) (past-text (on flags 8) (Comment flags) input budget known.if-flags-eq1.at way.in_ok-at.field-0 (yes flags 8 way.if-flags-eq1-2.is)
+        (subst (TextRead input known.if-flags-eq1.at (budget - (known.if-flags-eq1.at - 10))) way.in_ok-at.is way.text-at.ensures.value) second)
+    | inr way ↦ subst (At (Comment flags) input budget) (sym way.at-is) (without (on flags 8) after_zero (Comment flags) input budget known.if-flags-eq1.at (not flags 8 way.if-flags-eq1-2.is) second)
+    ] in
+  let fourth : At (Check flags) input budget known.if-flags-eq1-3.at = elim known.if-flags-eq1-3.branch [
+      inl way ↦ subst (At (Check flags) input budget) (sym way.at-is) (past-text (on flags 16) (Check flags) input budget known.if-flags-eq1-2.at way.in_ok-at-2.field-0 (yes flags 16 way.if-flags-eq1-3.is)
+        (subst (TextRead input known.if-flags-eq1-2.at (budget - (known.if-flags-eq1-2.at - 10))) way.in_ok-at-2.is way.text-at-then-flags-eq1.ensures.value) third)
+    | inr way ↦ subst (At (Check flags) input budget) (sym way.at-is) (without (on flags 16) after_zero (Check flags) input budget known.if-flags-eq1-2.at (not flags 16 way.if-flags-eq1-3.is) third)
+    ] in
+  over-check flags input budget known.if-flags-eq1-3.at (yes flags 2 known.if-flags-eq1-4.is) known.if-budget-lt2-then-flags-eq1.is fourth
+
+pub frames-optional-returns : needs.frames-optional-returns-goal {𝓁}
+frames-optional-returns known =
+  let input = known.args.input.now in let budget = known.args.budget in let flags = known.element-input.value in
+  let long : 10 ≤ length input = (let a = known.if-len-lt10.is in let b = known.len.ensures.value in omega only (a, b)) in
+  let first = begun input budget flags long known.element-input.is in
+  let second : At (Name flags) input budget known.if-flags-eq1.at = elim known.if-flags-eq1.branch [
+      inl way ↦ subst (At (Name flags) input budget) (sym (way.at-is ∙ way.at.is ∙ ap (λ n. 12 + n) way.size.is)) (past-extra (on flags 4) (Name flags) input budget way.element-input-2.value way.element-input-3.value (yes flags 4 way.if-flags-eq1.is) way.element-input-2.is way.element-input-3.is
+        (let a = way.if-size-len.is in let b = way.len-then-flags-eq1-2.ensures.value in let c = way.size.is in let d = way.if-len-lt12.is in let e = way.len-then-flags-eq1.ensures.value in omega only (a, b, c, d, e))
+        (let a = way.if-size-budget.is in let b = way.if-budget-lt2.is in let c = way.size.is in omega only (a, b, c)) first)
+    | inr way ↦ subst (At (Name flags) input budget) (sym way.at-is) (without (on flags 4) after_extra (Name flags) input budget 10 (not flags 4 way.if-flags-eq1.is) first)
+    ] in
+  let third : At (Comment flags) input budget known.if-flags-eq1-2.at = elim known.if-flags-eq1-2.branch [
+      inl way ↦ subst (At (Comment flags) input budget) (sym way.at-is) (past-text (on flags 8) (Comment flags) input budget known.if-flags-eq1.at way.in_ok-at.field-0 (yes flags 8 way.if-flags-eq1-2.is)
+        (subst (TextRead input known.if-flags-eq1.at (budget - (known.if-flags-eq1.at - 10))) way.in_ok-at.is way.text-at.ensures.value) second)
+    | inr way ↦ subst (At (Comment flags) input budget) (sym way.at-is) (without (on flags 8) after_zero (Comment flags) input budget known.if-flags-eq1.at (not flags 8 way.if-flags-eq1-2.is) second)
+    ] in
+  let fourth : At (Check flags) input budget known.if-flags-eq1-3.at = elim known.if-flags-eq1-3.branch [
+      inl way ↦ subst (At (Check flags) input budget) (sym way.at-is) (past-text (on flags 16) (Check flags) input budget known.if-flags-eq1-2.at way.in_ok-at-2.field-0 (yes flags 16 way.if-flags-eq1-3.is)
+        (subst (TextRead input known.if-flags-eq1-2.at (budget - (known.if-flags-eq1-2.at - 10))) way.in_ok-at-2.is way.text-at-then-flags-eq1.ensures.value) third)
+    | inr way ↦ subst (At (Check flags) input budget) (sym way.at-is) (without (on flags 16) after_zero (Check flags) input budget known.if-flags-eq1-2.at (not flags 16 way.if-flags-eq1-3.is) third)
+    ] in
+  elim known.if-flags-eq1-4.branch [
+      inl way ↦ subst (λ at. Optional input budget (some (at - 10))) (sym way.at-is) (let a = way.min-at.ensures.value in let b = way.len-then-flags-eq1-3.ensures.value in
+        fits-check flags input budget known.if-flags-eq1-3.at way.min-at.result (yes flags 2 way.if-flags-eq1-4.is) way.if-budget-lt2-then-flags-eq1.is (λ c. omega only (a, b, c)) (omega only a) fourth)
+    | inr way ↦ subst (λ at. Optional input budget (some (at - 10))) (sym way.at-is) (fits-plain flags input budget known.if-flags-eq1-3.at (not flags 2 way.if-flags-eq1-4.is) fourth)
+    ]

@@ -1,0 +1,460 @@
+-- A budget for the content of a frame only ever refuses.
+mod Shorter where
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.compression_lz4.specs use Again, Read, after_sum, block_after, block_out, checked_header, chunk_after, chunk_in, chunks_after, copied, copy_after, declared, ends_well, frame_prefix, header_in, length_in, literals_after, literals_then, lz4_step, max_of, on, on_some, prefix_within, same_bytes, skipped, taken, word_in, xxh32
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_or, length, length-append, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Results that fit
+
+abbrev pub Keep : {A B : Type 0} (size : A → ℕ) (put : A → B) (most : ℕ) → Option A → Option B
+Keep size put most it = on_some it (λ a. cond (leb (size a) most) (some (put a)) none)
+
+abbrev pub Least : {A : Type 0} (size : A → ℕ) (n : ℕ) → Option A → Type 0
+Least {A} size n it = (a : A) → it ≡ some a → n ≤ size a
+
+leb-yes : (a b : ℕ) → a ≤ b → leb a b ≡ true
+leb-yes a b less = grind only less
+
+leb-no : (a b : ℕ) → b < a → leb a b ≡ false
+leb-no a b more = grind only more
+
+ltb-yes : (a b : ℕ) → a < b → ltb a b ≡ true
+ltb-yes a b less = grind only less
+
+ltb-no : (a b : ℕ) → b ≤ a → ltb a b ≡ false
+ltb-no a b more = grind only more
+
+keep-in : {A B : Type 0} (size : A → ℕ) (put : A → B) (most : ℕ) (a : A) → size a ≤ most → some (put a) ≡ Keep size put most (some a)
+keep-in size put most a small = sym (ap (λ fits. cond fits (some (put a)) none) (leb-yes (size a) most small))
+
+keep-out : {A B : Type 0} (size : A → ℕ) (put : A → B) (most : ℕ) (it : Option A) → Least size (suc most) it → none ≡ Keep size put most it
+keep-out size put most none _ = refl
+keep-out size put most (some a) large = sym (ap (λ fits. cond fits (some (put a)) none) (leb-no (size a) most (let one = large a refl in omega only one)))
+
+keep-on : {A B C D : Type 0} (size : A → ℕ) (put : A → B) (size' : C → ℕ) (put' : C → D) (most : ℕ) (step : Option A) (new : B → Option D) (old : A → Option C)
+    → ((a : A) → step ≡ some a → size a ≤ most → new (put a) ≡ Keep size' put' most (old a))
+    → ((a : A) → step ≡ some a → Least size' (size a) (old a))
+    → on_some (Keep size put most step) new ≡ Keep size' put' most (on_some step old)
+keep-on size put size' put' most none new old _ _ = refl
+keep-on {A} size put size' put' most (some a) new old same more = by (leb (size a) most) refl
+  where
+    by : (fits : Bool) → leb (size a) most ≡ fits → on_some (cond fits (some (put a)) none) new ≡ Keep size' put' most (old a)
+    by true is = same a refl (grind only is)
+    by false is = keep-out size' put' most (old a) (λ c done. let one = more a refl c done in let two : most < size a = grind only is in omega only (one, two))
+
+keep-each : {A C D : Type 0} (size : C → ℕ) (put : C → D) (most : ℕ) (it : Option A) (new : A → Option D) (old : A → Option C)
+    → ((a : A) → it ≡ some a → new a ≡ Keep size put most (old a)) → on_some it new ≡ Keep size put most (on_some it old)
+keep-each size put most none new old _ = refl
+keep-each size put most (some a) new old same = same a refl
+
+least-each : {A C : Type 0} (size : C → ℕ) (n : ℕ) (it : Option A) (f : A → Option C) → ((a : A) → it ≡ some a → Least size n (f a)) → Least size n (on_some it f)
+least-each size n none f _ = λ last is. absurd (grind only is)
+least-each size n (some a) f more = more a refl
+
+least-this : {A : Type 0} (size : A → ℕ) (n : ℕ) (a : A) → n ≤ size a → Least size n (some a)
+least-this size n a more last is = let same : a ≡ last = grind only is in subst (λ it. n ≤ size it) same more
+
+least-not : {A : Type 0} (size : A → ℕ) (n : ℕ) (bad : Bool) (it : Option A) → Least size n it → Least size n (cond bad none it)
+least-not size n true it _ = λ last is. absurd (grind only is)
+least-not size n false it more = more
+
+least-if : {A : Type 0} (size : A → ℕ) (n : ℕ) (fine : Bool) (it : Option A) → Least size n it → Least size n (cond fine it none)
+least-if size n true it more = more
+least-if size n false it _ = λ last is. absurd (grind only is)
+
+held : {A B : Type 0} (it : Option A) (f : A → Option B) (b : B) → on_some it f ≡ some b → (a : A) × (it ≡ some a) × (f a ≡ some b)
+held none f b is = absurd (grind only is)
+held (some a) f b is = (a, refl, is)
+
+-- The same as `keep-on`, where the first limit is not the last one.
+keep-over : {A B C D : Type 0} (size : A → ℕ) (put : A → B) (size' : C → ℕ) (put' : C → D) (part most : ℕ) (step : Option A) (new : B → Option D) (old : A → Option C)
+    → ((a : A) → step ≡ some a → size a ≤ part → new (put a) ≡ Keep size' put' most (old a))
+    → ((a : A) → step ≡ some a → part < size a → Least size' (suc most) (old a))
+    → on_some (Keep size put part step) new ≡ Keep size' put' most (on_some step old)
+keep-over size put size' put' part most none new old _ _ = refl
+keep-over size put size' put' part most (some a) new old same more = by (leb (size a) part) refl
+  where
+    by : (fits : Bool) → leb (size a) part ≡ fits → on_some (cond fits (some (put a)) none) new ≡ Keep size' put' most (old a)
+    by true is = same a refl (grind only is)
+    by false is = keep-out size' put' most (old a) (more a refl (grind only is))
+
+abbrev pub same : {A : Type 0} → A → A
+same it = it
+
+least-more : {A : Type 0} (size : A → ℕ) (m n : ℕ) (it : Option A) → m ≤ n → Least size n it → Least size m it
+least-more size m n it less more last is = let one = more last is in omega only (less, one)
+
+-- ---- Blocks
+
+copied-long : (offset count : ℕ) (out : List ℕ) → length (copied offset count out) ≡ length out + count
+copied-long offset zero out = omega
+copied-long offset (suc count) out =
+  let one = copied-long offset count (out ++ (get_or out (length out - offset) 0 ∷ [])) in let two = length-append out (get_or out (length out - offset) 0 ∷ []) in omega only (one, two)
+
+take-long : (count : ℕ) (text : List ℕ) → count ≤ length text → length (take count text) ≡ count
+take-long zero text _ = refl
+take-long (suc count) [] less = absurd (omega only less)
+take-long (suc count) (_ ∷ text) less = ap suc (take-long count text (omega only less))
+
+taken-long : (count : ℕ) (text : List ℕ) (it : List ℕ × List ℕ) → taken count text ≡ some it → length it.0 ≡ count
+taken-long count text it is = by (leb count (length text)) refl is
+  where
+    by : (fits : Bool) → leb count (length text) ≡ fits → cond fits (some (take count text, drop count text)) none ≡ some it → length it.0 ≡ count
+    by true fits is = let one : take count text ≡ it.0 = grind only is in sym (ap length one) ∙ take-long count text (grind only fits)
+    by false _ is = absurd (grind only is)
+
+abbrev Cuts : (most : ℕ) (new old : Again) → Type 0
+Cuts most new old = (last : Option ℕ) (out text : List ℕ) → length out ≤ most → new last out text ≡ Keep length same most (old last out text)
+
+abbrev Grows : Again → Type 0
+Grows old = (last : Option ℕ) (out text : List ℕ) → Least length (length out) (old last out text)
+
+copy-grows : (again : Again) (history limit token : ℕ) (out text : List ℕ) → Grows again → Least length (length out) (copy_after again history limit token out text)
+copy-grows again history limit token out text grows = least-each length (length out) (taken 2 text) Back (λ back _. least-each length (length out) (length_in (token % 16) back.1) (More back) (λ more _.
+    least-not length (length out) (eqb (of_little_endian back.0) 0 || (ltb (length out - history) (of_little_endian back.0) || ltb (limit - length out) (more.0 + 4))) (Go back more)
+      (least-more length (length out) (length (copied (of_little_endian back.0) (more.0 + 4) out)) (Go back more) (let one = copied-long (of_little_endian back.0) (more.0 + 4) out in omega only one)
+        (grows (some (length out)) (copied (of_little_endian back.0) (more.0 + 4) out) more.1))))
+  where
+    Go : List ℕ × List ℕ → ℕ × List ℕ → Option (List ℕ)
+    Go back more = again (some (length out)) (copied (of_little_endian back.0) (more.0 + 4) out) more.1
+    More : List ℕ × List ℕ → ℕ × List ℕ → Option (List ℕ)
+    More back more = cond (eqb (of_little_endian back.0) 0 || (ltb (length out - history) (of_little_endian back.0) || ltb (limit - length out) (more.0 + 4))) none (Go back more)
+    Back : List ℕ × List ℕ → Option (List ℕ)
+    Back back = on_some (length_in (token % 16) back.1) (More back)
+
+copy-cut : (new old : Again) (history most big token : ℕ) (out text : List ℕ) → Cuts most new old → Grows old → length out ≤ most → most ≤ big
+  → copy_after new history most token out text ≡ Keep length same most (copy_after old history big token out text)
+copy-cut new old history most big token out text cuts grows here less =
+  keep-each length same most (taken 2 text) (λ back. on_some (length_in (token % 16) back.1) (Part new most back)) (λ back. on_some (length_in (token % 16) back.1) (Part old big back)) (λ back _.
+    keep-each length same most (length_in (token % 16) back.1) (Part new most back) (Part old big back) (λ more _.
+      by (of_little_endian back.0) more (eqb (of_little_endian back.0) 0) (ltb (length out - history) (of_little_endian back.0)) (ltb (most - length out) (more.0 + 4)) refl))
+  where
+    Go : Again → (back : ℕ) → ℕ × List ℕ → Option (List ℕ)
+    Go again back more = again (some (length out)) (copied back (more.0 + 4) out) more.1
+    Part : Again → (limit : ℕ) → List ℕ × List ℕ → ℕ × List ℕ → Option (List ℕ)
+    Part again limit back more = cond (eqb (of_little_endian back.0) 0 || (ltb (length out - history) (of_little_endian back.0) || ltb (limit - length out) (more.0 + 4))) none (Go again (of_little_endian back.0) more)
+    over : (back : ℕ) (more : ℕ × List ℕ) → most - length out < more.0 + 4 → (bad : Bool) → none ≡ Keep length same most (cond bad none (Go old back more))
+    over _ _ _ true = refl
+    over back more large false = keep-out length same most (Go old back more) (least-more length (suc most) (length (copied back (more.0 + 4) out)) (Go old back more)
+      (let one = copied-long back (more.0 + 4) out in omega only (one, large, here)) (grows (some (length out)) (copied back (more.0 + 4) out) more.1))
+    by : (back : ℕ) (more : ℕ × List ℕ) (a b c : Bool) → ltb (most - length out) (more.0 + 4) ≡ c
+      → cond (a || (b || c)) none (Go new back more) ≡ Keep length same most (cond (a || (b || ltb (big - length out) (more.0 + 4))) none (Go old back more))
+    by back more true _ _ _ = refl
+    by back more false true _ _ = refl
+    by back more false false true is = over back more (grind only is) (ltb (big - length out) (more.0 + 4))
+    by back more false false false is =
+      let room : more.0 + 4 ≤ most - length out = grind only is in
+      cuts (some (length out)) (copied back (more.0 + 4) out) more.1 (let one = copied-long back (more.0 + 4) out in omega only (one, room, here))
+        ∙ ap (λ bad. Keep length same most (cond bad none (Go old back more))) (sym (ltb-no (big - length out) (more.0 + 4) (omega only (room, less))))
+
+then-grows : (again : Again) (history limit token : ℕ) (last : Option ℕ) (out literals text : List ℕ) → Grows again → Least length (length out + length literals) (literals_then again history limit token last out literals text)
+then-grows again history limit token last out literals [] _ = least-if length (length out + length literals) (ends_well last (length literals) (length (out ++ literals))) (some (out ++ literals))
+  (least-this length (length out + length literals) (out ++ literals) (let one = length-append out literals in omega only one))
+then-grows again history limit token last out literals (byte ∷ rest) grows = least-more length (length out + length literals) (length (out ++ literals)) (copy_after again history limit token (out ++ literals) (byte ∷ rest))
+  (let one = length-append out literals in omega only one) (copy-grows again history limit token (out ++ literals) (byte ∷ rest) grows)
+
+then-cut : (new old : Again) (history most big token : ℕ) (last : Option ℕ) (out literals text : List ℕ) → Cuts most new old → Grows old → length (out ++ literals) ≤ most → most ≤ big
+  → literals_then new history most token last out literals text ≡ Keep length same most (literals_then old history big token last out literals text)
+then-cut new old history most big token last out literals [] _ _ here _ = by (ends_well last (length literals) (length (out ++ literals)))
+  where
+    by : (fine : Bool) → cond fine (some (out ++ literals)) none ≡ Keep length same most (cond fine (some (out ++ literals)) none)
+    by true = keep-in length same most (out ++ literals) here
+    by false = refl
+then-cut new old history most big token last out literals (byte ∷ rest) cuts grows here less = copy-cut new old history most big token (out ++ literals) (byte ∷ rest) cuts grows here less
+
+literals-grow : (again : Again) (history limit token : ℕ) (last : Option ℕ) (out text : List ℕ) → Grows again → Least length (length out) (literals_after again history limit token last out text)
+literals-grow again history limit token last out text grows = least-each length (length out) (length_in (token / 16) text) Sized (λ size _.
+    least-not length (length out) (ltb (limit - length out) size.0) (on_some (taken size.0 size.1) Go) (least-each length (length out) (taken size.0 size.1) Go (λ it _.
+      least-more length (length out) (length out + length it.0) (Go it) omega (then-grows again history limit token last out it.0 it.1 grows))))
+  where
+    Go : List ℕ × List ℕ → Option (List ℕ)
+    Go it = literals_then again history limit token last out it.0 it.1
+    Sized : ℕ × List ℕ → Option (List ℕ)
+    Sized size = cond (ltb (limit - length out) size.0) none (on_some (taken size.0 size.1) Go)
+
+literals-cut : (new old : Again) (history most big token : ℕ) (last : Option ℕ) (out text : List ℕ) → Cuts most new old → Grows old → length out ≤ most → most ≤ big
+  → literals_after new history most token last out text ≡ Keep length same most (literals_after old history big token last out text)
+literals-cut new old history most big token last out text cuts grows here less = keep-each length same most (length_in (token / 16) text) (Sized new most) (Sized old big) (λ size _. by size (ltb (most - length out) size.0) refl)
+  where
+    Go : Again → (limit : ℕ) → List ℕ × List ℕ → Option (List ℕ)
+    Go again limit it = literals_then again history limit token last out it.0 it.1
+    Sized : Again → (limit : ℕ) → ℕ × List ℕ → Option (List ℕ)
+    Sized again limit size = cond (ltb (limit - length out) size.0) none (on_some (taken size.0 size.1) (Go again limit))
+    over : (size : ℕ × List ℕ) → most - length out < size.0 → (bad : Bool) → none ≡ Keep length same most (cond bad none (on_some (taken size.0 size.1) (Go old big)))
+    over _ _ true = refl
+    over size large false = keep-out length same most (on_some (taken size.0 size.1) (Go old big)) (least-each length (suc most) (taken size.0 size.1) (Go old big) (λ it there.
+      least-more length (suc most) (length out + length it.0) (Go old big it) (let one = taken-long size.0 size.1 it there in omega only (one, large, here)) (then-grows old history big token last out it.0 it.1 grows)))
+    by : (size : ℕ × List ℕ) (bad : Bool) → ltb (most - length out) size.0 ≡ bad → cond bad none (on_some (taken size.0 size.1) (Go new most)) ≡ Keep length same most (Sized old big size)
+    by size true is = over size (grind only is) (ltb (big - length out) size.0)
+    by size false is =
+      let room : size.0 ≤ most - length out = grind only is in
+      keep-each length same most (taken size.0 size.1) (Go new most) (Go old big) (λ it there. then-cut new old history most big token last out it.0 it.1 cuts grows
+          (let one = taken-long size.0 size.1 it there in let two = length-append out it.0 in omega only (one, two, room, here)) less)
+        ∙ ap (λ bad. Keep length same most (cond bad none (on_some (taken size.0 size.1) (Go old big)))) (sym (ltb-no (big - length out) size.0 (omega only (room, less))))
+
+block-grows : (steps history limit : ℕ) → Grows (block_after steps history limit)
+block-grows zero history limit last out text = λ it is. absurd (grind only is)
+block-grows (suc steps) history limit last out [] = λ it is. absurd (grind only is)
+block-grows (suc steps) history limit last out (token ∷ text) = literals-grow (block_after steps history limit) history limit token last out text (block-grows steps history limit)
+
+block-cuts : (steps history most big : ℕ) → most ≤ big → Cuts most (block_after steps history most) (block_after steps history big)
+block-cuts zero history most big less last out text here = refl
+block-cuts (suc steps) history most big less last out [] here = refl
+block-cuts (suc steps) history most big less last out (token ∷ text) here =
+  literals-cut (block_after steps history most) (block_after steps history big) history most big token last out text (block-cuts steps history most big less) (block-grows steps history big) here less
+
+-- A block keeps to its limit, which is what the lemma above says when nothing changes.
+block-most : (history limit : ℕ) (out block it : List ℕ) → length out ≤ limit → block_out history limit out block ≡ some it → length it ≤ limit
+block-most history limit out block it here is = by (leb (length it) limit) refl
+  where
+    kept : some it ≡ Keep length same limit (some it)
+    kept = sym is ∙ block-cuts (length block) history limit limit omega none out block here ∙ ap (Keep length same limit) is
+    by : (fits : Bool) → leb (length it) limit ≡ fits → length it ≤ limit
+    by true fits = grind only fits
+    by false over = absurd (let one : some it ≡ none = kept ∙ ap (λ fits. cond fits (some it) none) over in grind only one)
+
+-- ---- The blocks of a frame
+
+abbrev Chunked : Type 0
+Chunked = Option (List ℕ) × List ℕ
+
+abbrev made : (out : List ℕ) → Chunked → ℕ
+made out it = elim it.0 [ none ↦ length out | some after ↦ length after ]
+
+abbrev After : (text after : List ℕ) → Option Chunked
+After text after = some (some after, text)
+
+abbrev Put : (limit : ℕ) (out block text : List ℕ) → Option Chunked
+Put limit out block text = cond (ltb (limit - length out) (length block)) none (some (some (out ++ block), text))
+
+abbrev Packed : (history max limit : ℕ) (out block text : List ℕ) → Option Chunked
+Packed history max limit out block text = on_some (block_out history (min limit (length out + max)) out block) (After text)
+
+put-cut : (most big : ℕ) (out block text : List ℕ) → length out ≤ most → most ≤ big → Put most out block text ≡ Keep (made out) same most (Put big out block text)
+put-cut most big out block text here less = by (ltb (most - length out) (length block)) refl
+  where
+    long : length (out ++ block) ≡ length out + length block
+    long = length-append out block
+    over : most - length out < length block → (bad : Bool) → none ≡ Keep (made out) same most (cond bad none (some (some (out ++ block), text)))
+    over _ true = refl
+    over large false = keep-out (made out) same most (some (some (out ++ block), text)) (least-this (made out) (suc most) (some (out ++ block), text) (omega only (long, large, here)))
+    by : (bad : Bool) → ltb (most - length out) (length block) ≡ bad → cond bad none (some (some (out ++ block), text)) ≡ Keep (made out) same most (Put big out block text)
+    by true is = over (grind only is) (ltb (big - length out) (length block))
+    by false is =
+      let room : length block ≤ most - length out = grind only is in
+      keep-in (made out) same most (some (out ++ block), text) (omega only (long, room, here))
+        ∙ ap (λ bad. Keep (made out) same most (cond bad none (some (some (out ++ block), text)))) (sym (ltb-no (big - length out) (length block) (omega only (room, less))))
+
+packed-cut : (history max most big : ℕ) (out block text : List ℕ) → length out ≤ most → most ≤ big → Packed history max most out block text ≡ Keep (made out) same most (Packed history max big out block text)
+packed-cut history max most big out block text here less =
+  ap (λ it. on_some it (After text)) (block-cuts (length block) history (min most (length out + max)) (min big (length out + max)) (omega only less) none out block (omega only here))
+    ∙ keep-over length same (made out) same (min most (length out + max)) most (block_out history (min big (length out + max)) out block) (After text) (After text)
+        (λ after _ fits. keep-in (made out) same most (some after, text) (omega only fits))
+        (λ after there large. least-this (made out) (suc most) (some after, text) (let one = block-most history (min big (length out + max)) out block after (omega only (here, less)) there in omega only (one, large)))
+
+chunk-cut : (flags max most big : ℕ) (out text : List ℕ) → length out ≤ most → most ≤ big → chunk_in flags max most out text ≡ Keep (made out) same most (chunk_in flags max big out text)
+chunk-cut flags max most big out text here less = keep-each (made out) same most (word_in text) (Tag most) (Tag big) (λ tag _. by tag (eqb tag.0 0) (ltb max (tag.0 % 2147483648)))
+  where
+    Rest : (limit : ℕ) → ℕ × List ℕ → List ℕ × List ℕ → List ℕ → Option Chunked
+    Rest limit tag block rest = chunk_after flags max limit tag.0 out block.0 rest
+    Body : (limit : ℕ) → ℕ × List ℕ → List ℕ × List ℕ → Option Chunked
+    Body limit tag block = on_some (after_sum (on flags 16) block.0 block.1) (Rest limit tag block)
+    Tag : (limit : ℕ) → ℕ × List ℕ → Option Chunked
+    Tag limit tag = cond (eqb tag.0 0) (some (none, tag.1)) (cond (ltb max (tag.0 % 2147483648)) none (on_some (taken (tag.0 % 2147483648) tag.1) (Body limit tag)))
+    kinds : (block rest : List ℕ) (stored : Bool) → cond stored (Put most out block rest) (Packed (cond (on flags 32) (length out) 0) max most out block rest)
+      ≡ Keep (made out) same most (cond stored (Put big out block rest) (Packed (cond (on flags 32) (length out) 0) max big out block rest))
+    kinds block rest true = put-cut most big out block rest here less
+    kinds block rest false = packed-cut (cond (on flags 32) (length out) 0) max most big out block rest here less
+    by : (tag : ℕ × List ℕ) (ends bad : Bool) → cond ends (some (none, tag.1)) (cond bad none (on_some (taken (tag.0 % 2147483648) tag.1) (Body most tag)))
+      ≡ Keep (made out) same most (cond ends (some (none, tag.1)) (cond bad none (on_some (taken (tag.0 % 2147483648) tag.1) (Body big tag))))
+    by tag true _ = keep-in (made out) same most (none, tag.1) here
+    by tag false true = refl
+    by tag false false = keep-each (made out) same most (taken (tag.0 % 2147483648) tag.1) (Body most tag) (Body big tag) (λ block _.
+      keep-each (made out) same most (after_sum (on flags 16) block.0 block.1) (Rest most tag block) (Rest big tag block) (λ rest _. kinds block.0 rest (leb 2147483648 tag.0)))
+
+chunk-grows : (flags max limit : ℕ) (out text : List ℕ) → Least (made out) (length out) (chunk_in flags max limit out text)
+chunk-grows flags max limit out text = least-each (made out) (length out) (word_in text) Tag (λ tag _. by tag (eqb tag.0 0) (ltb max (tag.0 % 2147483648)))
+  where
+    Rest : ℕ × List ℕ → List ℕ × List ℕ → List ℕ → Option Chunked
+    Rest tag block rest = chunk_after flags max limit tag.0 out block.0 rest
+    Body : ℕ × List ℕ → List ℕ × List ℕ → Option Chunked
+    Body tag block = on_some (after_sum (on flags 16) block.0 block.1) (Rest tag block)
+    Tag : ℕ × List ℕ → Option Chunked
+    Tag tag = cond (eqb tag.0 0) (some (none, tag.1)) (cond (ltb max (tag.0 % 2147483648)) none (on_some (taken (tag.0 % 2147483648) tag.1) (Body tag)))
+    kinds : (block rest : List ℕ) (stored : Bool) → Least (made out) (length out) (cond stored (Put limit out block rest) (Packed (cond (on flags 32) (length out) 0) max limit out block rest))
+    kinds block rest true = least-not (made out) (length out) (ltb (limit - length out) (length block)) (some (some (out ++ block), rest)) (least-this (made out) (length out) (some (out ++ block), rest) (let one = length-append out block in omega only one))
+    kinds block rest false = least-each (made out) (length out) (block_out (cond (on flags 32) (length out) 0) (min limit (length out + max)) out block) (After rest) (λ after there.
+      least-this (made out) (length out) (some after, rest) (block-grows (length block) (cond (on flags 32) (length out) 0) (min limit (length out + max)) none out block after there))
+    by : (tag : ℕ × List ℕ) (ends bad : Bool) → Least (made out) (length out) (cond ends (some (none, tag.1)) (cond bad none (on_some (taken (tag.0 % 2147483648) tag.1) (Body tag))))
+    by tag true _ = least-this (made out) (length out) (none, tag.1) omega
+    by tag false true = λ it is. absurd (grind only is)
+    by tag false false = least-each (made out) (length out) (taken (tag.0 % 2147483648) tag.1) (Body tag) (λ block _. least-each (made out) (length out) (after_sum (on flags 16) block.0 block.1) (Rest tag block) (λ rest _. kinds block.0 rest (leb 2147483648 tag.0)))
+
+abbrev content : List ℕ × List ℕ → ℕ
+content it = length it.0
+
+abbrev On : (steps flags max limit : ℕ) (out : List ℕ) → Chunked → Read
+On steps flags max limit out it = elim it.0 as (λ _. Read) [ none ↦ some (out, it.1) | some after ↦ chunks_after steps flags max limit after it.1 ]
+
+chunks-grow : (steps flags max limit : ℕ) (out text : List ℕ) → Least content (length out) (chunks_after steps flags max limit out text)
+chunks-grow zero flags max limit out text = λ it is. absurd (grind only is)
+chunks-grow (suc steps) flags max limit out text = least-each content (length out) (chunk_in flags max limit out text) (On steps flags max limit out)
+    (λ it there. by it.1 it.0 (chunk-grows flags max limit out text it there) (chunks-grow steps flags max limit))
+  where
+    by : (rest : List ℕ) (after : Option (List ℕ)) → length out ≤ made out (after, rest) → ((out text : List ℕ) → Least content (length out) (chunks_after steps flags max limit out text)) → Least content (length out) (On steps flags max limit out (after, rest))
+    by rest none _ _ = least-this content (length out) (out, rest) omega
+    by rest (some after) more deep = least-more content (length out) (length after) (chunks_after steps flags max limit after rest) more (deep after rest)
+
+chunks-cut : (steps flags max most big : ℕ) (out text : List ℕ) → length out ≤ most → most ≤ big → chunks_after steps flags max most out text ≡ Keep content same most (chunks_after steps flags max big out text)
+chunks-cut zero flags max most big out text here less = refl
+chunks-cut (suc steps) flags max most big out text here less = ap (λ it. on_some it (On steps flags max most out)) (chunk-cut flags max most big out text here less)
+    ∙ keep-on (made out) same content same most (chunk_in flags max big out text) (On steps flags max most out) (On steps flags max big out)
+        (λ it _ fits. by it.1 it.0 fits (λ out text here. chunks-cut steps flags max most big out text here less)) (λ it _. grows it.1 it.0)
+  where
+    by : (rest : List ℕ) (after : Option (List ℕ)) → made out (after, rest) ≤ most → ((out text : List ℕ) → length out ≤ most → chunks_after steps flags max most out text ≡ Keep content same most (chunks_after steps flags max big out text))
+      → On steps flags max most out (after, rest) ≡ Keep content same most (On steps flags max big out (after, rest))
+    by rest none fits _ = keep-in content same most (out, rest) fits
+    by rest (some after) fits deep = deep after rest fits
+    grows : (rest : List ℕ) (after : Option (List ℕ)) → Least content (made out (after, rest)) (On steps flags max big out (after, rest))
+    grows rest none = least-this content (length out) (out, rest) omega
+    grows rest (some after) = chunks-grow steps flags max big after rest
+
+-- ---- The header
+
+get-front : (n : ℕ) (text : List ℕ) (x : ℕ) (rest : List ℕ) → drop n text ≡ x ∷ rest → (get_or text n 0 ≡ x) × (length text ≡ n + suc (length rest))
+get-front n text x rest is = (first n text is, let one = ap length is in let two = drop-long n text in omega only (one, two))
+  where
+    first : (n : ℕ) (text : List ℕ) → drop n text ≡ x ∷ rest → get_or text n 0 ≡ x
+    first zero [] is = absurd (grind only is)
+    first zero (y ∷ text) is = grind only is
+    first (suc n) [] is = absurd (grind only is)
+    first (suc n) (_ ∷ text) is = first n text is
+    drop-long : (n : ℕ) (text : List ℕ) → length (drop n text) ≡ length text - n
+    drop-long zero text = omega
+    drop-long (suc n) [] = omega
+    drop-long (suc n) (_ ∷ text) = let one = drop-long n text in omega only one
+
+word-rest : (text : List ℕ) (it : ℕ × List ℕ) → word_in text ≡ some it → drop 4 text ≡ it.1
+word-rest text it is =
+  let (part, there, same) = held (taken 4 text) (λ it. some (of_little_endian it.0, it.1)) it is in
+  let one : part.1 ≡ it.1 = grind only same in by part (leb 4 (length text)) there ∙ one
+  where
+    by : (part : List ℕ × List ℕ) (fits : Bool) → cond fits (some (take 4 text, drop 4 text)) none ≡ some part → drop 4 text ≡ part.1
+    by part true is = grind only is
+    by part false is = absurd (grind only is)
+
+abbrev Headed : Type 0
+Headed = (ℕ × ℕ) × List ℕ
+
+-- Without a size, the header doesn't look at what is expected.
+undeclared : (text : List ℕ) (flags : ℕ) (rest : List ℕ) → declared text ≡ none → drop 4 text ≡ flags ∷ rest → on flags 8 ≡ true → length (flags ∷ rest) < 10
+unfolding declared
+undeclared text flags rest is front sized = let (one, long) = get-front 4 text flags rest front in by (ltb (length text) 14) refl (ap (λ flags. on flags 8) one ∙ sized) long is
+  where
+    by : (short : Bool) → ltb (length text) 14 ≡ short → on (get_or text 4 0) 8 ≡ true → length text ≡ 4 + suc (length rest)
+      → cond (short || not (on (get_or text 4 0) 8)) none (some (of_little_endian (take 8 (drop 6 text)))) ≡ none → length (flags ∷ rest) < 10
+    by true short _ long _ = let one : length text < 14 = grind only short in omega only (one, long)
+    by false _ sized _ is = absurd (let one = sym (ap (λ on. cond (not on) none (some (of_little_endian (take 8 (drop 6 text))))) sized) ∙ is in grind only one)
+
+header-same : (most big : ℕ) (text : List ℕ) → declared text ≡ none → header_in most text ≡ header_in big text
+header-same most big text is = by (word_in text) (word-rest text)
+  where
+    Sum : (sized : Bool) (expected flags : ℕ) (fields text : List ℕ) → Option Headed
+    Sum sized expected flags fields text = elim text as (λ _. Option Headed) [
+        [] ↦ none
+      | sum ∷ rest ↦ cond (sized && not (same_bytes (drop 2 fields) (little_endian 8 expected)) || not (eqb sum (xxh32 fields / 256 % 256))) none
+          (on_some (max_of (get_or fields 1 0)) (λ max. some ((flags, max), rest)))
+      ]
+    Fields : (sized : Bool) (expected flags : ℕ) (rest : List ℕ) → Option Headed
+    Fields sized expected flags rest = on_some (taken (cond sized 10 2) (flags ∷ rest)) (λ fields. Sum sized expected flags fields.0 fields.1)
+    Tail : (expected magic : ℕ) (text : List ℕ) → Option Headed
+    Tail expected magic text = elim text as (λ _. Option Headed) [
+        [] ↦ none
+      | flags ∷ rest ↦ cond (eqb magic 407708164 && (eqb (flags / 64) 1 && eqb (flags % 4) 0)) (Fields (on flags 8) expected flags rest) none
+      ]
+    fields : (flags : ℕ) (rest : List ℕ) (sized : Bool) → (sized ≡ true → length (flags ∷ rest) < 10) → Fields sized most flags rest ≡ Fields sized big flags rest
+    fields flags rest true short = none-taken (short refl)
+      where
+        none-taken : length (flags ∷ rest) < 10 → Fields true most flags rest ≡ Fields true big flags rest
+        none-taken short = let no-fit = leb-no 10 (length (flags ∷ rest)) short in
+          ap (λ fits. on_some {A = List ℕ × List ℕ} (cond fits (some (take 10 (flags ∷ rest), drop 10 (flags ∷ rest))) none) (λ fields. Sum true most flags fields.0 fields.1)) no-fit
+            ∙ sym (ap (λ fits. on_some {A = List ℕ × List ℕ} (cond fits (some (take 10 (flags ∷ rest), drop 10 (flags ∷ rest))) none) (λ fields. Sum true big flags fields.0 fields.1)) no-fit)
+    fields flags rest false _ = refl
+    tail : (magic : ℕ) (after : List ℕ) → drop 4 text ≡ after → Tail most magic after ≡ Tail big magic after
+    tail magic [] _ = refl
+    tail magic (flags ∷ rest) front = ap (λ it. cond (eqb magic 407708164 && (eqb (flags / 64) 1 && eqb (flags % 4) 0)) it none) (fields flags rest (on flags 8) (undeclared text flags rest is front))
+    by : (it : Option (ℕ × List ℕ)) → ((word : ℕ × List ℕ) → it ≡ some word → drop 4 text ≡ word.1) → on_some it (λ magic. Tail most magic.0 magic.1) ≡ on_some it (λ magic. Tail big magic.0 magic.1)
+    by none _ = refl
+    by (some word) rest = tail word.0 word.1 (rest word refl)
+
+-- ---- Whole frames
+
+abbrev Ended : (flags : ℕ) → List ℕ × List ℕ → Read
+Ended flags last = on_some (after_sum (on flags 4) last.0 last.1) (λ rest. some (last.0, rest))
+
+ended-cut : (flags most : ℕ) (last : List ℕ × List ℕ) → content last ≤ most → Ended flags last ≡ Keep content same most (Ended flags last)
+ended-cut flags most last fits = keep-each content same most (after_sum (on flags 4) last.0 last.1) (λ rest. some (last.0, rest)) (λ rest. some (last.0, rest)) (λ rest _. keep-in content same most (last.0, rest) fits)
+
+ended-long : (flags : ℕ) (last : List ℕ × List ℕ) → Least content (content last) (Ended flags last)
+ended-long flags last = least-each content (content last) (after_sum (on flags 4) last.0 last.1) (λ rest. some (last.0, rest)) (λ rest _. least-this content (content last) (last.0, rest) omega)
+
+abbrev Opened : (limit : ℕ) → Headed → Read
+Opened limit head = on_some (chunks_after (length head.1) head.0.0 head.0.1 limit [] head.1) (Ended head.0.0)
+
+free-cut : (most big : ℕ) (text : List ℕ) → declared text ≡ none → most ≤ big → frame_prefix true most text ≡ Keep content same most (frame_prefix true big text)
+free-cut most big text is less = ap (λ it. on_some it (Opened most)) (header-same most big text is)
+  ∙ keep-each content same most (header_in big text) (Opened most) (Opened big) (λ head _.
+      ap (λ it. on_some it (Ended head.0.0)) (chunks-cut (length head.1) head.0.0 head.0.1 most big [] head.1 omega less)
+        ∙ keep-on content same content same most (chunks_after (length head.1) head.0.0 head.0.1 big [] head.1) (Ended head.0.0) (Ended head.0.0) (λ last _ fits. ended-cut head.0.0 most last fits) (λ last _. ended-long head.0.0 last))
+
+-- With a size there is that much content.
+sized-long : (size : ℕ) (text : List ℕ) (it : List ℕ × List ℕ) → frame_prefix false size text ≡ some it → length it.0 ≡ size
+sized-long size text it is =
+  let (head, _, is) = held (header_in size text) (λ head. on_some (chunks_after (length head.1) head.0.0 head.0.1 size [] head.1) (End head)) it is in
+  let (last, _, is) = held (chunks_after (length head.1) head.0.0 head.0.1 size [] head.1) (End head) it is in by head last (eqb (length last.0) size) refl is
+  where
+    End : Headed → List ℕ × List ℕ → Read
+    End head last = cond (eqb (length last.0) size) (Ended head.0.0 last) none
+    by : (head : Headed) (last : List ℕ × List ℕ) (whole : Bool) → eqb (length last.0) size ≡ whole → cond whole (Ended head.0.0 last) none ≡ some it → length it.0 ≡ size
+    by head last true whole is =
+      let (rest, _, same) = held (after_sum (on head.0.0 4) last.0 last.1) (λ rest. some (last.0, rest)) it is in
+      let one : last.0 ≡ it.0 = grind only same in let two : length last.0 ≡ size = grind only whole in sym (ap length one) ∙ two
+    by head last false _ is = absurd (grind only is)
+
+prefix-cut : (most big : ℕ) (text : List ℕ) → most ≤ big → prefix_within most text ≡ Keep content same most (prefix_within big text)
+prefix-cut most big text less = by (declared text) refl
+  where
+    Kind : (limit : ℕ) → Option ℕ → Read
+    Kind limit it = elim it as (λ _. Read) [ some size ↦ cond (ltb limit size) none (frame_prefix false size text) | none ↦ frame_prefix true limit text ]
+    sized : (size : ℕ) (a b : Bool) → ltb most size ≡ a → ltb big size ≡ b → cond a none (frame_prefix false size text) ≡ Keep content same most (cond b none (frame_prefix false size text))
+    sized size true true _ _ = refl
+    sized size true false far _ = keep-out content same most (frame_prefix false size text) (λ it is. let one = sized-long size text it is in let two : most < size = grind only far in omega only (one, two))
+    sized size false true near far = absurd (let one : size ≤ most = grind only near in let two : big < size = grind only far in omega only (one, two, less))
+    sized size false false near _ = keep-same (frame_prefix false size text) (λ it is. let one = sized-long size text it is in let two : size ≤ most = grind only near in omega only (one, two))
+      where
+        keep-same : (it : Read) → ((last : List ℕ × List ℕ) → it ≡ some last → content last ≤ most) → it ≡ Keep content same most it
+        keep-same none _ = refl
+        keep-same (some last) fits = keep-in content same most last (fits last refl)
+    by : (it : Option ℕ) → declared text ≡ it → Kind most it ≡ Keep content same most (Kind big it)
+    by none is = free-cut most big text is less
+    by (some size) _ = sized size (ltb most size) (ltb big size) refl refl
+
+pub step-cut : (most big : ℕ) (text : List ℕ) → most ≤ big → lz4_step text most ≡ Keep content same most (lz4_step text big)
+step-cut most big text less = keep-each content same most (word_in text) (Kind most) (Kind big) (λ magic _. by magic (eqb (magic.0 / 16) 25481893))
+  where
+    Skip : ℕ × List ℕ → Read
+    Skip magic = on_some (word_in magic.1) (λ n. skipped n.0 n.1)
+    Kind : (limit : ℕ) → ℕ × List ℕ → Read
+    Kind limit magic = cond (eqb (magic.0 / 16) 25481893) (Skip magic) (prefix_within limit text)
+    by : (magic : ℕ × List ℕ) (skip : Bool) → cond skip (Skip magic) (prefix_within most text) ≡ Keep content same most (cond skip (Skip magic) (prefix_within big text))
+    by magic false = prefix-cut most big text less
+    by magic true = keep-each content same most (word_in magic.1) (λ n. skipped n.0 n.1) (λ n. skipped n.0 n.1) (λ n _.
+      keep-each content same most (taken n.0 n.1) (λ it. some ([], it.1)) (λ it. some ([], it.1)) (λ it _. keep-in content same most ([], it.1) omega))
