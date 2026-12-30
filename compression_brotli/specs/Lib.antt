@@ -6,6 +6,7 @@ pub mod PrefixCodes
 pub mod ContextMap
 pub mod Command
 pub mod Compressed
+pub mod Text
 
 -- A stream uses a four-bit window code (1011), a zero ISLAST bit, two
 -- zero MNIBBLES bits, sixteen bits of MLEN-1 and a set ISUNCOMPRESSED bit.

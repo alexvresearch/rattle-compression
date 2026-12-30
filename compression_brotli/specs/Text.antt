@@ -1,0 +1,91 @@
+mod Text where
+
+use Rattle.compression_brotli.specs.Command as cmd
+from Rattle.compression_brotli.types use text-Bits
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+unfoldable pub ascii : Bool → List ℕ → Bool
+ascii ok [] = ok
+ascii ok (x ∷ rest) = ascii (ok && ltb x 128) rest
+
+abbrev pub choice : ℕ → ℕ × ℕ × ℕ
+choice n = cond (ltb n 194) (0, n - 130, 6)
+  (cond (ltb n 322) (1, n - 194, 7)
+  (cond (ltb n 578) (2, n - 322, 8)
+  (cond (ltb n 1090) (3, n - 578, 9)
+  (cond (ltb n 2114) (4, n - 1090, 10)
+  (cond (ltb n 6210) (5, n - 2114, 12)
+  (cond (ltb n 22594) (6, n - 6210, 14) (7, n - 22594, 24)))))))
+
+-- Decode the selected single command with the reader's actual row table.
+abbrev pub Insertion : ℕ → ℕ × ℕ × ℕ → Type 0
+Insertion n fields =
+  let classes = cmd.classes (448 + 8 * fields.0) in
+  let insert = cmd.insertion classes.0 in
+  (classes.1 ≡ 0) × (insert.0 + fields.1 ≡ n) ×
+  (insert.1 ≡ fields.2) × (fields.1 < 2 ^ insert.1)
+
+abbrev pub start : ℕ → ℕ → ℕ → ℕ → text-Bits
+start n row extra width =
+  let head = [ 27, (n - 1) % 256, (n - 1) / 256, 0, 64, 0, 184, 147, 54,
+               1 + 128 * (row % 2), 92 + row / 2, 0 ] in
+  let low = head ++ [ extra % 256 ] in
+  let high = low ++ [ extra / 256 ] in
+  cond (ltb width 8) (record { out = head; word = extra; used = width; })
+    (cond (ltb width 16) (record { out = low; word = extra / 256; used = width - 8; })
+      (cond (ltb width 24) (record { out = high; word = 0; used = width - 16; })
+        (record { out = high ++ [ 0 ]; word = 0; used = 0; })))
+
+abbrev pub reverse : ℕ → ℕ
+reverse x = 64 * (x % 2) + 32 * (x / 2 % 2) + 16 * (x / 4 % 2)
+  + 8 * (x / 8 % 2) + 4 * (x / 16 % 2) + 2 * (x / 32 % 2) + x / 64 % 2
+
+abbrev pub shifted : ℕ → ℕ → ℕ
+shifted code used = cond (eqb used 0) code
+  (cond (eqb used 1) (2 * code)
+  (cond (eqb used 2) (4 * code)
+  (cond (eqb used 3) (8 * code)
+  (cond (eqb used 4) (16 * code)
+  (cond (eqb used 5) (32 * code)
+  (cond (eqb used 6) (64 * code) (128 * code)))))))
+
+abbrev pub literal : text-Bits → ℕ → text-Bits
+literal state x =
+  let code = reverse x in
+  let all = state.word % 256 + shifted code state.used in
+  cond (eqb state.used 0) (record { out = state.out; word = code; used = 7; })
+    (record { out = state.out ++ [ all % 256 ]; word = all / 256; used = state.used - 1; })
+
+unfoldable pub literals : List ℕ → text-Bits → text-Bits
+literals [] state = state
+literals (x ∷ rest) state = literals rest (literal state x)
+
+abbrev pub finish : text-Bits → List ℕ
+finish state = cond (ltb 0 state.used) (state.out ++ [ state.word % 256 ]) state.out
+
+abbrev pub packed : List ℕ → ℕ → Option (List ℕ)
+packed input limit =
+  let n = length input in let fields = choice n in
+  let width = fields.2 in
+  let head = start n fields.0 fields.1 width in
+  cond (ltb limit ((96 + width + 7 * n + 7) / 8)) none
+    (some (finish (literals input head)))
+
+abbrev pub stored : List ℕ → ℕ → Option (List ℕ)
+stored input limit =
+  let n = length input in let m = n - 1 in
+  let head = [ 11 + m % 2 * 128, m / 2 % 256, 128 + m / 512 ] in
+  cond (eqb limit 0) none (cond (eqb n 0) (some [ 59 ])
+    (cond (ltb limit (n + 4)) none (some ((head ++ input) ++ [ 3 ]))))
+
+abbrev pub encoded : List ℕ → ℕ → Option (List ℕ)
+encoded input limit =
+  let n = length input in
+  cond (ltb 65536 n) none
+    (cond (leb 130 n && ascii true input) (packed input limit) (stored input limit))

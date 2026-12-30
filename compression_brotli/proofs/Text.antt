@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Text {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_brotli.crate.needs {𝓁} as needs
+from Rattle.compression_brotli.specs.Text use ascii, literals
+from Rattle.core.specs.Lemmas.Auto use auto
+
+pub text-ascii-loop-byte-preserved : needs.text-ascii-loop-byte-preserved-goal
+unfolding ascii
+text-ascii-loop-byte-preserved known = grind auto
+
+pub text-ascii-returns : needs.text-ascii-returns-goal
+unfolding ascii
+text-ascii-returns known = grind auto
+
+pub text-literals-loop-byte-preserved : needs.text-literals-loop-byte-preserved-goal
+unfolding literals
+text-literals-loop-byte-preserved known = grind auto
+
+pub text-literals-returns-clause-exact : needs.text-literals-returns-clause-exact-goal
+unfolding literals
+text-literals-returns-clause-exact known = grind auto

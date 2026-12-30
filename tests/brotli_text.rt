@@ -1,0 +1,36 @@
+//! Concatenate CSS fragments and serve a single complete .br asset.
+use compression::brotli::{compressed, decode_within};
+use compression::brotli::text::encode_within;
+
+fn main() {
+    assert_eq!(encode_within(&[], 0), None);
+    assert_eq!(encode_within(&[], 1), Some(vec![59]));
+    assert_eq!(encode_within(b"abc", 6), None);
+    assert_eq!(encode_within(b"abc", 7), Some(vec![11, 1, 128, 97, 98, 99, 3]));
+
+    let mut css = Vec::new();
+    for _ in 0..6 {
+        css.extend_from_slice(b"body { background: white; color: #235; }\n");
+        css.extend_from_slice(b"");
+        css.extend_from_slice(b"a:hover { color: red; }\n");
+    }
+    let packet = encode_within(&css, css.len() - 1).unwrap();
+    assert!(packet.len() < css.len());
+    assert_eq!(packet[0], 27);
+    assert_eq!(encode_within(&css, packet.len() - 1), None);
+    assert_eq!(encode_within(&css, packet.len()).unwrap(), packet);
+    assert_eq!(compressed::decode(&packet, css.len()), Some(css));
+
+    let mut data = Vec::new();
+    for i in 0..65536usize { data.push((i % 128) as u8); }
+    for n in [130usize, 193, 194, 321, 322, 578, 1090, 2114, 6210, 22594, 65536] {
+        let wire = encode_within(&data[..n], n - 1).unwrap();
+        assert_eq!(compressed::decode(&wire, n), Some(data[..n].to_vec()));
+    }
+    data.push(128);
+    assert_eq!(encode_within(&data, usize::MAX), None);
+    assert_eq!(encode_within(&data[1..], 65539), None);
+    let raw = encode_within(&data[1..], 65540).unwrap();
+    assert_eq!(decode_within(&raw, 65536), Some(data[1..].to_vec()));
+    println!("ok Brotli ASCII text, stored fallback and exact wire budgets");
+}

@@ -13,6 +13,7 @@ pub mod prefix;
 pub mod context_map;
 pub mod command;
 pub mod compressed;
+pub mod text;
 
 ghost { from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌ };
 ghost { from native.List use length };

@@ -1,0 +1,168 @@
+//! One bounded Brotli asset. RFC 7932 sections 3.5, 5 and 9.
+//! A complete depth-seven literal tree covers every ASCII byte.
+
+use crate::add;
+ghost { use Rattle.compression_brotli.specs.Text as txtspec };
+ghost { from Prim.Native.Nat use ◌<◌, ◌≤◌, ◌+◌, ◌*◌, ◌/◌ };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from native.List use length };
+ghost { from std.Bool use true };
+ghost { from std.Path use ◌≡◌ };
+
+fn ascii(input: &[u8]) -> bool
+    ensures { result ≡ txtspec.ascii true input.now }
+{
+    let mut ok = true;
+    for byte in input {
+        ok = ok && *byte < 128;
+    }
+    ok
+}
+
+// Row offset from insert class 16, additional value, additional bit count.
+// A terminal insertion has no copy or distance payload.
+fn choice(n: usize) -> (usize, usize, usize)
+    requires range { (130 ≤ n) × (n ≤ 65536) }
+    ensures exact { result ≡ txtspec.choice n }
+    ensures bound { (result.0 < 8) × (result.1 < 65536) × (result.2 ≤ 24) }
+    ensures insertion { txtspec.Insertion n result }
+{
+    if n < 194 { return (0, n - 130, 6); }
+    if n < 322 { return (1, n - 194, 7); }
+    if n < 578 { return (2, n - 322, 8); }
+    if n < 1090 { return (3, n - 578, 9); }
+    if n < 2114 { return (4, n - 1090, 10); }
+    if n < 6210 { return (5, n - 2114, 12); }
+    if n < 22594 { return (6, n - 6210, 14); }
+    (7, n - 22594, 24)
+}
+
+#[derive(Drop)]
+struct Bits {
+    out: Vec<u8>,
+    word: usize,
+    used: usize,
+}
+
+// WBITS 22, ISLAST, one block type per category, no context maps.
+// The complex tree skips two meta lengths. Symbols 7 and 16 have
+// width one. Write one 7 and repeat it 127 times. Command 448 + 8*row
+// and distance 0 each have a singleton tree. Extra bits start at bit 96.
+fn start(n: usize, row: usize, extra: usize, width: usize) -> Bits
+    requires range { (130 ≤ n) × (n ≤ 65536) × (row < 8) × (extra < 65536) × (width ≤ 24) }
+    ensures exact { result ≡ txtspec.start n row extra width }
+    ensures count { (result.used < 8) × (8 * length result.out + result.used ≡ 96 + width) }
+{
+    let mut out = vec![27, ((n - 1) % 256) as u8, ((n - 1) / 256) as u8,
+        0, 64, 0, 184, 147, 54, (1 + 128 * (row % 2)) as u8, (92 + row / 2) as u8, 0];
+    if width < 8 { return Bits { out, word: extra, used: width }; }
+    out.push((extra % 256) as u8);
+    if width < 16 { return Bits { out, word: extra / 256, used: width - 8 }; }
+    out.push((extra / 256) as u8);
+    if width < 24 { return Bits { out, word: 0, used: width - 16 }; }
+    out.push(0);
+    Bits { out, word: 0, used: 0 }
+}
+
+// Canonical codes run most significant bit first inside a low-bit-first byte.
+fn reverse(byte: u8) -> usize
+    ensures exact { result ≡ txtspec.reverse byte }
+    ensures small { result < 128 }
+{
+    let x = byte as usize;
+    64 * (x % 2) + 32 * (x / 2 % 2) + 16 * (x / 4 % 2)
+        + 8 * (x / 8 % 2) + 4 * (x / 16 % 2) + 2 * (x / 32 % 2) + x / 64 % 2
+}
+
+fn shifted(code: usize, used: usize) -> usize
+    requires range { (code < 128) × (used < 8) }
+    ensures exact { result ≡ txtspec.shifted code used }
+    ensures small { result < 16384 }
+{
+    if used == 0 { return code; }
+    if used == 1 { return 2 * code; }
+    if used == 2 { return 4 * code; }
+    if used == 3 { return 8 * code; }
+    if used == 4 { return 16 * code; }
+    if used == 5 { return 32 * code; }
+    if used == 6 { return 64 * code; }
+    128 * code
+}
+
+fn literal(prior: Bits, byte: u8) -> Bits
+    requires partial_byte { prior.used < 8 }
+    ensures exact { result ≡ txtspec.literal prior byte }
+    ensures literal_bits { (result.used < 8) × (8 * length result.out + result.used ≡ 8 * length prior.out + prior.used + 7) }
+{
+    let Bits { out, word, used } = prior;
+    let code = reverse(byte);
+    if used == 0 { return Bits { out, word: code, used: 7 }; }
+    let all = word % 256 + shifted(code, used);
+    let mut bytes = out;
+    bytes.push((all % 256) as u8);
+    Bits { out: bytes, word: all / 256, used: used - 1 }
+}
+
+fn literals(input: &[u8], initial: Bits) -> Bits
+    requires partial_byte { initial.used < 8 }
+    ensures exact { result ≡ txtspec.literals input.now initial }
+    ensures count { (result.used < 8) × (8 * length result.out + result.used ≡ 8 * length initial.out + initial.used + 7 * length input.now) }
+{
+    let mut state = initial;
+    for byte in input {
+        state = literal(state, *byte);
+    }
+    state
+}
+
+fn finish(state: Bits) -> Vec<u8>
+    requires partial_byte { state.used < 8 }
+    ensures exact { result ≡ txtspec.finish state }
+    ensures count { length result ≡ (8 * length state.out + state.used + 7) / 8 }
+{
+    let Bits { out, word, used } = state;
+    let mut bytes = out;
+    if used > 0 { bytes.push((word % 256) as u8); }
+    bytes
+}
+
+fn packed(input: &[u8], limit: usize) -> Option<Vec<u8>>
+    requires range { (130 ≤ length input.now) × (length input.now ≤ 65536) }
+    ensures exact { result ≡ txtspec.packed input.now limit }
+    ensures bound { (wire : _) → result ≡ Some wire → (length wire ≤ limit) × (length wire < length input.now) }
+{
+    let n = input.len();
+    let (row, extra, width) = choice(n);
+    if (96 + width + 7 * n + 7) / 8 > limit { return None; }
+    let head = start(n, row, extra, width);
+    Some(finish(literals(input, head)))
+}
+
+fn stored(input: &[u8], limit: usize) -> Option<Vec<u8>>
+    requires range { length input.now ≤ 65536 }
+    ensures exact { result ≡ txtspec.stored input.now limit }
+    ensures bound { (wire : _) → result ≡ Some wire → length wire ≤ limit }
+{
+    let n = input.len();
+    if limit == 0 { return None; }
+    if n == 0 { return Some(vec![59]); }
+    if n + 4 > limit { return None; }
+    let mut out = Vec::new();
+    add(true, input, &mut out);
+    out.push(3);
+    Some(out)
+}
+
+/// Encode up to 65536 bytes. Return None for a larger asset or if the
+/// selected stream would exceed limit bytes. Check the size before writing.
+/// ASCII of at least 130 bytes takes 12 + ceil((insert bits + 7*n)/8)
+/// bytes, strictly less than n. Short or non-ASCII assets use n+4 bytes
+/// in stored form. Empty input takes one byte.
+pub fn encode_within(input: &[u8], limit: usize) -> Option<Vec<u8>>
+    ensures exact { result ≡ txtspec.encoded input.now limit }
+    ensures bound { (wire : _) → result ≡ Some wire → length wire ≤ limit }
+{
+    if input.len() > 65536 { return None; }
+    if input.len() >= 130 && ascii(input) { return packed(input, limit); }
+    stored(input, limit)
+}

@@ -2,13 +2,15 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.compression_brotli.crate.given {𝓁} as goal
 use Rattle.compression_brotli.specs as specs
+use Rattle.compression_brotli.specs.Text as txtspec
 use Rattle.compression_brotli.specs.PrefixCodes as pc
 use Rattle.compression_brotli.specs.ContextMap as cm
 use Rattle.compression_brotli.specs.Compressed as block
 from Rattle.compression_brotli.specs.Distance use copied
 from Rattle.compression_brotli.specs.Dictionary use emit
-from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌, ◌<◌, ◌*◌
 from native.List use length
+from std.Bool use true
 from std.List use List, ◌++◌
 from std.Path use ◌≡◌
 
@@ -115,4 +117,17 @@ compressed-body = record {
   loop-left-measure = λ now. now.left;
   loop-left = λ now. block.commands_from now.input.now now.words.now now.end now.trees.now now.expected now.left now.state
     ≡ block.body now.input.now now.words.now now.start now.end now.trees.now now.expected;
+}
+
+abbrev pub text-ascii : goal.text-ascii-given {0}
+text-ascii = record {
+  loop-byte = λ now. txtspec.ascii now.ok now.byte-iterator ≡ txtspec.ascii true now.input.now;
+}
+
+abbrev pub text-literals : goal.text-literals-given {0}
+text-literals = record {
+  loop-byte = λ now. (now.state.used < 8)
+    × (txtspec.literals now.byte-iterator now.state ≡ txtspec.literals now.input.now now.args.initial)
+    × (8 * length now.state.out + now.state.used + 7 * length now.byte-iterator
+        ≡ 8 * length now.args.initial.out + now.args.initial.used + 7 * length now.input.now);
 }
