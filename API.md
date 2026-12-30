@@ -10,6 +10,7 @@ except where noted below.
 
 | Module | Write | Read |
 | --- | --- | --- |
+| `brotli` (unreleased on main) | `encode(input)`, `Writer` | `decode_within(input, limit)` for stored streams |
 | `gzip` | `encode(input)`, `encode_at(input, level)` | `decode(input, size)`, `decode_within(input, limit)` |
 | `zlib`, `raw` | The same, and `encode_with(dictionary, input, level)` | The same, and `decode_with(dictionary, input, limit)` |
 | `zstd` | `encode(input)`, `encode_at(input, level)` | `decode(input, size)`, `decode_within(input, limit)` |
@@ -35,6 +36,31 @@ except where noted below.
   [`zstd::Dictionary`](#zstandard-dictionaries-unreleased-on-main) or [`lz4::decode_frame_with`](#lz4-frames-with-a-dictionary-unreleased-on-main).
 - `zstd` caps explicit window descriptors at 512 MiB. For single-segment frames the window is the content size, bounded by the output limit in the aggregate readers.
 - DEFLATE copies reach the last 32 KiB of a preset dictionary. Supply the whole dictionary to zlib so its Adler-32 identifier can be checked.
+
+## Stored Brotli streams (unreleased on main)
+
+Use `compression::brotli` to send an asset in Brotli format when the
+recipient expects a `.br` stream and the sender can store the bytes
+unchanged. This adds framing overhead. For an asset of n bytes,
+`encode(input)` returns n + 3 × ceil(n / 65536) + 1 bytes.
+
+For a stream produced in pieces, start with `Writer::new()`. Append each
+`writer.push(input)` result to the wire in call order. Each nonempty push
+starts a new meta-block, splitting at 65,536 bytes. Empty pushes emit
+nothing. Append `writer.finish()` once, including for an empty asset.
+It consumes the writer and returns a single byte, 0x3b for an empty
+stream and 0x03 otherwise. The writer retains no payload between calls.
+The [stylesheet example](examples/brotli.rt) shows the whole sequence.
+
+`decode_within(input, limit)` takes one complete stream and returns
+`Some(bytes)` only if the output fits. It checks the budget before each
+literal is appended. The supported [RFC 7932 §§9.1–9.2](https://www.rfc-editor.org/rfc/rfc7932.html#section-9.1)
+subset uses WBITS 22, four length nibbles, nonfinal uncompressed
+meta-blocks, zero fill bits and a final empty meta-block. Other windows,
+wider lengths, metadata and compressed blocks return `None`, as do
+truncation, nonzero padding, trailing bytes and an exceeded limit. Even
+at quality zero, a general Brotli encoder can emit unsupported streams.
+There is no checksum to detect a changed literal.
 
 ## Reading in pieces (unreleased on main)
 

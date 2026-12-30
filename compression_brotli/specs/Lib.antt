@@ -1,0 +1,59 @@
+-- A stream uses a four-bit window code (1011), a zero ISLAST bit, two
+-- zero MNIBBLES bits, sixteen bits of MLEN-1 and a set ISUNCOMPRESSED bit.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌
+from Rattle.compression_brotli.types use Phase
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, true, false, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub size : Bool → ℕ → ℕ → ℕ → Option ℕ
+size true a b c = cond (eqb (a % 128) 11 && ltb 127 c)
+  (some (1 + a / 128 + 2 * b + 512 * (c - 128))) none
+size false a b c = cond (eqb (a % 8) 0 && ltb 7 c && ltb c 16)
+  (some (1 + a / 8 + 32 * b + 8192 * (c - 8))) none
+
+abbrev pub step : Phase → ℕ → List ℕ → ℕ → Option (Phase × List ℕ)
+step (Phase.Start first) x out _ =
+  some (cond (eqb x (cond first 59 3)) Phase.End (Phase.Middle first x), out)
+step (Phase.Middle first a) b out _ = some (Phase.High first a b, out)
+step (Phase.High first a b) c out _ = elim (size first a b c) [
+    none ↦ none
+  | some n ↦ some (Phase.Body n, out)
+  ]
+step (Phase.Body left) x out limit =
+  cond (eqb (length out) limit) none
+    (some (cond (ltb 1 left) (Phase.Body (left - 1)) (Phase.Start false), out ++ (x ∷ [])))
+step Phase.End _ _ _ = none
+
+abbrev pub complete : Phase → List ℕ → Option (List ℕ)
+complete Phase.End out = some out
+complete _ _ = none
+
+unfoldable pub read : Phase → List ℕ → List ℕ → ℕ → Option (List ℕ)
+read state [] out limit = complete state out
+read state (x ∷ rest) out limit = elim (step state x out limit) [
+    none ↦ none
+  | some next ↦ read next.0 rest next.1 limit
+  ]
+
+abbrev pub decoded : List ℕ → ℕ → Option (List ℕ)
+decoded input limit = read (Phase.Start true) input [] limit
+
+abbrev pub header : Bool → ℕ → List ℕ
+header true n = (11 + n % 2 * 128) ∷ ((n / 2 % 256) ∷ ((128 + n / 512) ∷ []))
+header false n = (n % 32 * 8) ∷ ((n / 32 % 256) ∷ ((8 + n / 8192) ∷ []))
+
+abbrev pub ending : Bool → List ℕ
+ending first = (cond first 59 3) ∷ []
+
+-- Any suffix can follow a push. The reader sees all the input in order
+-- and resumes precisely at the next header, with the same total limit.
+abbrev pub Prefix : Bool → Bool → List ℕ → List ℕ → Type 0
+Prefix first next input bytes =
+  (length bytes ≤ 4 * length input) ×
+  ((out tail : List ℕ) (limit : ℕ) → length out + length input ≤ limit →
+    read (Phase.Start first) (bytes ++ tail) out limit
+      ≡ read (Phase.Start next) tail (out ++ input) limit)

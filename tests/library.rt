@@ -1,4 +1,4 @@
-use compression::{gzip, lz4, snappy, zstd};
+use compression::{brotli, gzip, lz4, snappy, zstd};
 
 fn main() {
     let text = b"north,12\nsouth,97\n".repeat(50);
@@ -6,5 +6,6 @@ fn main() {
     assert_eq!(snappy::decode(&snappy::encode(&text), text.len()), Some(text.clone()));
     assert_eq!(lz4::decode_frame(&lz4::encode_frame(&text), text.len()), Some(text.clone()));
     assert_eq!(zstd::decode(&zstd::encode(&text), text.len()), Some(text.clone()));
-    println!("ok every format through the one library crate");
+    assert_eq!(brotli::decode_within(&brotli::encode(&text), text.len()), Some(text.clone()));
+    println!("ok gzip, Snappy, LZ4, Zstandard and stored Brotli through one crate");
 }

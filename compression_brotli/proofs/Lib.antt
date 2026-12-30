@@ -1,0 +1,130 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.compression_brotli.crate.needs {𝓁} as needs
+from Rattle.compression_brotli.specs use Prefix, decoded, ending, header, read, size, step
+from Rattle.compression_brotli.types use Phase
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from native.List use length, length-append, length-take, length-drop, take-append-drop
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub ruleset default_tactic = (auto, with_exact_clones, length-append, length-take, length-drop, append-nil)
+
+pub decode_within-returns-in_err-phase-clause-exact : needs.decode_within-returns-in_err-phase-clause-exact-goal
+unfolding read
+decode_within-returns-in_err-phase-clause-exact known = grind auto
+
+pub decode_within-loop-byte-preserved : needs.decode_within-loop-byte-preserved-goal
+unfolding read
+decode_within-loop-byte-preserved known = grind auto
+
+pub decode_within-returns-clause-exact : needs.decode_within-returns-clause-exact-goal
+unfolding read
+decode_within-returns-clause-exact known = grind auto
+
+-- The header recovers a count of bytes, with the first byte at a
+-- different bit position in the first and subsequent meta-blocks.
+starts : (first : Bool) (n : ℕ) (out text : List ℕ) (limit : ℕ) → n < 65536 →
+  read (Phase.Start first) (header first n ++ text) out limit
+    ≡ read (Phase.Body (suc n)) text out limit
+unfolding read
+starts true n out text limit small =
+  let a = 11 + n % 2 * 128 in let b = n / 2 % 256 in let c = 128 + n / 512 in
+  let opening : step (Phase.Start true) a out limit ≡ some (Phase.Middle true a, out) = grind only small in
+  let count : size true a b c ≡ some (suc n) = grind only small in
+  grind only (opening, count)
+starts false n out text limit small =
+  let a = n % 32 * 8 in let b = n / 32 % 256 in let c = 8 + n / 8192 in
+  let opening : step (Phase.Start false) a out limit ≡ some (Phase.Middle false a, out) = grind only small in
+  let count : size false a b c ≡ some (suc n) = grind only small in
+  grind only (opening, count)
+
+abbrev after : ℕ → Phase
+after zero = Phase.Start false
+after (suc n) = Phase.Body (suc n)
+
+-- No byte in a stored body is interpreted as a header or end marker.
+body : (part tail out : List ℕ) (limit : ℕ) → length out + length part ≤ limit →
+  read (after (length part)) (part ++ tail) out limit
+    ≡ read (Phase.Start false) tail (out ++ part) limit
+unfolding read
+body [] tail out limit room = ap (λ it. read (Phase.Start false) tail it limit) (sym (append-nil out))
+body (x ∷ xs) tail out limit room =
+  let more = out ++ (x ∷ []) in
+  let fits : length more + length xs ≤ limit = omega (room, length-append out (x ∷ [])) in
+  let next : step (Phase.Body (suc (length xs))) x out limit ≡ some (after (length xs), more) = move xs (omega room) in
+  let later = body xs tail more limit fits ∙ ap (λ it. read (Phase.Start false) tail it limit) (append_assoc out (x ∷ []) xs) in
+  grind only (next, later)
+  where
+    move : (rest : List ℕ) → length out < limit →
+      step (Phase.Body (suc (length rest))) x out limit ≡ some (after (length rest), out ++ (x ∷ []))
+    move [] enough = grind only enough
+    move (_ ∷ rest) enough = grind only enough
+
+-- Compose one more stored block with any prefix and any following stream.
+extend : (first start : Bool) (done bytes part : List ℕ) → Prefix first start done bytes →
+  0 < length part → length part ≤ 65536 →
+  Prefix first false (done ++ part) ((bytes ++ header start (length part - 1)) ++ part)
+extend first start done bytes part (bound, prior) nonempty small =
+  let h = header start (length part - 1) in
+  let count : suc (length part - 1) ≡ length part = omega nonempty in
+  let fixed : length h ≡ 3 = width start (length part - 1) in
+  ( omega (fixed, bound, nonempty, length-append done part, length-append bytes h, length-append (bytes ++ h) part)
+  , λ out tail limit room.
+    let whole = length-append done part in
+    let front = append_assoc (bytes ++ h) part tail ∙ append_assoc bytes h (part ++ tail) in
+    let moved : Phase.Body (suc (length part - 1)) ≡ after (length part) =
+          ap after count in
+    ap (λ it. read (Phase.Start first) it out limit) front
+      ∙ prior out (h ++ (part ++ tail)) limit (omega (whole, room))
+      ∙ starts start (length part - 1) (out ++ done) (part ++ tail) limit (omega (small, nonempty))
+      ∙ ap (λ it. read it (part ++ tail) (out ++ done) limit) moved
+      ∙ body part tail (out ++ done) limit (omega (whole, room, length-append out done))
+      ∙ ap (λ it. read (Phase.Start false) tail it limit) (append_assoc out done part) )
+  where
+    width : (first : Bool) (n : ℕ) → length (header first n) ≡ 3
+    width true n = refl
+    width false n = refl
+
+pub blocks-loop-rest-init : needs.blocks-loop-rest-init-goal
+blocks-loop-rest-init known =
+  let empty = known.new-out.ensures.value in
+  ( [], refl, (omega (ap length empty), λ out tail limit room.
+    ap (λ it. read (Phase.Start known.args.first) (it ++ tail) out limit) empty
+      ∙ ap (λ it. read (Phase.Start known.args.first) tail it limit) (sym (append-nil out))) )
+
+pub blocks-loop-rest-preserved : needs.blocks-loop-rest-preserved-goal
+blocks-loop-rest-preserved known =
+  let (done, whole, prior) = known.loop-rest.invariant in
+  let part = known.split_at-part.result.0.now in let after = known.split_at-part.result.1.now in
+  let rest = known.loop-rest.rest.now in
+  let split : rest ≡ part ++ after =
+        sym ((λ i. known.split_at-part.ensures.front i ++ known.split_at-part.ensures.rest i) ∙ take-append-drop known.min.result rest) in
+  let more = extend known.args.first known.loop-rest.start done known.loop-rest.out part prior (grind (auto, length-take)) (grind (auto, length-take)) in
+  ( done ++ part, whole ∙ ap (λ it. done ++ it) split ∙ sym (append_assoc done part after)
+  , subst (Prefix known.args.first false (done ++ part)) (sym known.add.ensures.value) more )
+
+pub blocks-returns : needs.blocks-returns-goal
+blocks-returns known =
+  let (done, whole, prior) = known.loop-rest.invariant in
+  let empty : known.loop-rest.rest.now ≡ [] = grind auto in
+  let all = whole ∙ ap (λ it. done ++ it) empty ∙ append-nil done in
+  subst (λ it. Prefix known.args.first known.loop-rest.start it known.loop-rest.out) (sym all) prior
+
+closed : (first : Bool) (out : List ℕ) (limit : ℕ) →
+  read (Phase.Start first) (ending first) out limit ≡ some out
+unfolding read
+closed true out limit = refl
+closed false out limit = refl
+
+pub encode-returns-clause-back : needs.encode-returns-clause-back-goal
+encode-returns-clause-back known limit room =
+  let first = known.borrow-push.new.first in
+  let bytes = known.push-out.result in
+  let prefix : Prefix true first known.args.input.now bytes = grind auto in
+  let final : known.borrow-extend_from_slice.new ≡ bytes ++ ending first =
+        grind (auto, with_exact_clones, known.extend_from_slice.ensures.value) in
+  ap (λ it. decoded it limit) final ∙ prefix.1 [] (ending first) limit (omega room) ∙ closed first known.args.input.now limit

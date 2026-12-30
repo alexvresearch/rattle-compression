@@ -1,0 +1,59 @@
+//! Stored streams produced independently with brotli -q 0 -w 22 -c.
+use compression::brotli::{decode_within, encode, Writer};
+
+fn main() {
+    assert_eq!(encode(b""), vec![0x3b]);
+    assert_eq!(decode_within(&[0x3b], 0), Some(Vec::new()));
+    let abc = vec![0x0b, 1, 128, 97, 98, 99, 3];
+    assert_eq!(encode(b"abc"), abc);
+    assert_eq!(decode_within(&abc, 3), Some(b"abc".to_vec()));
+    assert_eq!(decode_within(&abc, 2), None);
+    for end in 0..abc.len() { assert_eq!(decode_within(&abc[..end], 3), None); }
+
+    // libbrotlienc 1.2.1, quality 0, window 22. Flush after red and blue,
+    // then finish with gold. The cap covers all three blocks together.
+    let colors = [11u8, 1, 128, 114, 101, 100, 24, 0, 8, 98, 108, 117, 101, 24, 0, 8, 103, 111, 108, 100, 3];
+    assert_eq!(decode_within(&colors, 11), Some(b"redbluegold".to_vec()));
+    assert_eq!(decode_within(&colors, 10), None);
+    assert_eq!(decode_within(&colors[..16], 11), None);
+
+    let mut writer = Writer::new();
+    assert!(writer.push(b"").is_empty());
+    let mut wire = writer.push(b"a");
+    assert_eq!(wire, vec![11, 0, 128, 97]);
+    assert!(writer.push(b"").is_empty());
+    wire.extend_from_slice(&writer.push(b"bc"));
+    assert_eq!(decode_within(&wire, 3), None);
+    wire.extend_from_slice(&writer.finish());
+    assert_eq!(wire, vec![11, 0, 128, 97, 8, 0, 8, 98, 99, 3]);
+    assert_eq!(decode_within(&wire, 4), Some(b"abc".to_vec()));
+    assert_eq!(decode_within(&wire, 2), None);
+
+    // Wrong and reserved windows, compressed data, metadata, excessive
+    // lengths, a nonzero fill nibble and trailing bytes after ISLASTEMPTY.
+    assert_eq!(decode_within(&[0x39], 0), None);
+    assert_eq!(decode_within(&[0x11], 0), None);
+    assert_eq!(decode_within(&[11, 0, 0, 65, 3], 1), None);
+    assert_eq!(decode_within(&[0x6b, 0, 3], 0), None);
+    assert_eq!(decode_within(&[139, 255, 255, 65, 3], 65536), None);
+    assert_eq!(decode_within(&[11, 0, 128, 65, 0, 0, 24, 66, 3], 2), None);
+    assert_eq!(decode_within(&[11, 0, 128, 65, 7], 1), None);
+    assert_eq!(decode_within(&[0xbb], 1), None);
+    assert_eq!(decode_within(&[0x3b, 0x3b], 0), None);
+    assert_eq!(decode_within(&[0x3b, 0], 0), None);
+
+    let mut data = Vec::new();
+    for i in 0..131073usize { data.push((i % 256) as u8); }
+    for n in [1usize, 2, 32, 33, 512, 513, 65535, 65536, 65537, 131072, 131073] {
+        let text = &data[..n];
+        let bytes = encode(text);
+        assert_eq!(bytes.len(), n + 3 * ((n + 65535) / 65536) + 1);
+        assert_eq!(decode_within(&bytes, n - 1), None);
+        assert_eq!(decode_within(&bytes, n), Some(text.to_vec()));
+        if n == 131073 {
+            assert_eq!(&bytes[..3], &[139, 255, 255][..]);
+            assert_eq!(&bytes[65539..65542], &[248, 255, 15][..]);
+        }
+    }
+    println!("ok Brotli stored streams, bounded output and incremental writing");
+}

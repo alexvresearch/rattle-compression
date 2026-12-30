@@ -10,6 +10,7 @@
 | Small files that are read often | `zstd` |
 | To lose as little time as possible | `lz4` or `snappy_frames` |
 | What a web server or a PNG file holds | `zlib` |
+| Store a `.br` asset unchanged in pieces | [`brotli::Writer`](../API.md#stored-brotli-streams-unreleased-on-main) (unreleased on main) |
 | A block inside your own format, which knows its size | `snappy`, `lz4::encode_block` or `raw` |
 
 A higher level takes longer and usually gives a smaller file. Reading takes about as long at

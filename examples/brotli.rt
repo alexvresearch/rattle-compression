@@ -1,0 +1,13 @@
+//! Send a stylesheet in two pieces using Brotli stored meta-blocks.
+use compression::brotli::{decode_within, Writer};
+
+fn main() {
+    let mut writer = Writer::new();
+    let mut asset = writer.push(b"body { color: #123; }\n");
+    asset.extend_from_slice(&writer.push(b"a { color: #369; }\n"));
+    asset.extend_from_slice(&writer.finish());
+
+    let css = decode_within(&asset, 1024).unwrap();
+    assert_eq!(css, b"body { color: #123; }\na { color: #369; }\n".to_vec());
+    println!("style.css: {} bytes, style.css.br: {} bytes", css.len(), asset.len());
+}

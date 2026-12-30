@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.compression_brotli.crate.given {𝓁} as goal
+use Rattle.compression_brotli.specs as specs
+from Prim.Native.Nat use ℕ, ◌≤◌
+from native.List use length
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub decode_within : goal.decode_within-given {0}
+decode_within = record {
+  loop-byte = λ now. (length now.out ≤ now.limit) ×
+    (specs.decoded now.input.now now.limit ≡ specs.read now.phase now.byte-iterator now.out now.limit);
+}
+
+abbrev pub blocks : goal.blocks-given {0}
+blocks = record {
+  loop-rest-measure = λ now. length now.rest;
+  loop-rest = λ now. (done : List ℕ) × (now.input.now ≡ done ++ now.rest.now)
+    × specs.Prefix now.first now.start done now.out;
+}

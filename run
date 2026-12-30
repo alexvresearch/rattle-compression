@@ -3,7 +3,7 @@ set -eu
 . "$(dirname "$0")/toolchain.sh"
 cd "$(dirname "$0")"
 
-crates='compression_lz4 compression_zstd compression_codecs compression_pages'
+crates='compression_brotli compression_lz4 compression_zstd compression_codecs compression_pages'
 
 compile() {
     test -f "$1" || { echo "missing file $1" >&2; exit 2; }
@@ -21,13 +21,14 @@ compile() {
             for dep in core os access heap global alloc std; do
                 set -- "$@" "$dep=$RATTLE_HOME/lib/std/$dep/$dep.rti"
             done
+            set -- "$@" "compression_brotli=$PWD/compression_brotli/src/lib.rt,core,os,std"
             set -- "$@" "compression_codecs=$PWD/compression_codecs/src/lib.rt,core,os,std"
             for dep in compression_lz4 compression_zstd; do
                 set -- "$@" "$dep=$PWD/$dep/src/lib.rt,core,os,std,compression_codecs"
             done
             parts=compression_lz4,compression_zstd,compression_codecs
             rattle "$@" "compression_pages=$PWD/compression_pages/src/lib.rt,core,os,std,$parts" \
-                "compression=$PWD/src/lib.rt,core,os,std,$parts,compression_pages" \
+                "compression=$PWD/src/lib.rt,core,os,std,$parts,compression_pages,compression_brotli" \
                 "app=$PWD/main.rt,core,os,std,compression" >&2
             if [ "$mode" = build-workload ]; then exec cat "$PWD/app"; fi
             exec timeout -k 3s 300s "$PWD/app"

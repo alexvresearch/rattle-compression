@@ -118,4 +118,4 @@ Run `./run prove` in the library checkout to check it.
 
 ## Call the library from proved code
 
-The same target works in a proved library. No public function has a condition. To name terms from the contracts, use `Rattle.compression_codecs.specs`, `Rattle.compression_lz4.specs` or `Rattle.compression_zstd.specs`.
+The same target works in a proved library. No public function has a condition. To name terms from the contracts, use `Rattle.compression_codecs.specs`, `Rattle.compression_lz4.specs` or `Rattle.compression_zstd.specs`. On unreleased main, the stored Brotli contracts are in `Rattle.compression_brotli.specs`.

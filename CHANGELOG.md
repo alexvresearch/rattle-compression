@@ -2,6 +2,8 @@
 
 ## Unreleased on main
 
+- [Write stored Brotli streams](API.md#stored-brotli-streams-unreleased-on-main)
+  in one call or in pieces. Read that subset under a total output limit.
 - [Read DEFLATE, zlib and GZIP in pieces](API.md#reading-in-pieces-unreleased-on-main) of any size,
   with the output in pieces too. The result is proved to be the same as for the whole.
 - [Read Zstandard frames in pieces](API.md#zstandard-in-pieces), with a limit on the window. It is as fast as

@@ -22,9 +22,10 @@
 - **Pages** that mix formats under one budget, and the page data of Parquet columns
 - **Checksums**: CRC32, CRC32C and Adler-32
 
-It is [proved](CONTRIBUTING.md#proof-coverage) that whatever you encode decodes to the
-same bytes, in every format and at every level. Each reader is proved against the
-format's own rules, so damaged input gives `None` and never a panic or an endless loop.
+The [proofs](CONTRIBUTING.md#proof-coverage) cover round trips and decoding
+against the supported format rules. Readers return `None` on malformed framing.
+A changed payload can still be valid. For example, Brotli stored blocks have
+no checksum, so a flipped bit in a literal can pass through undetected.
 
 ## Quick start
 
@@ -77,6 +78,7 @@ zstd     7202 bytes
 
 | Program | What it shows |
 | --- | --- |
+| [brotli.rt](examples/brotli.rt) | Send a stylesheet as stored Brotli meta-blocks in two pieces (unreleased on main) |
 | [pipeline.rt](examples/pipeline.rt) | Split a table into pages, each in another format, and read it back under a limit |
 | [pages.rt](examples/pages.rt) | Try again after a page with a wrong size |
 | [chunk.rt](examples/chunk.rt) | Count warm hours in two pages that lie in one buffer |

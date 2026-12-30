@@ -1,0 +1,162 @@
+//! Brotli stored meta-blocks, RFC 7932 sections 9.1 and 9.2.
+//! WBITS 22, four length nibbles and an empty final meta-block.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+#![total]
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌ };
+ghost { from native.List use length };
+ghost { from RattleGenerated.Prelude use Some, None };
+ghost { from std.Bool use true, false };
+ghost { from std.List use [], ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+#[derive(Clone, Copy, Drop)]
+enum Phase {
+    Start(bool),
+    Middle(bool, u8),
+    High(bool, u8, u8),
+    Body(usize),
+    End,
+}
+
+// The first three bytes include the four window bits. Later headers
+// have four fill bits instead. Check all fixed bits before accepting MLEN.
+fn size(first: bool, a: u8, b: u8, c: u8) -> Option<usize>
+    ensures { result ≡ specs.size first a b c }
+{
+    let low = a as usize;
+    let middle = b as usize;
+    let high = c as usize;
+    if first {
+        if low % 128 != 11 || high < 128 { return None; }
+        Some(1 + low / 128 + 2 * middle + 512 * (high - 128))
+    } else {
+        if low % 8 != 0 || high < 8 || high >= 16 { return None; }
+        Some(1 + low / 8 + 32 * middle + 8192 * (high - 8))
+    }
+}
+
+fn advance(phase: Phase, byte: u8, out: &mut Vec<u8>, limit: usize) -> Option<Phase>
+    requires { length out.old ≤ limit }
+    ensures exact { elim result [ Some next ↦ Some (next, out.new) | None ↦ None ] ≡ specs.step phase byte out.old limit }
+    ensures bound { length out.new ≤ limit }
+{
+    match phase {
+        Phase::Start(first) => {
+            let end = if first { 59 } else { 3 };
+            if byte == end { Some(Phase::End) } else { Some(Phase::Middle(first, byte)) }
+        }
+        Phase::Middle(first, a) => Some(Phase::High(first, a, byte)),
+        Phase::High(first, a, b) => {
+            let count = size(first, a, b, byte)?;
+            Some(Phase::Body(count))
+        }
+        Phase::Body(left) => {
+            if out.len() == limit { return None; }
+            out.push(byte);
+            if left > 1 { Some(Phase::Body(left - 1)) } else { Some(Phase::Start(false)) }
+        }
+        Phase::End => None,
+    }
+}
+
+fn complete(phase: Phase, out: Vec<u8>) -> Option<Vec<u8>>
+    ensures exact { result ≡ specs.complete phase out }
+    ensures bound { (it : _) → result ≡ Some it → length it ≤ length out }
+{
+    match phase { Phase::End => Some(out), _ => None }
+}
+
+/// Read exactly one stored stream. Reject unsupported headers, truncation,
+/// nonzero fill bits, trailing bytes and output over the caller's budget.
+pub fn decode_within(input: &[u8], limit: usize) -> Option<Vec<u8>>
+    ensures exact { result ≡ specs.decoded input.now limit }
+    ensures bound { (it : _) → result ≡ Some it → length it ≤ limit }
+{
+    let mut phase = Phase::Start(true);
+    let mut out = Vec::new();
+    for byte in input {
+        phase = advance(phase, *byte, &mut out, limit)?;
+    }
+    complete(phase, out)
+}
+
+fn header(first: bool, n: usize) -> [u8; 3]
+    requires { n < 65536 }
+    ensures { result ≡ specs.header first n }
+{
+    if first {
+        [(11 + (n % 2) * 128) as u8, (n / 2 % 256) as u8, (128 + n / 512) as u8]
+    } else {
+        [(n % 32 * 8) as u8, (n / 32 % 256) as u8, (8 + n / 8192) as u8]
+    }
+}
+
+fn add(first: bool, part: &[u8], out: &mut Vec<u8>)
+    requires { (0 < length part.now) × (length part.now ≤ 65536) }
+    ensures { out.new ≡ (out.old ++ specs.header first (length part.now - 1)) ++ part.now }
+{
+    let bytes = header(first, part.len() - 1);
+    out.extend_from_slice(&bytes);
+    out.extend_from_slice(part);
+}
+
+fn blocks(first: bool, input: &[u8]) -> (Vec<u8>, bool)
+    ensures { specs.Prefix first result.1 input.now result.0 }
+{
+    let mut start = first;
+    let mut rest = input;
+    let mut out = Vec::new();
+    while !rest.is_empty() {
+        let (part, after) = rest.split_at(rest.len().min(65536));
+        add(start, part, &mut out);
+        start = false;
+        rest = after;
+    }
+    (out, start)
+}
+
+/// A writer retains only whether the stream still needs its window bits.
+#[derive(Drop)]
+pub struct Writer {
+    first: bool,
+}
+
+impl Writer {
+    pub fn new() -> Self
+        ensures { result.first ≡ true }
+    {
+        Self { first: true }
+    }
+
+    /// Each nonempty push writes one three-byte header per 64 KiB or fraction.
+    pub fn push(&mut self, input: &[u8]) -> Vec<u8>
+        ensures { specs.Prefix self.old.first self.new.first input.now result }
+    {
+        let (out, next) = blocks(self.first, input);
+        self.first = next;
+        out
+    }
+
+    /// Append this final byte even if no input was supplied.
+    pub fn finish(self) -> Vec<u8>
+        ensures { result ≡ specs.ending self.first }
+    {
+        vec![if self.first { 59 } else { 3 }]
+    }
+}
+
+/// Store bytes without entropy coding. Decoding with room for the original
+/// bytes recovers exactly those bytes.
+pub fn encode(input: &[u8]) -> Vec<u8>
+    ensures back { (limit : _) → length input.now ≤ limit → specs.decoded result limit ≡ Some input.now }
+    ensures bound { length result ≤ 4 * length input.now + 1 }
+{
+    let mut writer = Writer::new();
+    let mut out = writer.push(input);
+    let end = writer.finish();
+    out.extend_from_slice(&end);
+    out
+}
