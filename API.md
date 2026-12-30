@@ -80,6 +80,24 @@ overfull trees. A single-symbol tree consumes zero bits per symbol.
 Use the declared number of output symbols to bound the loop.
 The caller still handles block framing, tree selection and output limits.
 
+### Selecting a Brotli context
+
+After reading the number of trees for a block category, call
+`brotli::context_map::read(input, start, end, blocks, contexts, trees)`.
+Use 64 contexts per literal block type and 4 per distance block type.
+It accepts 1 through 256 block types and trees and returns the tree
+numbers in block order with the next bit position. With a single tree
+the map is all zero and consumes no bits.
+
+For literals, `context_map::literal(mode, newest, older)` uses the last
+two output bytes, including any bytes copied from a prior match.
+Substitute zero for missing history. Modes 0 to 3 select LSB6, MSB6,
+UTF8 and Signed. For explicit distances, `context_map::distance(length)`
+takes the copy length before dictionary transformation. Index the map
+at `block_type * contexts + context`. The [context tests](tests/brotli_context_map.rt)
+show a complete small packet. The caller parses the header and chooses
+the active block type.
+
 ### Reading a small compressed block
 
 If an enclosing record supplies the exact byte count, use

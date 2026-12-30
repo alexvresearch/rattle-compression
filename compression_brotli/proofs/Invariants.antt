@@ -3,6 +3,7 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.compression_brotli.crate.given {𝓁} as goal
 use Rattle.compression_brotli.specs as specs
 use Rattle.compression_brotli.specs.PrefixCodes as pc
+use Rattle.compression_brotli.specs.ContextMap as cm
 from Rattle.compression_brotli.specs.Distance use copied
 from Rattle.compression_brotli.specs.Dictionary use emit
 from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
@@ -64,4 +65,31 @@ prefix-long_code = record {
   loop-left-measure = λ now. now.left;
   loop-left = λ now. pc.build_from now.input.now now.end now.alphabet now.meta.now now.left now.state
     ≡ pc.long_code now.input.now now.start now.end now.alphabet now.meta.now;
+}
+
+abbrev pub context_map-unpack : goal.context_map-unpack-given {0}
+context_map-unpack = record {
+  loop-left-measure = λ now. now.left;
+  loop-left = λ now. (length now.state.entries + now.left ≡ now.size) ×
+    (cm.unpack_from now.input.now now.end now.code.now now.max_run now.left now.state
+    ≡ cm.unpack now.input.now now.pos now.end now.code.now now.max_run now.size);
+}
+
+abbrev pub context_map-identity : goal.context_map-identity-given {0}
+context_map-identity = record {
+  loop-left-measure = λ now. now.left;
+  loop-left = λ now. (now.left ≤ now.trees) × (cm.seed now.trees now.left now.order ≡ cm.identity now.trees);
+}
+
+abbrev pub context_map-promote : goal.context_map-promote-given {0}
+context_map-promote = record {
+  loop-left-measure = λ now. now.left;
+  loop-left = λ now. cm.promote_from now.item now.left now.order ≡ cm.promote now.args.table now.index now.item;
+}
+
+abbrev pub context_map-translate : goal.context_map-translate-given {0}
+context_map-translate = record {
+  loop-rank = λ now. (length now.state.values + length now.rank-iterator ≡ length now.ranks.now) ×
+    (cm.translate_from now.inverse now.rank-iterator now.state
+    ≡ cm.translate now.ranks.now now.trees now.inverse);
 }

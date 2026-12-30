@@ -1,0 +1,324 @@
+//! Context selection and one bounded context map, RFC 7932 §7.
+//! The caller supplies the block-type and prefix-tree counts from §9.2.
+
+use crate::prefix;
+use crate::prefix::Code;
+ghost { use Rattle.compression_brotli.specs.ContextMap as cm };
+ghost { from Prim.Native.Nat use ◌<◌, ◌≤◌, ◌^◌, ◌+◌, ◌*◌ };
+ghost { from RattleGenerated.Prelude use Some, None };
+ghost { from native.List use get_or, length };
+ghost { from std.Path use ◌≡◌ };
+
+// RFC Lut0 on ASCII. Its low two bits are clear.
+fn ascii(byte: u8) -> usize
+    ensures { result ≡ cm.ascii byte }
+    ensures bound { result ≤ 60 }
+{
+    if byte < 32 {
+        if byte == 9 || byte == 10 || byte == 13 { return 4; }
+        return 0;
+    }
+    if byte >= 127 { return 0; }
+    if byte == 32 { return 8; }
+    if byte == 34 || byte == 39 { return 16; }
+    if byte == 37 { return 20; }
+    if byte == 40 || byte == 60 || byte == 91 || byte == 123 { return 24; }
+    if byte == 41 || byte == 62 || byte == 93 || byte == 125 { return 28; }
+    if byte == 44 || byte == 58 || byte == 59 { return 32; }
+    if byte == 46 { return 36; }
+    if byte == 61 { return 40; }
+    if byte >= 48 && byte <= 57 { return 44; }
+    if byte >= 65 && byte <= 90 {
+        if byte == 65 || byte == 69 || byte == 73 || byte == 79 || byte == 85 { return 48; }
+        return 52;
+    }
+    if byte >= 97 && byte <= 122 {
+        if byte == 97 || byte == 101 || byte == 105 || byte == 111 || byte == 117 { return 56; }
+        return 60;
+    }
+    12
+}
+
+fn second(byte: u8) -> usize
+    ensures { result ≡ cm.second byte }
+    ensures bound { result ≤ 3 }
+{
+    if byte <= 32 { return 0; }
+    if byte >= 224 { return 2; }
+    if byte >= 127 { return 0; }
+    if byte >= 48 && byte <= 57 { return 2; }
+    if byte >= 65 && byte <= 90 { return 2; }
+    if byte >= 97 && byte <= 122 { return 3; }
+    1
+}
+
+fn signed(byte: u8) -> usize
+    ensures { result ≡ cm.signed byte }
+    ensures bound { result ≤ 7 }
+{
+    if byte == 0 { return 0; }
+    if byte < 16 { return 1; }
+    if byte < 64 { return 2; }
+    if byte < 128 { return 3; }
+    if byte < 192 { return 4; }
+    if byte < 240 { return 5; }
+    if byte < 255 { return 6; }
+    7
+}
+
+// For non-ASCII bytes the two tables can set the same bit. Set each
+// bit only once, even when both classes request it.
+fn utf8(p1: u8, p2: u8) -> usize
+    ensures { result ≡ cm.utf8 p1 p2 }
+    ensures bound { result < 64 }
+{
+    let low = second(p2);
+    if p1 < 128 { return ascii(p1) + low; }
+    if p1 < 192 {
+        if p1 % 2 == 0 { return low; }
+        return (low / 2) * 2 + 1;
+    }
+    if p1 % 2 == 0 { return 2 + low % 2; }
+    3
+}
+
+/// Select a literal context from the two most recent output bytes.
+/// Use zero for either missing byte at stream start. Modes 0 to 3 are
+/// LSB6, MSB6, UTF8 and Signed in wire order.
+pub fn literal(mode: u8, p1: u8, p2: u8) -> Option<usize>
+    ensures { result ≡ cm.literal mode p1 p2 }
+    ensures bound { elim result [ Some id ↦ id < 64 | None ↦ 4 ≤ mode ] }
+{
+    if mode == 0 { return Some((p1 % 64) as usize); }
+    if mode == 1 { return Some((p1 / 4) as usize); }
+    if mode == 2 { return Some(utf8(p1, p2)); }
+    if mode == 3 { return Some(signed(p1) * 8 + signed(p2)); }
+    None
+}
+
+/// Select a distance context from the copy length before any transform.
+/// A copy must contain at least two bytes.
+pub fn distance(copy_length: usize) -> Option<usize>
+    ensures { result ≡ cm.distance copy_length }
+    ensures bound { elim result [ Some id ↦ id < 4 | None ↦ copy_length < 2 ] }
+{
+    if copy_length < 2 { return None; }
+    if copy_length > 4 { return Some(3); }
+    Some(copy_length - 2)
+}
+
+fn octet(input: &[u8], i: usize) -> usize
+    ensures { result ≡ get_or input.now i 0 }
+    ensures map_byte { result < 256 }
+{
+    if i < input.len() { input[i] as usize } else { 0 }
+}
+
+fn power(n: usize) -> usize
+    requires fits { n < 64 }
+    ensures { (result ≡ 2 ^ n) × (0 < result) }
+{
+    1 << n
+}
+
+// A repeat can need more than ten bits. Even at bit offset seven a
+// fourteen-bit payload fits the three-byte lookahead.
+fn bits(input: &[u8], pos: usize, end: usize, width: usize) -> Option<(usize, usize)>
+    ensures { result ≡ cm.bits input.now pos end width }
+{
+    if end > 0 && (end - 1) / 8 >= input.len() { return None; }
+    if width > 14 || pos > end || width > end - pos { return None; }
+    let i = pos / 8;
+    let word = octet(input, i) + 256 * octet(input, i + 1) + 65536 * octet(input, i + 2);
+    Some(((word >> (pos % 8)) % power(width), pos + width))
+}
+
+fn header(input: &[u8], pos: usize, end: usize) -> Option<(usize, usize)>
+    ensures { result ≡ cm.header input.now pos end }
+{
+    let (rle, next) = bits(input, pos, end, 1)?;
+    if rle == 0 { return Some((0, next)); }
+    let (extra, after) = bits(input, next, end, 4)?;
+    if extra >= 16 { return None; }
+    Some((extra + 1, after))
+}
+
+#[derive(Drop)]
+struct Packed {
+    entries: Vec<usize>,
+    pos: usize,
+    pending: usize,
+}
+
+// Exactly one output slot per step. Even a singleton prefix code with
+// no payload bits cannot keep the loop running beyond the map size.
+fn expand(input: &[u8], end: usize, code: &Code, max_run: usize, left: usize,
+          mut state: Packed) -> Option<Packed>
+    ensures { result ≡ cm.expand input.now end code.now max_run left state }
+    ensures count { (it : _) → result ≡ Some it → length it.entries ≡ length state.entries + 1 }
+{
+    if state.pending > 0 {
+        state.pending -= 1;
+        state.entries.push(0);
+        return Some(state);
+    }
+    let (token, next) = code.symbol(input, state.pos, end)?;
+    if token == 0 {
+        state.entries.push(0);
+        state.pos = next;
+    } else if token > max_run {
+        state.entries.push(token - max_run);
+        state.pos = next;
+    } else {
+        if token > 14 { return None; }
+        let (extra, after) = bits(input, next, end, token)?;
+        let base = power(token);
+        if base > left || extra > left - base { return None; }
+        state.pending = base + extra - 1;
+        state.entries.push(0);
+        state.pos = after;
+    }
+    Some(state)
+}
+
+fn finish_packed(state: Packed) -> Option<(Vec<usize>, usize)>
+    ensures { result ≡ cm.finish_packed state }
+    ensures count { (it : _) → result ≡ Some it → length it.0 ≡ length state.entries }
+{
+    if state.pending != 0 { return None; }
+    Some((state.entries, state.pos))
+}
+
+fn unpack(input: &[u8], pos: usize, end: usize, code: &Code, max_run: usize, size: usize)
+    -> Option<(Vec<usize>, usize)>
+    ensures { result ≡ cm.unpack input.now pos end code.now max_run size }
+    ensures count { (it : _) → result ≡ Some it → length it.0 ≡ size }
+{
+    let mut state = Packed { entries: Vec::new(), pos, pending: 0 };
+    let mut left = size;
+    while left > 0 {
+        state = expand(input, end, code, max_run, left, state)?;
+        left -= 1;
+    }
+    finish_packed(state)
+}
+
+// Only the first NTREES ranks are reachable, so their identity prefix
+// suffices for the RFC's fixed 256-element move-to-front list.
+fn identity(trees: usize) -> Vec<usize>
+    ensures { result ≡ cm.identity trees }
+{
+    let mut order = Vec::new();
+    let mut left = trees;
+    while left > 0 {
+        order.push(trees - left);
+        left -= 1;
+    }
+    order
+}
+
+fn shift(mut order: Vec<usize>, i: usize) -> Option<Vec<usize>>
+    ensures { result ≡ cm.shift order i }
+{
+    if i == 0 || i >= order.len() { return None; }
+    let previous = order[i - 1];
+    order[i] = previous;
+    Some(order)
+}
+
+fn finish_order(mut order: Vec<usize>, item: usize) -> Option<Vec<usize>>
+    ensures { result ≡ cm.finish_order order item }
+{
+    if order.is_empty() { return None; }
+    order[0] = item;
+    Some(order)
+}
+
+fn promote(table: Vec<usize>, index: usize, item: usize) -> Option<Vec<usize>>
+    ensures { result ≡ cm.promote table index item }
+{
+    let mut order = table;
+    let mut left = index;
+    while left > 0 {
+        order = shift(order, left)?;
+        left -= 1;
+    }
+    finish_order(order, item)
+}
+
+#[derive(Drop)]
+struct Selected {
+    order: Vec<usize>,
+    seen: Vec<bool>,
+    missing: usize,
+    values: Vec<usize>,
+}
+
+fn select(mut state: Selected, rank: usize, inverse: bool) -> Option<Selected>
+    ensures { result ≡ cm.select state rank inverse }
+    ensures count { (it : _) → result ≡ Some it → length it.values ≡ length state.values + 1 }
+{
+    let mut value = rank;
+    if inverse {
+        if rank >= state.order.len() { return None; }
+        value = state.order[rank];
+        state.order = promote(state.order, rank, value)?;
+    }
+    // Check coverage on decoded tree IDs. Ranks alone are insufficient.
+    if value >= state.seen.len() { return None; }
+    if !state.seen[value] {
+        if state.missing == 0 { return None; }
+        state.seen[value] = true;
+        state.missing -= 1;
+    }
+    state.values.push(value);
+    Some(state)
+}
+
+fn finish_selected(state: Selected) -> Option<Vec<usize>>
+    ensures { result ≡ cm.finish_selected state }
+    ensures count { (it : _) → result ≡ Some it → length it ≡ length state.values }
+{
+    if state.missing != 0 { return None; }
+    Some(state.values)
+}
+
+fn translate(ranks: &[usize], trees: usize, inverse: bool) -> Option<Vec<usize>>
+    ensures { result ≡ cm.translate ranks.now trees inverse }
+    ensures count { (it : _) → result ≡ Some it → length it ≡ length ranks.now }
+{
+    let mut state = Selected {
+        order: identity(trees), seen: vec![false; trees], missing: trees, values: Vec::new(),
+    };
+    for rank in ranks {
+        state = select(state, *rank, inverse)?;
+    }
+    finish_selected(state)
+}
+
+/// Read the map immediately after NTREES. Supply 64 contexts per literal
+/// block type or 4 per distance block type and 1..=256 types and trees.
+/// Return the decoded tree IDs in block-major order and the first unread
+/// bit. Bit positions are absolute, low bit first, with an exclusive end.
+/// A single tree implies an all-zero map and consumes no bits.
+pub fn read(input: &[u8], start: usize, end: usize, blocks: usize, contexts: usize, trees: usize)
+    -> Option<(Vec<usize>, usize)>
+    ensures { result ≡ cm.read input.now start end blocks contexts trees }
+    ensures count { (it : _) → result ≡ Some it → length it.0 ≡ blocks * contexts }
+{
+    if blocks == 0 || blocks > 256 || (contexts != 4 && contexts != 64) { return None; }
+    if trees == 0 || trees > 256 { return None; }
+    let size = if contexts == 4 { blocks * 4 } else { blocks * 64 };
+    if trees > size { return None; }
+    if trees == 1 {
+        bits(input, start, end, 0)?;
+        return Some((vec![0usize; size], start));
+    }
+    let (max_run, pos) = header(input, start, end)?;
+    if max_run > 16 { return None; }
+    let (code, first) = prefix::read(input, pos, end, trees + max_run)?;
+    let (ranks, flag) = unpack(input, first, end, &code, max_run, size)?;
+    let (inverse, next) = bits(input, flag, end, 1)?;
+    let values = translate(&ranks, trees, inverse != 0)?;
+    Some((values, next))
+}

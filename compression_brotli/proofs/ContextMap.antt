@@ -1,0 +1,95 @@
+from RattleGenerated.Prelude use ThisTarget, Some
+mod ContextMap {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_brotli.crate.needs {𝓁} as needs
+from Rattle.compression_brotli.specs.ContextMap use seed, unpack_from, promote_from, translate_from
+from Rattle.core.specs.Lemmas.Auto use auto
+from Prim.Native.Nat use zero, suc, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌*◌, ◌^◌, ◌<◌, ◌≤◌
+from native.Bits use two-pow-lt-two-pow, two-pow-pos
+from native.List use get_elem?, get_or, get_or-eq_default, length
+from native.Nat use mod-eq_of_lt
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Path use sym, subst, ◌≡◌, ◌∙◌
+
+-- A zero-filled lookahead beyond the input is used only after checking
+-- that the requested bits are present.
+present : (input : List ℕ) (i : ℕ) {x : ℕ} → get_elem? input i ≡ Some x → get_or input i 0 ≡ x
+present [] _ found = absurd (grind only found)
+present (_ ∷ _) zero found = grind only found
+present (_ ∷ rest) (suc i) found = present rest i found
+
+pub context_map-octet-returns : needs.context_map-octet-returns-goal
+context_map-octet-returns known = elim known.if-i-len.branch [
+    inl way ↦ way.value-is ∙ sym (present known.args.input.now known.args.i way.element-input.is)
+  | inr way ↦ way.value-is ∙ sym (get_or-eq_default known.args.input.now 0 (omega (way.if-i-len.is, known.len.ensures.value)))
+  ]
+
+pub context_map-power-returns : needs.context_map-power-returns-goal
+context_map-power-returns known =
+  let n = known.args.n in
+  let one : 1 * 2 ^ n ≡ 2 ^ n = omega in
+  let below : 1 * 2 ^ n < 2 ^ 64 = rw one (two-pow-lt-two-pow n 64 known.requires.fits) in
+  let exact = mod-eq_of_lt below ∙ one in
+  rw known.wide_words.address_space
+    (exact, subst (λ value. 0 < value) (sym exact) (two-pow-pos n))
+
+pub context_map-unpack-returns-in_err-state : needs.context_map-unpack-returns-in_err-state-goal
+unfolding unpack_from
+context_map-unpack-returns-in_err-state known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub context_map-unpack-loop-left-preserved : needs.context_map-unpack-loop-left-preserved-goal
+unfolding unpack_from
+context_map-unpack-loop-left-preserved known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub context_map-unpack-returns : needs.context_map-unpack-returns-goal
+unfolding unpack_from
+context_map-unpack-returns known =
+  grind auto
+
+pub context_map-identity-loop-left-preserved : needs.context_map-identity-loop-left-preserved-goal
+unfolding seed
+context_map-identity-loop-left-preserved known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub context_map-identity-returns : needs.context_map-identity-returns-goal
+unfolding seed
+context_map-identity-returns known =
+  grind auto
+
+pub context_map-promote-returns-in_err-order : needs.context_map-promote-returns-in_err-order-goal
+unfolding promote_from
+context_map-promote-returns-in_err-order known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub context_map-promote-loop-left-preserved : needs.context_map-promote-loop-left-preserved-goal
+unfolding promote_from
+context_map-promote-loop-left-preserved known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub context_map-promote-returns : needs.context_map-promote-returns-goal
+unfolding promote_from
+context_map-promote-returns known =
+  grind auto
+
+pub context_map-translate-returns-in_err-state : needs.context_map-translate-returns-in_err-state-goal
+unfolding translate_from
+context_map-translate-returns-in_err-state known =
+  grind auto
+
+pub context_map-translate-loop-rank-preserved : needs.context_map-translate-loop-rank-preserved-goal
+unfolding translate_from
+context_map-translate-loop-rank-preserved known =
+  grind auto
+
+pub context_map-translate-returns : needs.context_map-translate-returns-goal
+unfolding translate_from
+context_map-translate-returns known =
+  grind auto

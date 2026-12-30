@@ -1,0 +1,113 @@
+//! RFC 7932 §7. The CRCs cover all pairs in (newest, older) order,
+//! calculated from the three reference tables in section 7.1.
+use compression::brotli::context_map::{distance, literal, read};
+use compression::brotli::prefix;
+use compression::crc::crc32;
+
+fn ids() {
+    for (mode, expected) in [(0u8, 0x1e3a178bu32), (1, 0x505eb536), (2, 0x1824365d), (3, 0x8b90f6fb)] {
+        let mut values = Vec::new();
+        for p1 in 0..256 {
+            for p2 in 0..256 {
+                let id = literal(mode, p1 as u8, p2 as u8).unwrap();
+                assert!(id < 64);
+                values.push(id as u8);
+            }
+        }
+        assert_eq!(crc32(&values), expected);
+    }
+    assert_eq!(literal(2, b'a', b'A'), Some(58));
+    assert_eq!(literal(2, 193, b'a'), Some(3));
+    assert_eq!(literal(3, 255, 0), Some(56));
+    assert_eq!(literal(4, 0, 0), None);
+    assert_eq!(distance(0), None);
+    assert_eq!(distance(1), None);
+    assert_eq!(distance(2), Some(0));
+    assert_eq!(distance(3), Some(1));
+    assert_eq!(distance(4), Some(2));
+    assert_eq!(distance(5), Some(3));
+    assert_eq!(distance(usize::MAX), Some(3));
+}
+
+fn map(input: &[u8], start: usize, next: usize, trees: usize, expected: &[usize]) {
+    let (values, pos) = read(input, start, input.len() * 8, 1, 4, trees).unwrap();
+    assert_eq!(values.as_slice(), expected);
+    assert_eq!(pos, next);
+    assert_eq!(read(input, start, next, 1, 4, trees), Some((values, next)));
+    for end in start..next { assert!(read(input, start, end, 1, 4, trees).is_none()); }
+}
+
+// A complete Brotli stream decoding to "?@?@". The literal map has
+// 63 zeroes then rank 1. Both literal trees have a single leaf, so the
+// four output bytes depend entirely on context selection.
+fn contextual_stream() {
+    let stream = [27, 3, 0, 0, 136, 84, 181, 191, 248, 9, 160, 0, 33, 0];
+    let (literals, after_literal) = read(&stream, 39, 111, 1, 64, 2).unwrap();
+    assert_eq!(after_literal, 62);
+    let (distances, after_distance) = read(&stream, after_literal + 1, 111, 1, 4, 1).unwrap();
+    assert_eq!(after_distance, 63);
+    assert_eq!(distances, vec![0; 4]);
+    let (first, middle) = prefix::read(&stream, after_distance, 111, 256).unwrap();
+    assert_eq!(middle, 75);
+    let (second, command) = prefix::read(&stream, middle, 111, 256).unwrap();
+    assert_eq!(command, 87);
+    let (cmd, dist) = prefix::read(&stream, command, 111, 704).unwrap();
+    assert_eq!(dist, 101);
+    let (_, start) = prefix::read(&stream, dist, 111, 64).unwrap();
+    assert_eq!(start, 111);
+    assert_eq!(cmd.symbol(&stream, start, 111), Some((32, 111)));
+    let mut previous = 0u8;
+    for expected in [b'?', b'@', b'?', b'@'] {
+        let context = literal(0, previous, 0).unwrap();
+        let tree = if literals[context] == 0 { &first } else { &second };
+        let (value, next) = tree.symbol(&stream, start, 111).unwrap();
+        assert_eq!(value, expected as usize);
+        assert_eq!(next, 111);
+        previous = value as u8;
+    }
+}
+
+fn maps() {
+    // The three bits before this map and one trailing bit are not read.
+    map(&[85, 22], 3, 15, 2, &[1, 0, 1, 0]);
+    map(&[85, 86], 3, 15, 2, &[1, 1, 0, 0]);
+    // The ranks 2,2,0,2 omit rank 1, yet select every tree after IMTF.
+    map(&[146, 124, 7], 0, 19, 3, &[2, 1, 1, 0]);
+    // Both encodings use a three-zero run. Unused run codes through 16 are legal.
+    map(&[161, 210, 0], 0, 17, 2, &[0, 0, 0, 1]);
+    map(&[191, 66, 52], 0, 23, 2, &[0, 0, 0, 1]);
+    assert_eq!(read(&[0xff], 5, 5, 2, 4, 1), Some((vec![0; 8], 5)));
+    assert_eq!(read(&[], 0, 0, 1, 64, 1), Some((vec![0; 64], 0)));
+    // 13 extra bits set to one produce 16383 zeros, then a single 1.
+    let large = [185, 218, 253, 255, 0];
+    let (mut values, next) = read(&large, 0, 40, 256, 64, 2).unwrap();
+    assert_eq!(next, 33);
+    assert_eq!(values.pop(), Some(1));
+    assert_eq!(values, vec![0; 16383]);
+    assert!(read(&large, 0, 32, 256, 64, 2).is_none());
+    assert!(read(&large, 0, 40, 255, 64, 2).is_none());
+}
+
+fn invalid() {
+    assert!(read(&[163, 92, 0], 0, 17, 1, 4, 2).is_none()); // five zeros
+    assert!(read(&[191, 96, 4], 0, 21, 1, 4, 2).is_none()); // run starts at 65536
+    assert!(read(&[10, 0], 0, 12, 1, 4, 2).is_none()); // duplicate code leaves
+    assert!(read(&[34], 0, 7, 1, 4, 2).is_none()); // singleton, missing tree zero
+    // Raw ranks cover both IDs. After IMTF every entry selects tree 1.
+    assert!(read(&[202, 8], 0, 12, 1, 4, 2).is_none());
+    map(&[202, 0], 0, 12, 2, &[1, 0, 0, 0]);
+    for (blocks, contexts, trees) in [(0, 4, 1), (257, 4, 1), (1, 8, 1), (1, 4, 0), (1, 64, 257), (1, 4, 5)] {
+        assert!(read(&[], 0, 0, blocks, contexts, trees).is_none());
+    }
+    assert!(read(&[0], 1, 0, 1, 4, 1).is_none());
+    assert!(read(&[0], 0, 9, 1, 4, 1).is_none());
+    assert!(read(&[], usize::MAX, usize::MAX, 1, 4, 1).is_none());
+}
+
+fn main() {
+    ids();
+    contextual_stream();
+    maps();
+    invalid();
+    println!("ok Brotli literal and distance contexts, exact map boundaries, runs and inverse MTF");
+}

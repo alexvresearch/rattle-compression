@@ -3,6 +3,7 @@ pub mod Simple
 pub mod Runs
 pub mod Dictionary
 pub mod PrefixCodes
+pub mod ContextMap
 
 -- A stream uses a four-bit window code (1011), a zero ISLAST bit, two
 -- zero MNIBBLES bits, sixteen bits of MLEN-1 and a set ISUNCOMPRESSED bit.

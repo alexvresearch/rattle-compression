@@ -1,0 +1,178 @@
+-- RFC 7932 §7. A successful map includes the absolute next bit.
+mod ContextMap where
+
+use Rattle.compression_brotli.specs.PrefixCodes as pc
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌
+from Rattle.compression_brotli.types use prefix-Code, context_map-Packed, context_map-Selected
+from native.Bool use eqb, leb, ltb
+from native.List use length, get_elem?, get_or, replicate, set
+from std.Bool use Bool, true, false, cond, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+
+abbrev bind : {A B : Type 0} → Option A → (A → Option B) → Option B
+bind none _ = none
+bind (some a) f = f a
+
+abbrev Pair : Type 0
+Pair = ℕ × ℕ
+
+abbrev MapAt : Type 0
+MapAt = List ℕ × ℕ
+
+abbrev pub ascii : ℕ → ℕ
+ascii b =
+  let upper = cond (eqb b 65 || eqb b 69 || eqb b 73 || eqb b 79 || eqb b 85) 48 52 in
+  let lower = cond (eqb b 97 || eqb b 101 || eqb b 105 || eqb b 111 || eqb b 117) 56 60 in
+  let other = cond (leb 48 b && leb b 57) 44
+    (cond (leb 65 b && leb b 90) upper (cond (leb 97 b && leb b 122) lower 12)) in
+  let punctuation = cond (eqb b 44 || eqb b 58 || eqb b 59) 32
+    (cond (eqb b 46) 36 (cond (eqb b 61) 40 other)) in
+  let paired = cond (eqb b 40 || eqb b 60 || eqb b 91 || eqb b 123) 24
+    (cond (eqb b 41 || eqb b 62 || eqb b 93 || eqb b 125) 28 punctuation) in
+  cond (ltb b 32) (cond (eqb b 9 || eqb b 10 || eqb b 13) 4 0)
+    (cond (leb 127 b) 0 (cond (eqb b 32) 8
+      (cond (eqb b 34 || eqb b 39) 16 (cond (eqb b 37) 20 paired))))
+
+abbrev pub second : ℕ → ℕ
+second b =
+  cond (leb b 32) 0 (cond (leb 224 b) 2 (cond (leb 127 b) 0
+    (cond (leb 48 b && leb b 57) 2 (cond (leb 65 b && leb b 90) 2
+      (cond (leb 97 b && leb b 122) 3 1)))))
+
+abbrev pub signed : ℕ → ℕ
+signed b =
+  cond (eqb b 0) 0 (cond (ltb b 16) 1 (cond (ltb b 64) 2 (cond (ltb b 128) 3
+    (cond (ltb b 192) 4 (cond (ltb b 240) 5 (cond (ltb b 255) 6 7))))))
+
+abbrev pub utf8 : ℕ → ℕ → ℕ
+utf8 p q =
+  let low = second q in
+  cond (ltb p 128) (ascii p + low)
+    (cond (ltb p 192) (cond (eqb (p % 2) 0) low (low / 2 * 2 + 1))
+      (cond (eqb (p % 2) 0) (2 + low % 2) 3))
+
+abbrev pub literal : ℕ → ℕ → ℕ → Option ℕ
+literal mode p q =
+  cond (eqb mode 0) (some (p % 64))
+    (cond (eqb mode 1) (some (p / 4))
+      (cond (eqb mode 2) (some (utf8 p q))
+        (cond (eqb mode 3) (some (signed p * 8 + signed q)) none)))
+
+abbrev pub distance : ℕ → Option ℕ
+distance n = cond (ltb n 2) none (cond (ltb 4 n) (some 3) (some (n - 2)))
+
+abbrev pub bits : List ℕ → ℕ → ℕ → ℕ → Option Pair
+bits input pos end width =
+  let i = pos / 8 in
+  let word = get_or input i 0 + 256 * get_or input (i + 1) 0 + 65536 * get_or input (i + 2) 0 in
+  cond (ltb 0 end && leb (length input) ((end - 1) / 8)) none
+    (cond (ltb 14 width || ltb end pos || ltb (end - pos) width) none
+      (some (word / 2 ^ (pos % 8) % 2 ^ width, pos + width)))
+
+abbrev pub header : List ℕ → ℕ → ℕ → Option Pair
+header input pos end =
+  bind (bits input pos end 1) (λ rle.
+    cond (eqb rle.0 0) (some (0, rle.1))
+      (bind (bits input rle.1 end 4) (λ extra.
+        cond (leb 16 extra.0) none (some (extra.0 + 1, extra.1)))))
+
+abbrev append : context_map-Packed → ℕ → ℕ → ℕ → Option context_map-Packed
+append state value pos pending =
+  some (record { entries = state.entries ++ (value ∷ []); pos = pos; pending = pending; })
+
+abbrev pub expand : List ℕ → ℕ → prefix-Code → ℕ → ℕ → context_map-Packed → Option context_map-Packed
+expand input end code max_run left state =
+  cond (ltb 0 state.pending) (append state 0 state.pos (state.pending - 1))
+    (bind (pc.symbol code input state.pos end) (λ token.
+      cond (eqb token.0 0) (append state 0 token.1 0)
+        (cond (ltb max_run token.0) (append state (token.0 - max_run) token.1 0)
+          (cond (ltb 14 token.0) none
+            (bind (bits input token.1 end token.0) (λ extra.
+              let base = 2 ^ token.0 in
+              cond (ltb left base || ltb (left - base) extra.0) none
+                (append state 0 extra.1 (base + extra.0 - 1))))))))
+
+abbrev pub finish_packed : context_map-Packed → Option MapAt
+finish_packed state = cond (eqb state.pending 0) (some (state.entries, state.pos)) none
+
+unfoldable pub unpack_from : List ℕ → ℕ → prefix-Code → ℕ → ℕ → context_map-Packed → Option MapAt
+unpack_from input end code max_run zero state = finish_packed state
+unpack_from input end code max_run (suc left) state =
+  bind (expand input end code max_run (suc left) state) (unpack_from input end code max_run left)
+
+abbrev pub unpack : List ℕ → ℕ → ℕ → prefix-Code → ℕ → ℕ → Option MapAt
+unpack input pos end code max_run size =
+  unpack_from input end code max_run size (record { entries = []; pos = pos; pending = 0; })
+
+unfoldable pub seed : ℕ → ℕ → List ℕ → List ℕ
+seed trees zero order = order
+seed trees (suc left) order = seed trees left (order ++ ((trees - suc left) ∷ []))
+
+abbrev pub identity : ℕ → List ℕ
+identity trees = seed trees trees []
+
+abbrev pub shift : List ℕ → ℕ → Option (List ℕ)
+shift order i = cond (eqb i 0 || leb (length order) i) none
+  (bind (get_elem? order (i - 1)) (λ previous. some (set order i previous)))
+
+abbrev pub finish_order : List ℕ → ℕ → Option (List ℕ)
+finish_order order item = cond (eqb (length order) 0) none (some (set order 0 item))
+
+unfoldable pub promote_from : ℕ → ℕ → List ℕ → Option (List ℕ)
+promote_from item zero order = finish_order order item
+promote_from item (suc left) order = bind (shift order (suc left)) (promote_from item left)
+
+abbrev pub promote : List ℕ → ℕ → ℕ → Option (List ℕ)
+promote table index item = promote_from item index table
+
+-- Count first visits to decoded tree IDs, never first visits to MTF ranks.
+abbrev visit : context_map-Selected → List ℕ → ℕ → Option context_map-Selected
+visit state order value =
+  let values = state.values ++ (value ∷ []) in
+  cond (leb (length state.seen) value) none
+    (bind (get_elem? state.seen value) (λ seen.
+      cond seen
+        (some (record { order = order; seen = state.seen; missing = state.missing; values = values; }))
+        (cond (eqb state.missing 0) none
+          (some (record { order = order; seen = set state.seen value true;
+                          missing = state.missing - 1; values = values; })))))
+
+abbrev pub select : context_map-Selected → ℕ → Bool → Option context_map-Selected
+select state rank inverse =
+  cond inverse
+    (cond (leb (length state.order) rank) none
+      (bind (get_elem? state.order rank) (λ value.
+        bind (promote state.order rank value) (λ order. visit state order value))))
+    (visit state state.order rank)
+
+abbrev pub finish_selected : context_map-Selected → Option (List ℕ)
+finish_selected state = cond (eqb state.missing 0) (some state.values) none
+
+unfoldable pub translate_from : Bool → List ℕ → context_map-Selected → Option (List ℕ)
+translate_from inverse [] state = finish_selected state
+translate_from inverse (rank ∷ rest) state =
+  bind (select state rank inverse) (translate_from inverse rest)
+
+abbrev pub translate : List ℕ → ℕ → Bool → Option (List ℕ)
+translate ranks trees inverse =
+  translate_from inverse ranks (record { order = identity trees; seen = replicate trees false;
+                                         missing = trees; values = []; })
+
+abbrev decode : List ℕ → ℕ → ℕ → ℕ → ℕ → Option MapAt
+decode input start end trees size =
+  bind (header input start end) (λ run.
+    cond (ltb 16 run.0) none
+      (bind (pc.read input run.1 end (trees + run.0)) (λ tree.
+        bind (unpack input tree.1 end tree.0 run.0 size) (λ packed.
+          bind (bits input packed.1 end 1) (λ flag.
+            bind (translate packed.0 trees (not (eqb flag.0 0))) (λ values.
+              some (values, flag.1)))))))
+
+abbrev pub read : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Option MapAt
+read input start end blocks contexts trees =
+  let size = cond (eqb contexts 4) (blocks * 4) (blocks * 64) in
+  cond (eqb blocks 0 || ltb 256 blocks || (not (eqb contexts 4) && not (eqb contexts 64))) none
+    (cond (eqb trees 0 || ltb 256 trees || ltb size trees) none
+      (cond (eqb trees 1) (bind (bits input start end 0) (λ _. some (replicate size 0, start)))
+        (decode input start end trees size)))

@@ -2,6 +2,8 @@
 
 ## Unreleased on main
 
+- [Decode Brotli context maps](API.md#selecting-a-brotli-context) and
+  choose a literal or distance context from prior output and copy length.
 - [Read simple and complex Brotli prefix codes](API.md#reading-a-brotli-prefix-code)
   and decode individual symbols with a bit limit.
 - [Read one Brotli static dictionary reference](API.md#reading-a-static-dictionary-reference)
