@@ -1,0 +1,241 @@
+//! One RFC 7932 §8 static dictionary command. Callers own Appendix A.
+//! The tables below encode the public format data of RFC 7932 Appendix B
+//! (Alakuijala and Szabadka, July 2016). The 648-byte serialization has
+//! CRC-32 0x3d965f81. Each row packs prefix span, suffix span and transform
+//! in 12, 12 and 5 bits respectively. A span holds offset * 16 + length.
+
+use crate::distance;
+use crate::simple::{bits, copy_code, finished, symbol};
+
+ghost { use Rattle.compression_brotli.specs.Dictionary as dict };
+ghost { from Prim.Native.Nat use ◌≤◌, ◌<◌, ◌+◌ };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from native.List use get_or, length };
+ghost { from std.Path use ◌≡◌ };
+
+const ROWS: [u32; 121] = [
+    0, 32, 131104, 3, 33, 672, 131072, 12845088, 4224,
+    1, 6304, 4, 12, 35913760, 8768, 131105, 9856, 11904,
+    8650784, 13856, 14368, 14912, 15904, 14, 16416, 17056, 5,
+    13, 19552, 21184, 131073, 24128, 58851328, 139840, 6, 25280,
+    28192, 28864, 31872, 7, 8, 2752512, 15, 33984, 2,
+    36992, 39040, 41088, 18, 43148, 45120, 46112, 155200, 46688,
+    11, 9, 17, 48160, 8769, 19, 48768, 50784, 2756736,
+    16, 20, 139841, 13857, 58899488, 34, 14913, 52288, 145440,
+    218759168, 2808576, 28193, 60128, 8736, 58851360, 48161, 14369, 63648,
+    183360, 66144, 131106, 67680, 131074, 69184, 13858, 24129, 179232,
+    70272, 155201, 72320, 74400, 28194, 76928, 145441, 14914, 200256,
+    8737, 78976, 14370, 331612160, 139808, 52289, 52290, 82048, 8770,
+    69185, 139809, 183362, 139842, 8738, 48162, 24130, 145442, 69186,
+    155202, 183361, 200258, 200257,
+];
+
+const AFFIXES: [u8; 164] = [
+    32, 32, 116, 104, 101, 32, 115, 32, 32, 111, 102, 32, 32, 97, 110, 100,
+    32, 44, 32, 32, 105, 110, 32, 32, 116, 111, 32, 34, 46, 34, 62, 10,
+    93, 32, 102, 111, 114, 32, 32, 97, 32, 32, 116, 104, 97, 116, 32, 46,
+    32, 32, 119, 105, 116, 104, 32, 39, 32, 102, 114, 111, 109, 32, 32, 98,
+    121, 32, 46, 32, 84, 104, 101, 32, 32, 111, 110, 32, 32, 97, 115, 32,
+    32, 105, 115, 32, 105, 110, 103, 32, 10, 9, 58, 101, 100, 32, 40, 32,
+    97, 116, 32, 108, 121, 32, 61, 34, 46, 99, 111, 109, 47, 32, 111, 102,
+    32, 116, 104, 101, 32, 46, 32, 84, 104, 105, 115, 32, 32, 110, 111, 116,
+    32, 101, 114, 32, 97, 108, 32, 61, 39, 102, 117, 108, 32, 105, 118, 101,
+    32, 108, 101, 115, 115, 32, 101, 115, 116, 32, 105, 122, 101, 32, 194, 160,
+    111, 117, 115, 32,
+];
+
+// Byte offset and word count by nominal copy length. Derived from
+// Appendix A NDBITS, accumulating length * count in increasing order.
+fn segment(n: usize) -> (usize, usize)
+    ensures exact { result ≡ dict.segment n }
+    ensures bound { (result.0 ≤ 122784) × (1 ≤ result.1) × (result.1 ≤ 2048) }
+{
+    if n == 4 { return (0, 1024); }
+    if n == 5 { return (4096, 1024); }
+    if n == 6 { return (9216, 2048); }
+    if n == 7 { return (21504, 2048); }
+    if n == 8 { return (35840, 1024); }
+    if n == 9 { return (44032, 1024); }
+    if n == 10 { return (53248, 1024); }
+    if n == 11 { return (63488, 1024); }
+    if n == 12 { return (74752, 1024); }
+    if n == 13 { return (87040, 512); }
+    if n == 14 { return (93696, 512); }
+    if n == 15 { return (100864, 256); }
+    if n == 16 { return (104704, 128); }
+    if n == 17 { return (106752, 128); }
+    if n == 18 { return (108928, 256); }
+    if n == 19 { return (113536, 128); }
+    if n == 20 { return (115968, 128); }
+    if n == 21 { return (118528, 64); }
+    if n == 22 { return (119872, 64); }
+    if n == 23 { return (121280, 32); }
+    if n == 24 { return (122016, 32); }
+    (0, 1)
+}
+
+// Convert the high part to the zero-postfix alphabet and put the low
+// three bits back after reading the variable-width distance payload.
+fn reference(input: &[u8], pos: usize, code: usize, parameters: usize) -> Option<usize>
+    requires small { pos ≤ 96 }
+    ensures exact { result ≡ dict.reference input.now pos code parameters }
+{
+    if parameters == 504 && code >= 16 && code < 136 {
+        if !finished(input, pos) { return None; }
+        return Some(code - 15);
+    }
+    let high = if parameters == 504 && code >= 136 {
+        16 + (code - 136) / 8
+    } else { code };
+    if high >= 64 { return None; }
+    let width = if high < 16 { 0 } else { 1 + (high - 16) / 2 };
+    if !finished(input, pos + width) { return None; }
+    let base = distance::resolve(distance::initial(), high, bits(input, pos, width));
+    if base == 0 || base > 67108860 { return None; }
+    if parameters == 504 && code >= 136 {
+        return Some(121 + (base - 1) * 8 + (code - 136) % 8);
+    }
+    Some(base)
+}
+
+// Single command, zero or one literal from a singleton tree, or two
+// or four from a binary tree. These insert lengths and a copy length
+// of 4..=24 use only the first four rows of the command alphabet.
+fn token(input: &[u8]) -> Option<(usize, usize, usize, usize)>
+    ensures exact { result ≡ dict.token input.now }
+{
+    let parameters = bits(input, 24, 9);
+    if parameters != 0 && parameters != 504 { return None; }
+    if bits(input, 35, 2) != 0 { return None; }
+    let tree = bits(input, 37, 4);
+    if tree != 1 && tree != 5 { return None; }
+    let start = if tree == 1 { 49 } else { 57 };
+    if bits(input, start, 4) != 1 || bits(input, start + 14, 4) != 1 { return None; }
+    let command = bits(input, start + 4, 10);
+    if command >= 256 { return None; }
+    let insert = command / 8 % 8;
+    if tree == 1 && insert > 1 { return None; }
+    if tree == 5 && insert != 2 && insert != 4 { return None; }
+    if tree == 5 && bits(input, 41, 8) == bits(input, 49, 8) { return None; }
+    let normalized = 136 + command % 8 + (command / 64 % 2) * 64;
+    let (base, width) = copy_code(normalized);
+    if base < 4 || base > 24 || width > 3 { return None; }
+    let depth = if parameters == 504 { 10 } else { 6 };
+    let symbol_code = bits(input, start + 18, depth);
+    if symbol_code >= 520 { return None; }
+    let code = if command < 128 { 0 } else { symbol_code };
+    let payload = start + 18 + depth;
+    let additional = bits(input, payload, width);
+    if additional > 24 - base { return None; }
+    let pos = payload + width;
+    let used = if tree == 5 { insert } else { 0 };
+    let offset = reference(input, pos + used, code, parameters)?;
+    if offset <= insert { return None; }
+    Some((insert, pos, base + additional, offset - insert - 1))
+}
+
+fn at(list: &[u32], i: usize) -> u32
+    ensures { result ≡ get_or list.now i 0 }
+{
+    if i < list.len() { list[i] } else { 0 }
+}
+
+// Split word_id into transform and index within the length bucket.
+fn lookup(n: usize, id: usize) -> Option<(usize, usize, usize, usize)>
+    ensures exact { result ≡ dict.lookup n id }
+{
+    if n < 4 || n > 24 { return None; }
+    let (start, count) = segment(n);
+    let transform = id / count;
+    if transform > 120 { return None; }
+    let row = at(&ROWS, transform) as usize;
+    Some((start + (id % count) * n, row % 32, row / 131072, row / 32 % 4096))
+}
+
+// FermentFirst (1) and FermentAll (2) operate on byte groups, not Unicode
+// case mappings. States 3/4 finish a two-byte group and 5/6 then 7/8
+// handle a three-byte group. Incomplete groups leave their bytes intact.
+fn step(state: usize, byte: u8) -> (usize, u8)
+    ensures exact { result ≡ dict.step state byte }
+{
+    if state == 3 || state == 4 {
+        return (if state == 3 { 0 } else { 2 }, byte ^ 32);
+    }
+    if state == 5 || state == 6 { return (state + 2, byte); }
+    if state == 7 || state == 8 {
+        return (if state == 7 { 0 } else { 2 }, byte ^ 5);
+    }
+    if state != 1 && state != 2 { return (0, byte); }
+    if byte >= 224 { return (state + 4, byte); }
+    if byte >= 192 { return (state + 2, byte); }
+    let next = if state == 1 { 0 } else { 2 };
+    if byte >= 97 && byte <= 122 { return (next, byte ^ 32); }
+    (next, byte)
+}
+
+fn ferment(out: &mut Vec<u8>, word: &[u8], mode: usize)
+    ensures exact { out.new ≡ dict.emit mode word.now out.old }
+    ensures count { length out.new ≡ length out.old + length word.now }
+{
+    let mut state = mode;
+    for byte in word {
+        let (next, value) = step(state, *byte);
+        out.push(value);
+        state = next;
+    }
+}
+
+fn render(input: &[u8], expected: usize, words: &[u8],
+          command: (usize, usize, usize, usize)) -> Option<Vec<u8>>
+    requires dictionary { length words.now ≡ 122784 }
+    ensures exact { result ≡ dict.render input.now expected words.now command }
+    ensures size { (out : _) → result ≡ Some out → length out ≡ expected }
+{
+    let (insert, pos, n, id) = command;
+    if insert > 4 || pos > 96 || n > 24 || insert >= expected { return None; }
+    let (offset, kind, prefix, suffix) = lookup(n, id)?;
+    let skip = if kind >= 3 && kind <= 11 { (kind - 2).min(n) } else { 0 };
+    let trim = if kind >= 12 { (kind - 11).min(n) } else { 0 };
+    let count = (n - skip).saturating_sub(trim);
+    if offset > 122784 - n || kind > 20 { return None; }
+    let before = prefix / 16;
+    let after = suffix / 16;
+    if before + prefix % 16 > AFFIXES.len() || after + suffix % 16 > AFFIXES.len() {
+        return None;
+    }
+    if insert + prefix % 16 + count + suffix % 16 != expected { return None; }
+
+    let a = bits(input, 41, 8) as u8;
+    let b = bits(input, 49, 8) as u8;
+    let mut out = Vec::with_capacity(expected);
+    if insert == 1 { out.push(a); }
+    if insert >= 2 {
+        out.push(symbol(input, pos, a, b));
+        out.push(symbol(input, pos + 1, a, b));
+    }
+    if insert == 4 {
+        out.push(symbol(input, pos + 2, a, b));
+        out.push(symbol(input, pos + 3, a, b));
+    }
+    out.extend_from_slice(&AFFIXES[before..before + prefix % 16]);
+    let mode = if kind <= 2 { kind } else { 0 };
+    let begin = offset + skip;
+    ferment(&mut out, &words[begin..begin + count], mode);
+    out.extend_from_slice(&AFFIXES[after..after + suffix % 16]);
+    if out.len() != expected { return None; }
+    Some(out)
+}
+
+/// Decode a single final compressed WBITS=22 block containing one static
+/// dictionary reference. Supply exactly the Appendix A bytes. Their contents
+/// are trusted. For ordinary history copies use simple::decode instead.
+pub fn decode(input: &[u8], expected: usize, words: &[u8]) -> Option<Vec<u8>>
+    ensures dictionary { result ≡ dict.decoded input.now expected words.now }
+    ensures size { (out : _) → result ≡ Some out → (length out ≡ expected) × (1 ≤ expected) × (expected ≤ 41) }
+{
+    // At most four literals, 24 dictionary bytes and 13 affix bytes.
+    if words.len() != 122784 || expected == 0 || expected > 41 { return None; }
+    if bits(input, 0, 8) != 27 || bits(input, 8, 16) != expected - 1 { return None; }
+    let command = token(input)?;
+    render(input, expected, words, command)
+}

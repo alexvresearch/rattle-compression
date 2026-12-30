@@ -2,6 +2,8 @@
 
 ## Unreleased on main
 
+- [Read one Brotli static dictionary reference](API.md#reading-a-static-dictionary-reference)
+  with a caller-supplied dictionary and all 121 word transforms.
 - [Read simple compressed blocks](API.md#reading-a-small-compressed-block) and
   encode a repeated byte without allocating the uncompressed input.
   The reader supports overlapping copies from two- and four-byte seeds.

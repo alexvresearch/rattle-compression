@@ -37,7 +37,7 @@ pub(crate) fn bits(input: &[u8], pos: usize, width: usize) -> usize
     (word >> (pos % 8)) % power(width)
 }
 
-fn finished(input: &[u8], end: usize) -> bool
+pub(crate) fn finished(input: &[u8], end: usize) -> bool
     requires short { end ≤ 128 }
     ensures { result ≡ simple.finished input.now end }
 {
@@ -47,7 +47,7 @@ fn finished(input: &[u8], end: usize) -> bool
 /// RFC 7932 §5. For an explicit distance and one inserted literal,
 /// return the minimum copy length and extra-bit width. Zero refuses
 /// other insert lengths and the implicit distance commands.
-fn copy_code(command: usize) -> (usize, usize)
+pub(crate) fn copy_code(command: usize) -> (usize, usize)
     ensures { result ≡ simple.copy_code command }
     ensures short { result.1 ≤ 24 }
 {
@@ -94,7 +94,7 @@ fn single(input: &[u8], size: usize) -> Option<Vec<u8>>
 }
 
 /// Equal-length prefix codes are ordered by symbol, not by header order.
-fn symbol(input: &[u8], pos: usize, a: u8, b: u8) -> u8
+pub(crate) fn symbol(input: &[u8], pos: usize, a: u8, b: u8) -> u8
     ensures { result ≡ simple.symbol input.now pos a b }
 {
     if bits(input, pos, 1) == 0 { a.min(b) } else { a.max(b) }

@@ -1,0 +1,14 @@
+//! Two dictionary commands with the same literal prefix. For this example
+//! only, populate the two Appendix A slots these packets actually use.
+use compression::brotli::dictionary::decode;
+
+fn main() {
+    let mut words = vec![0u8; 122784];
+    words[35840..35848].copy_from_slice(b"position");
+    words[35888..35896].copy_from_slice(b"campaign");
+    let first = [27u8, 11, 0, 0, 164, 194, 196, 194, 148, 8, 24];
+    let second = [27u8, 11, 0, 0, 164, 194, 196, 194, 148, 144, 24];
+    assert_eq!(decode(&first, 12, &words).unwrap().as_slice(), b"aabbcampaign");
+    assert_eq!(decode(&second, 12, &words).unwrap().as_slice(), b"aabbposition");
+    println!("Decoded aabbcampaign and aabbposition");
+}

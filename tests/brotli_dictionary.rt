@@ -1,0 +1,61 @@
+use compression::brotli::{dictionary::decode, simple};
+
+fn accepted(words: &[u8], wire: &[u8], plain: &[u8]) {
+    assert_eq!(decode(wire, plain.len(), words).as_deref(), Some(plain));
+    assert!(simple::decode(wire, plain.len()).is_none());
+    assert!(decode(wire, plain.len() - 1, words).is_none());
+    assert!(decode(wire, plain.len() + 1, words).is_none());
+    assert!(decode(wire, usize::MAX, words).is_none());
+    for end in 0..wire.len() {
+        assert!(decode(&wire[..end], plain.len(), words).is_none());
+    }
+    let mut extra = wire.to_vec();
+    extra.push(0);
+    assert!(decode(&extra, plain.len(), words).is_none());
+}
+
+fn main() {
+    // Sparse test data. Only the referenced Appendix A slots are populated.
+    let mut words = vec![0u8; 122784];
+    words[35840..35848].copy_from_slice(b"position");
+    words[35888..35896].copy_from_slice(b"campaign");
+    accepted(&words, &[27, 11, 0, 0, 164, 194, 196, 194, 148, 8, 24], b"aabbcampaign");
+    accepted(&words, &[27, 11, 0, 0, 164, 194, 196, 194, 148, 144, 24], b"aabbposition");
+    // Brotli 1.2.1 -q 11 -w 22. No inserted literals, NPOSTFIX=3, NDIRECT=120.
+    let plain = [27u8, 7, 0, 248, 37, 0, 194, 144, 128, 0];
+    accepted(&words, &plain, b"position");
+    accepted(&words, &[27, 7, 0, 248, 37, 0, 194, 144, 176, 0], b"campaign");
+    accepted(&words, &[27, 7, 0, 248, 37, 0, 194, 144, 64, 168, 14], b"Position");
+    accepted(&words, &[27, 7, 0, 248, 37, 0, 194, 144, 64, 169, 190], b"POSITION");
+    accepted(&words, &[27, 16, 0, 248, 37, 0, 194, 144, 128, 169, 222], b" the position of ");
+    words[53248..53258].copy_from_slice(b"categories");
+    accepted(&words, &[27, 8, 0, 0, 36, 0, 2, 152, 24, 17, 0], b"ategories");
+    accepted(&words, &[27, 12, 0, 0, 36, 0, 2, 152, 88, 17, 16], b"categorieing ");
+    accepted(&words, &[27, 12, 0, 0, 36, 0, 2, 152, 104, 17, 128, 1], b" Categories='");
+    // First and last slots of Appendix A, including its final byte.
+    words[..4].copy_from_slice(b"time");
+    accepted(&words, &[27, 3, 0, 0, 36, 0, 66, 144, 128, 0], b"time");
+    let last = [224u8, 164, 184, 224, 164, 149, 224, 165, 141, 224, 164, 176,
+        224, 164, 191, 224, 164, 175, 224, 164, 164, 224, 164, 190];
+    words[122760..].copy_from_slice(&last);
+    accepted(&words, &[27, 23, 0, 0, 36, 0, 130, 152, 176, 52], &last);
+    // The longest accepted output has four literals and a 24-byte word
+    // surrounded by the 13 extra bytes from transform 73.
+    words[122016..122040].copy_from_slice(b"<script type=\"text/javas");
+    accepted(&words, &[27, 40, 0, 248, 167, 180, 130, 130, 156, 96, 71, 150, 1],
+        b"AZZA the <script type=\"text/javas of the ");
+    // Transform 121, padding, impossible alphabet and transformed size.
+    assert!(decode(&[27, 7, 0, 0, 36, 0, 194, 144, 104, 9, 200], 8, &words).is_none());
+    assert!(decode(&[27, 7, 0, 248, 37, 0, 194, 144, 128, 128], 8, &words).is_none());
+    assert!(decode(&[27, 7, 0, 248, 37, 0, 194, 144, 128, 16], 8, &words).is_none());
+    assert!(decode(&[27, 7, 0, 248, 37, 0, 194, 144, 128, 169, 222], 8, &words).is_none());
+    // The reader trusts dictionary contents. These synthetic words test
+    // two-byte, three-byte and incomplete final characters.
+    words[35840..35848].copy_from_slice(&[195, 169, 225, 129, 129, 97, 98, 225]);
+    accepted(&words, &[27, 7, 0, 248, 37, 0, 194, 144, 64, 169, 190],
+        &[195, 137, 225, 129, 132, 65, 66, 225]);
+    assert!(decode(&plain, 8, &words[..122783]).is_none());
+    words.push(0);
+    assert!(decode(&plain, 8, &words).is_none());
+    println!("Brotli dictionary commands ok");
+}

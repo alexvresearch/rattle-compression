@@ -91,13 +91,38 @@ returns the next four distances, most recent first, after appending
 `count` bytes (2 to 16,777,216). Pass zero for both code and extra for implicit reuse.
 The window is measured in bytes (4,194,288 for WBITS 22) and the limit
 includes the prefix. A failed copy returns `None` and leaves the bytes
-unchanged. References to the static dictionary are unsupported.
+unchanged. This history helper rejects static dictionary references.
 
 The decoder checks the length before constructing the result. A missing
 byte, unsupported encoding, mismatched size or extra data yields `None`.
 The exact length is required even when more space is available. Use
 `decode_within` for streams from the stored writer above. Neither entry
 point accepts arbitrary compressed assets from a web server.
+
+### Reading a static dictionary reference
+
+Use `brotli::dictionary::decode(input, expected, words)` for a single
+final compressed WBITS 22 block with one dictionary command. Supply
+the exact expected output length in bytes and the 122,784 raw bytes
+from [RFC 7932 Appendix A](https://www.rfc-editor.org/rfc/rfc7932.html#appendix-A).
+The library checks the dictionary length and **trusts its contents**.
+An incorrect dictionary of the right length can produce incorrect output.
+The library neither ships nor fetches those bytes.
+
+This reader accepts a singleton literal tree with zero or one inserted
+byte, or a binary tree with two or four inserted bytes. The command and
+distance trees must each contain one symbol, with one block type and one
+tree per category. The supported (NPOSTFIX, NDIRECT) pairs are (0, 0)
+and (3, 120). The nominal word length is 4 to 24 bytes. All 121
+[Appendix B transforms](https://www.rfc-editor.org/rfc/rfc7932.html#appendix-B)
+operate on the selected word. The transformed word must contribute at
+least one byte. The total output including literals is at most 41 bytes.
+
+Success returns `Some(Vec<u8>)`. Truncation, invalid references, wrong
+lengths, nonzero padding, trailing data and unsupported forms return
+`None`. Use `simple::decode` for history copies and literal-only blocks.
+The [two-packet example](examples/brotli_dictionary.rt) populates just
+the slots used in those packets for testing.
 
 ### Write a repeated byte
 

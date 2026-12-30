@@ -1,0 +1,177 @@
+-- RFC 7932 §8 and Appendix B, transform descriptors and byte strings.
+mod Dictionary where
+
+use Rattle.compression_brotli.specs.Distance as distance
+from Rattle.compression_brotli.specs.Simple use field, copy_code, finished, symbol
+from Prim.Native.Nat use bit_xor, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use cond, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+
+abbrev pub rows : List ℕ
+rows = [
+    0, 32, 131104, 3, 33, 672, 131072, 12845088, 4224,
+    1, 6304, 4, 12, 35913760, 8768, 131105, 9856, 11904,
+    8650784, 13856, 14368, 14912, 15904, 14, 16416, 17056, 5,
+    13, 19552, 21184, 131073, 24128, 58851328, 139840, 6, 25280,
+    28192, 28864, 31872, 7, 8, 2752512, 15, 33984, 2,
+    36992, 39040, 41088, 18, 43148, 45120, 46112, 155200, 46688,
+    11, 9, 17, 48160, 8769, 19, 48768, 50784, 2756736,
+    16, 20, 139841, 13857, 58899488, 34, 14913, 52288, 145440,
+    218759168, 2808576, 28193, 60128, 8736, 58851360, 48161, 14369, 63648,
+    183360, 66144, 131106, 67680, 131074, 69184, 13858, 24129, 179232,
+    70272, 155201, 72320, 74400, 28194, 76928, 145441, 14914, 200256,
+    8737, 78976, 14370, 331612160, 139808, 52289, 52290, 82048, 8770,
+    69185, 139809, 183362, 139842, 8738, 48162, 24130, 145442, 69186,
+    155202, 183361, 200258, 200257 ]
+
+abbrev pub affixes : List ℕ
+affixes = [
+    32, 32, 116, 104, 101, 32, 115, 32, 32, 111, 102, 32, 32, 97, 110, 100,
+    32, 44, 32, 32, 105, 110, 32, 32, 116, 111, 32, 34, 46, 34, 62, 10,
+    93, 32, 102, 111, 114, 32, 32, 97, 32, 32, 116, 104, 97, 116, 32, 46,
+    32, 32, 119, 105, 116, 104, 32, 39, 32, 102, 114, 111, 109, 32, 32, 98,
+    121, 32, 46, 32, 84, 104, 101, 32, 32, 111, 110, 32, 32, 97, 115, 32,
+    32, 105, 115, 32, 105, 110, 103, 32, 10, 9, 58, 101, 100, 32, 40, 32,
+    97, 116, 32, 108, 121, 32, 61, 34, 46, 99, 111, 109, 47, 32, 111, 102,
+    32, 116, 104, 101, 32, 46, 32, 84, 104, 105, 115, 32, 32, 110, 111, 116,
+    32, 101, 114, 32, 97, 108, 32, 61, 39, 102, 117, 108, 32, 105, 118, 101,
+    32, 108, 101, 115, 115, 32, 101, 115, 116, 32, 105, 122, 101, 32, 194, 160,
+    111, 117, 115, 32 ]
+
+abbrev pub segment : ℕ → ℕ × ℕ
+segment n =
+  (cond (eqb n 4) (0, 1024)
+  (cond (eqb n 5) (4096, 1024)
+  (cond (eqb n 6) (9216, 2048)
+  (cond (eqb n 7) (21504, 2048)
+  (cond (eqb n 8) (35840, 1024)
+  (cond (eqb n 9) (44032, 1024)
+  (cond (eqb n 10) (53248, 1024)
+  (cond (eqb n 11) (63488, 1024)
+  (cond (eqb n 12) (74752, 1024)
+  (cond (eqb n 13) (87040, 512)
+  (cond (eqb n 14) (93696, 512)
+  (cond (eqb n 15) (100864, 256)
+  (cond (eqb n 16) (104704, 128)
+  (cond (eqb n 17) (106752, 128)
+  (cond (eqb n 18) (108928, 256)
+  (cond (eqb n 19) (113536, 128)
+  (cond (eqb n 20) (115968, 128)
+  (cond (eqb n 21) (118528, 64)
+  (cond (eqb n 22) (119872, 64)
+  (cond (eqb n 23) (121280, 32)
+  (cond (eqb n 24) (122016, 32)
+    (0, 1))))))))))))))))))))))
+
+abbrev pub reference : List ℕ → ℕ → ℕ → ℕ → Option ℕ
+reference input pos code parameters =
+  let extended = eqb parameters 504 && leb 136 code in
+  let high = cond extended (16 + (code - 136) / 8) code in
+  let width = cond (ltb high 16) 0 (1 + (high - 16) / 2) in
+  let base = distance.resolve distance.initial high (field input pos width) in
+  cond (eqb parameters 504 && leb 16 code && ltb code 136)
+    (cond (finished input pos) (some (code - 15)) none)
+    (cond (leb 64 high) none
+      (cond (not (finished input (pos + width))) none
+        (cond (eqb base 0 || ltb 67108860 base) none
+          (some (cond extended (121 + (base - 1) * 8 + (code - 136) % 8) base)))))
+
+abbrev pub token : List ℕ → Option (ℕ × ℕ × ℕ × ℕ)
+token input =
+  let parameters = field input 24 9 in
+  let tree = field input 37 4 in
+  let start = cond (eqb tree 1) 49 57 in
+  let command = field input (start + 4) 10 in
+  let insert = command / 8 % 8 in
+  let parts = copy_code (136 + command % 8 + (command / 64 % 2) * 64) in
+  let depth = cond (eqb parameters 504) 10 6 in
+  let symbol_code = field input (start + 18) depth in
+  let code = cond (ltb command 128) 0 symbol_code in
+  let payload = start + 18 + depth in
+  let additional = field input payload parts.1 in
+  let pos = payload + parts.1 in
+  let used = cond (eqb tree 5) insert 0 in
+  cond (not (eqb parameters 0) && not (eqb parameters 504)) none
+    (cond (not (eqb (field input 35 2) 0)) none
+    (cond (not (eqb tree 1) && not (eqb tree 5)) none
+    (cond (not (eqb (field input start 4) 1) || not (eqb (field input (start + 14) 4) 1)) none
+    (cond (leb 256 command) none
+    (cond (eqb tree 1 && ltb 1 insert) none
+    (cond (eqb tree 5 && not (eqb insert 2) && not (eqb insert 4)) none
+    (cond (eqb tree 5 && eqb (field input 41 8) (field input 49 8)) none
+    (cond (ltb parts.0 4 || ltb 24 parts.0 || ltb 3 parts.1) none
+    (cond (leb 520 symbol_code) none
+    (cond (ltb (24 - parts.0) additional) none
+      (elim (reference input (pos + used) code parameters) [
+        none ↦ none
+      | some offset ↦ cond (leb offset insert) none (some (insert, pos, parts.0 + additional, offset - insert - 1))
+      ])))))))))))
+
+abbrev pub lookup : ℕ → ℕ → Option (ℕ × ℕ × ℕ × ℕ)
+lookup n id =
+  let bucket = segment n in
+  let transform = id / bucket.1 in
+  let row = get_or rows transform 0 in
+  cond (ltb n 4 || ltb 24 n) none
+    (cond (ltb 120 transform) none
+      (some (bucket.0 + (id % bucket.1) * n, row % 32, row / 131072, row / 32 % 4096)))
+
+-- FermentFirst and FermentAll change one byte of each selected group.
+abbrev pub step : ℕ → ℕ → ℕ × ℕ
+step state byte =
+  let next = cond (eqb state 1) 0 2 in
+  cond (eqb state 3 || eqb state 4) (cond (eqb state 3) 0 2, bit_xor byte 32)
+    (cond (eqb state 5 || eqb state 6) (state + 2, byte)
+    (cond (eqb state 7 || eqb state 8) (cond (eqb state 7) 0 2, bit_xor byte 5)
+    (cond (not (eqb state 1) && not (eqb state 2)) (0, byte)
+    (cond (leb 224 byte) (state + 4, byte)
+    (cond (leb 192 byte) (state + 2, byte)
+    (cond (leb 97 byte && leb byte 122) (next, bit_xor byte 32) (next, byte)))))))
+
+unfoldable pub emit : ℕ → List ℕ → List ℕ → List ℕ
+emit _ [] out = out
+emit mode (x ∷ rest) out =
+  let part = step mode x in
+  emit part.0 rest (out ++ [ part.1 ])
+
+abbrev pub literals : List ℕ → ℕ → ℕ → List ℕ
+literals input insert pos =
+  let a = field input 41 8 % 256 in
+  let b = field input 49 8 % 256 in
+  let first = cond (eqb insert 1) [ a ] [] in
+  let pair = cond (leb 2 insert) ((first ++ [ symbol input pos a b ]) ++ [ symbol input (pos + 1) a b ]) first in
+  cond (eqb insert 4) ((pair ++ [ symbol input (pos + 2) a b ]) ++ [ symbol input (pos + 3) a b ]) pair
+
+abbrev pub render : List ℕ → ℕ → List ℕ → (ℕ × ℕ × ℕ × ℕ) → Option (List ℕ)
+render input expected words command =
+  let insert = command.0 in
+  let n = command.2 in
+  cond (ltb 4 insert || ltb 96 command.1 || ltb 24 n || leb expected insert) none
+    (elim (lookup n command.3) [
+      none ↦ none
+    | some row ↦
+      let kind = row.1 in
+      let skip = cond (leb 3 kind && leb kind 11) (min (kind - 2) n) 0 in
+      let trim = cond (leb 12 kind) (min (kind - 11) n) 0 in
+      let count = n - skip - trim in
+      let before = row.2 / 16 in
+      let after = row.3 / 16 in
+      let prefix = take (row.2 % 16) (drop before affixes) in
+      let suffix = take (row.3 % 16) (drop after affixes) in
+      let body = take count (drop (row.0 + skip) words) in
+      let mode = cond (leb kind 2) kind 0 in
+      let out = emit mode body (literals input insert command.1 ++ prefix) ++ suffix in
+      cond (ltb (122784 - n) row.0 || ltb 20 kind) none
+        (cond (ltb (length affixes) (before + row.2 % 16) || ltb (length affixes) (after + row.3 % 16)) none
+        (cond (not (eqb (insert + row.2 % 16 + count + row.3 % 16) expected)) none
+        (cond (eqb (length out) expected) (some out) none)))
+    ])
+
+abbrev pub decoded : List ℕ → ℕ → List ℕ → Option (List ℕ)
+decoded input expected words =
+  cond (not (eqb (length words) 122784) || eqb expected 0 || ltb 41 expected) none
+    (cond (not (eqb (field input 0 8) 27) || not (eqb (field input 8 16) (expected - 1))) none
+      (elim (token input) [ none ↦ none | some command ↦ render input expected words command ]))

@@ -1,0 +1,265 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Dictionary {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, suc, zero, min, ◌-◌, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from Rattle.compression_brotli.crate.needs use dictionary-at-returns-goal, dictionary-ferment-loop-byte-preserved-goal, dictionary-ferment-returns-clause-exact-goal
+from Rattle.compression_brotli.specs.Dictionary use emit, token, reference, affixes, lookup, render, literals
+from Rattle.compression_brotli.crate.needs use dictionary-token-returns-clause-exact-goal, dictionary-render-returns-then-len-expected-clause-exact-goal, dictionary-render-returns-clause-exact-goal
+from Rattle.compression_brotli.specs.Simple use field, copy_code, symbol
+from native.Bool use eqb, leb, ltb
+from native.Nat use mod-eq_of_lt
+from std.Bool use cond, false, true, not, ◌&&◌, ◌||◌
+from std.Option use Option, none, some
+from RattleGenerated.Prelude use Some
+from native.List use drop, take, get_elem?, get_or, get_or-eq_default, length, length-append
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+got : (list : List ℕ) (i : ℕ) {it : ℕ} → get_elem? list i ≡ Some it → get_or list i 0 ≡ it
+got [] _ is = absurd (grind only is)
+got (_ ∷ _) zero is = grind only is
+got (_ ∷ rest) (suc i) is = got rest i is
+
+pub dictionary-at-returns : dictionary-at-returns-goal {𝓁}
+dictionary-at-returns known = elim known.if-i-len.branch [
+    inl way ↦ way.value-is ∙ sym (got known.args.list.now known.args.i way.element-list.is)
+  | inr way ↦ way.value-is ∙ sym (get_or-eq_default known.args.list.now 0 (omega (way.if-i-len.is, known.len.ensures.value)))
+  ]
+
+pub dictionary-ferment-loop-byte-preserved : dictionary-ferment-loop-byte-preserved-goal {𝓁}
+unfolding emit
+dictionary-ferment-loop-byte-preserved known = grind (auto, with_exact_clones, length-append)
+
+pub dictionary-ferment-returns-clause-exact : dictionary-ferment-returns-clause-exact-goal {𝓁}
+unfolding emit
+dictionary-ferment-returns-clause-exact known = grind auto
+
+-- Establish the selected fields before eliminating the distance option.
+pub dictionary-token-returns-clause-exact : dictionary-token-returns-clause-exact-goal {𝓁}
+dictionary-token-returns-clause-exact known =
+  let input = known.args.input.now in
+  let params = field input 24 9 in let tree = field input 37 4 in
+  let start = cond (eqb tree 1) 49 57 in
+  let start-is : start ≡ known.if-tree-eq1.start = elim known.if-tree-eq1.branch [
+      inl w ↦ grind only (known.bits-tree.ensures.value, w.if-tree-eq1.is, w.start-is)
+    | inr w ↦ grind only (known.bits-tree.ensures.value, w.if-tree-eq1.is, w.start-is) ] in
+  let cmd = field input (start + 4) 10 in
+  let cmd-is = ap (λ s. field input (s + 4) 10) start-is ∙ sym known.bits-command.ensures.value in
+  let insert = cmd / 8 % 8 in
+  let ins = ap (λ c. c / 8 % 8) cmd-is ∙ sym known.insert.is in
+  let parts = copy_code (136 + cmd % 8 + (cmd / 64 % 2) * 64) in
+  let parts-is = ap (λ c. copy_code (136 + c % 8 + (c / 64 % 2) * 64)) cmd-is
+        ∙ ap copy_code (sym known.normalized.is) ∙ sym known.copy_code-base.ensures.value in
+  let depth = cond (eqb params 504) 10 6 in
+  let depth-is : depth ≡ known.if-parameters-eq504.depth = elim known.if-parameters-eq504.branch [
+      inl w ↦ grind only (known.bits-parameters.ensures.value, w.if-parameters-eq504.is, w.depth-is)
+    | inr w ↦ grind only (known.bits-parameters.ensures.value, w.if-parameters-eq504.is, w.depth-is) ] in
+  let code = field input (start + 18) depth in
+  let code-is : code ≡ known.bits-symbol_code.result =
+        (λ i. field input (start-is i + 18) (depth-is i)) ∙ sym known.bits-symbol_code.ensures.value in
+  let chosen : cond (ltb cmd 128) 0 code ≡ known.if-command-lt128.code = elim known.if-command-lt128.branch [
+      inl w ↦ grind only (cmd-is, w.if-command-lt128.is, w.code-is)
+    | inr w ↦ grind only (cmd-is, code-is, w.if-command-lt128.is, w.code-is) ] in
+  let payload : start + 18 + depth ≡ known.payload.result = grind only (start-is, depth-is, known.payload.is) in
+  let extra = field input (start + 18 + depth) parts.1 in
+  let extra-is : extra ≡ known.bits-additional.result =
+        (λ i. field input (payload i) (parts-is i).1) ∙ sym known.bits-additional.ensures.value in
+  let pos = start + 18 + depth + parts.1 in
+  let pos-is : pos ≡ known.pos.result = (λ i. payload i + (parts-is i).1) ∙ sym known.pos.is in
+  let used : cond (eqb tree 5) insert 0 ≡ known.if-tree-eq5-3.used = elim known.if-tree-eq5-3.branch [
+      inl w ↦ grind only (ins, known.bits-tree.ensures.value, w.if-tree-eq5-3.is, w.used-is)
+    | inr w ↦ grind only (known.bits-tree.ensures.value, w.if-tree-eq5-3.is, w.used-is) ] in
+  let offset = known.in_ok-offset.field-0 in
+  let resolved : reference input (pos + cond (eqb tree 5) insert 0) (cond (ltb cmd 128) 0 code) params ≡ some offset =
+        (λ i. reference input (pos-is i + used i) (chosen i) (sym known.bits-parameters.ensures.value i))
+          ∙ sym known.reference-offset.ensures.exact ∙ known.in_ok-offset.is in
+  let g1 : (not (eqb params 0) && not (eqb params 504)) ≡ false = elim known.not-then-parameters-ne0.branch [
+      inl w ↦ grind only (known.bits-parameters.ensures.value, w.if-parameters-ne0.is)
+    | inr w ↦ grind only (known.bits-parameters.ensures.value, w.if-parameters-ne504.is) ] in
+  let g2 : not (eqb (field input 35 2) 0) ≡ false = grind only (known.bits.ensures.value, known.if-bits-ne0.is) in
+  let g3 : (not (eqb tree 1) && not (eqb tree 5)) ≡ false = elim known.not-then-tree-ne1.branch [
+      inl w ↦ grind only (known.bits-tree.ensures.value, w.if-tree-ne1.is)
+    | inr w ↦ grind only (known.bits-tree.ensures.value, w.if-tree-ne5.is) ] in
+  let g4 : (not (eqb (field input start 4) 1) || not (eqb (field input (start + 14) 4) 1)) ≡ false =
+        grind only (start-is, known.bits-2.ensures.value, known.if-bits-ne1.is,
+          known.bits-else-bits-ne1.ensures.value, known.if-bits-ne1-else-bits-ne1.is) in
+  let g5 : leb 256 cmd ≡ false = grind only (cmd-is, known.if-command-ge256.is) in
+  let g6 : (eqb tree 1 && ltb 1 insert) ≡ false = elim known.not-then-tree-eq1.branch [
+      inl w ↦ grind only (known.bits-tree.ensures.value, w.if-tree-eq1-2.is)
+    | inr w ↦ grind only (ins, w.if-insert-gt1.is) ] in
+  let g7 : (eqb tree 5 && not (eqb insert 2) && not (eqb insert 4)) ≡ false =
+        elim known.not-then-tree-eq5.branch [
+          inl w ↦ grind only (known.bits-tree.ensures.value, w.if-tree-eq5.is)
+        | inr more ↦ elim more [
+            inl w ↦ grind only (ins, w.if-insert-ne2.is)
+          | inr w ↦ grind only (ins, w.if-insert-ne4.is) ] ] in
+  let g8 : (eqb tree 5 && eqb (field input 41 8) (field input 49 8)) ≡ false =
+        elim known.not-then-tree-eq5-2.branch [
+          inl w ↦ grind only (known.bits-tree.ensures.value, w.if-tree-eq5-2.is)
+        | inr w ↦ grind only (w.bits-then-tree-eq5.ensures.value, w.bits-then-tree-eq5-2.ensures.value, w.if-bits-bits.is) ] in
+  let checks : (ltb known.copy_code-base.result.0 4 || ltb 24 known.copy_code-base.result.0 || ltb 3 known.copy_code-base.result.1) ≡ false =
+        grind only (known.if-base-lt4.is, known.if-base-gt24.is, known.if-width-gt3.is) in
+  let g9 : (ltb parts.0 4 || ltb 24 parts.0 || ltb 3 parts.1) ≡ false =
+        (λ i. ltb (parts-is i).0 4 || ltb 24 (parts-is i).0 || ltb 3 (parts-is i).1) ∙ checks in
+  let g10 : leb 520 code ≡ false = grind only (code-is, known.if-symbol_code-ge520.is) in
+  let available : ltb (24 - known.copy_code-base.result.0) known.bits-additional.result ≡ false = grind only known.if-additional-base.is in
+  let g11 : ltb (24 - parts.0) extra ≡ false = (λ i. ltb (24 - (parts-is i).0) (extra-is i)) ∙ available in
+  let pass : leb offset known.insert.result ≡ false = grind only known.if-offset-insert.is in
+  let accepted : token input ≡ cond (leb offset known.insert.result) none (some (known.insert.result, known.pos.result,
+        known.copy_code-base.result.0 + known.bits-additional.result, offset - known.insert.result - 1)) =
+    λ i. cond (g1 i) none (cond (g2 i) none (cond (g3 i) none (cond (g4 i) none
+      (cond (g5 i) none (cond (g6 i) none (cond (g7 i) none (cond (g8 i) none
+      (cond (g9 i) none (cond (g10 i) none (cond (g11 i) none
+        (elim (resolved i) as (λ _. Option (ℕ × ℕ × ℕ × ℕ)) [
+            none ↦ none
+          | some d ↦ cond (leb d (ins i)) none
+              (some (ins i, pos-is i, (parts-is i).0 + extra-is i, d - ins i - 1)) ]))))))))))) in
+  sym (accepted ∙ (λ i. cond (pass i) none (some (known.insert.result, known.pos.result,
+          known.copy_code-base.result.0 + known.bits-additional.result, offset - known.insert.result - 1))))
+
+-- Ranges use drop start (take end bytes). The dictionary describes each
+-- affix and the remaining word by starting position and byte count.
+take-empty : (n : ℕ) → (let it : List ℕ = take n [] in it) ≡ []
+take-empty zero = refl
+take-empty (suc _) = refl
+
+span : (xs : List ℕ) (start count : ℕ) →
+    drop start (take (start + count) xs) ≡ take count (drop start xs)
+span xs zero n = ap (λ k. take k xs) (let same : 0 + n ≡ n = omega in same)
+span [] (suc a) n =
+  ap (λ k. drop (suc a) (take k (let empty : List ℕ = [] in empty))) (let same : suc a + n ≡ suc (a + n) = omega in same)
+  ∙ sym (take-empty n)
+span (x ∷ xs) (suc a) n =
+  ap (λ k. drop (suc a) (take k (x ∷ xs))) (let same : suc a + n ≡ suc (a + n) = omega in same)
+  ∙ span xs a n
+
+-- Resolve the lookup before checking slices. The last length test is
+-- retained since render also has a contract for arbitrary command tuples.
+assembled : (input words out : List ℕ) (expected : ℕ) (cmd row : ℕ × ℕ × ℕ × ℕ) (skip count mode : ℕ) →
+  (ltb 4 cmd.0 || ltb 96 cmd.1 || ltb 24 cmd.2 || leb expected cmd.0) ≡ false →
+  lookup cmd.2 cmd.3 ≡ some row →
+  skip ≡ cond (leb 3 row.1 && leb row.1 11) (min (row.1 - 2) cmd.2) 0 →
+  count ≡ cmd.2 - skip - cond (leb 12 row.1) (min (row.1 - 11) cmd.2) 0 →
+  mode ≡ cond (leb row.1 2) row.1 0 →
+  (ltb (122784 - cmd.2) row.0 || ltb 20 row.1) ≡ false →
+  (ltb (length affixes) (row.2 / 16 + row.2 % 16) || ltb (length affixes) (row.3 / 16 + row.3 % 16)) ≡ false →
+  cmd.0 + row.2 % 16 + count + row.3 % 16 ≡ expected →
+  out ≡ emit mode (take count (drop (row.0 + skip) words))
+          (literals input cmd.0 cmd.1 ++ take (row.2 % 16) (drop (row.2 / 16) affixes))
+          ++ take (row.3 % 16) (drop (row.3 / 16) affixes) →
+  render input expected words cmd ≡ cond (eqb (length out) expected) (some out) none
+assembled input words out expected cmd row skip count mode ready hit skipped counted how room fits total bytes =
+  let finish : List ℕ → Option (List ℕ) = λ xs. cond (eqb (length xs) expected) (some xs) none in
+  let tail : (ℕ × ℕ × ℕ × ℕ) → Option (List ℕ) = λ item.
+        let n = cmd.2 in let kind = item.1 in
+        let first = cond (leb 3 kind && leb kind 11) (min (kind - 2) n) 0 in
+        let size = n - first - cond (leb 12 kind) (min (kind - 11) n) 0 in
+        let prefix = take (item.2 % 16) (drop (item.2 / 16) affixes) in
+        let suffix = take (item.3 % 16) (drop (item.3 / 16) affixes) in
+        let body = take size (drop (item.0 + first) words) in
+        let rendered = emit (cond (leb kind 2) kind 0) body (literals input cmd.0 cmd.1 ++ prefix) ++ suffix in
+        cond (ltb (122784 - n) item.0 || ltb 20 kind) none
+          (cond (ltb (length affixes) (item.2 / 16 + item.2 % 16) || ltb (length affixes) (item.3 / 16 + item.3 % 16)) none
+            (cond (not (eqb (cmd.0 + item.2 % 16 + size + item.3 % 16) expected)) none (finish rendered))) in
+  let picked : render input expected words cmd ≡ tail row =
+        λ i. cond (ready i) none (elim (hit i) [ none ↦ none | some item ↦ tail item ]) in
+  let size = cmd.2 - cond (leb 3 row.1 && leb row.1 11) (min (row.1 - 2) cmd.2) 0
+               - cond (leb 12 row.1) (min (row.1 - 11) cmd.2) 0 in
+  let size-is : count ≡ size = counted ∙ ap (λ s. cmd.2 - s - cond (leb 12 row.1) (min (row.1 - 11) cmd.2) 0) skipped in
+  let full : not (eqb (cmd.0 + row.2 % 16 + size + row.3 % 16) expected) ≡ false = grind only (size-is, total) in
+  picked ∙ (λ i. cond (room i) none (cond (fits i) none (cond (full i) none
+    (finish (emit (sym how i) (take (sym size-is i) (drop (row.0 + sym skipped i) words))
+       (literals input cmd.0 cmd.1 ++ take (row.2 % 16) (drop (row.2 / 16) affixes))
+       ++ take (row.3 % 16) (drop (row.3 / 16) affixes)))))) ∙ ap finish (sym bytes)
+
+pub dictionary-render-returns-then-len-expected-clause-exact : dictionary-render-returns-then-len-expected-clause-exact-goal {𝓁}
+dictionary-render-returns-then-len-expected-clause-exact known =
+  let input = known.args.input.now in let words = known.args.words.now in
+  let cmd = known.args.command in let row = known.in_ok-offset.field-0 in
+  let out = known.borrow-extend_from_slice-2.new in
+  let a = known.a.result in let b = known.b.result in let pos = cmd.1 in
+  let first : known.if-insert-eq1.out ≡ cond (eqb cmd.0 1) [ a ] [] = elim known.if-insert-eq1.branch [
+      inl w ↦ grind only (w.if-insert-eq1.is, w.out-is, w.push.ensures.value, known.with_capacity-out.ensures.value)
+    | inr w ↦ grind only (w.if-insert-eq1.is, w.out-is, known.with_capacity-out.ensures.value) ] in
+  let pair : known.if-insert-ge2.out ≡ cond (leb 2 cmd.0)
+        ((known.if-insert-eq1.out ++ [ symbol input pos a b ]) ++ [ symbol input (pos + 1) a b ])
+        known.if-insert-eq1.out = elim known.if-insert-ge2.branch [
+      inl w ↦ grind only (w.if-insert-ge2.is, w.out-is, w.push-then-insert-ge2.ensures.value,
+         w.push-then-insert-ge2-2.ensures.value, w.symbol.ensures.value, w.symbol-then-insert-ge2.ensures.value)
+    | inr w ↦ grind only (w.if-insert-ge2.is, w.out-is) ] in
+  let four : known.if-insert-eq4.out ≡ cond (eqb cmd.0 4)
+        ((known.if-insert-ge2.out ++ [ symbol input (pos + 2) a b ]) ++ [ symbol input (pos + 3) a b ])
+        known.if-insert-ge2.out = elim known.if-insert-eq4.branch [
+      inl w ↦ grind only (w.if-insert-eq4.is, w.out-is, w.push-then-insert-eq4.ensures.value,
+         w.push-then-insert-eq4-2.ensures.value, w.symbol-then-insert-eq4.ensures.value, w.symbol-then-insert-eq4-2.ensures.value)
+    | inr w ↦ grind only (w.if-insert-eq4.is, w.out-is) ] in
+  let a-is : a ≡ field input 41 8 % 256 = sym (mod-eq_of_lt known.a.range) ∙ ap (λ x. x % 256) (known.a.is ∙ known.bits.ensures.value) in
+  let b-is : b ≡ field input 49 8 % 256 = sym (mod-eq_of_lt known.b.range) ∙ ap (λ x. x % 256) (known.b.is ∙ known.bits-2.ensures.value) in
+  let seed : known.if-insert-eq4.out ≡ literals input cmd.0 cmd.1 = grind only (first, pair, four, a-is, b-is) in
+  let left : known.borrow-extend_from_slice.new ≡ known.if-insert-eq4.out ++ known.index.result.now =
+        grind only (with_exact_clones, known.extend_from_slice.ensures.value) in
+  let right : out ≡ known.borrow-ferment.new ++ known.index-3.result.now =
+        grind only (with_exact_clones, known.extend_from_slice-2.ensures.value) in
+  let prefix = known.index.ensures.value ∙ span affixes known.before-2.result (row.2 % 16) in
+  let suffix = known.index-3.ensures.value ∙ span affixes known.after.result (row.3 % 16) in
+  let body = known.index-2.ensures.value ∙ span words known.begin.result known.saturating_sub-count.result in
+  let same = assembled input words out known.args.expected cmd row
+        known.after-if-kind-ge3.skip known.saturating_sub-count.result known.if-kind-le2.mode
+        (grind only (known.if-insert-gt4.is, known.if-pos-gt96.is, known.if-n-gt24.is, known.if-insert-expected.is))
+        (sym known.lookup-offset.ensures.exact ∙ known.in_ok-offset.is)
+        (grind auto) (grind auto) (grind auto)
+        (grind only (known.if-offset-n.is, known.if-kind-gt20.is))
+        (grind only (known.if-before-len.is, known.if-after-len.is, known.len.ensures.value,
+          known.len-else-before-len.ensures.value, known.before-2.is, known.after.is))
+        known.if-insert-expected-2.is
+        (grind only (right, known.ferment.ensures.exact, left, seed, prefix, suffix, body,
+          known.before-2.is, known.after.is, known.begin.is)) in
+  let test : eqb (length out) known.args.expected ≡ false = grind only (known.len-2.ensures.value, known.if-len-expected.is) in
+  sym (same ∙ (λ i. cond (test i) (some out) none))
+
+pub dictionary-render-returns-clause-exact : dictionary-render-returns-clause-exact-goal {𝓁}
+dictionary-render-returns-clause-exact known =
+  let input = known.args.input.now in let words = known.args.words.now in
+  let cmd = known.args.command in let row = known.in_ok-offset.field-0 in
+  let out = known.borrow-extend_from_slice-2.new in
+  let a = known.a.result in let b = known.b.result in let pos = cmd.1 in
+  let first : known.if-insert-eq1.out ≡ cond (eqb cmd.0 1) [ a ] [] = elim known.if-insert-eq1.branch [
+      inl w ↦ grind only (w.if-insert-eq1.is, w.out-is, w.push.ensures.value, known.with_capacity-out.ensures.value)
+    | inr w ↦ grind only (w.if-insert-eq1.is, w.out-is, known.with_capacity-out.ensures.value) ] in
+  let pair : known.if-insert-ge2.out ≡ cond (leb 2 cmd.0)
+        ((known.if-insert-eq1.out ++ [ symbol input pos a b ]) ++ [ symbol input (pos + 1) a b ])
+        known.if-insert-eq1.out = elim known.if-insert-ge2.branch [
+      inl w ↦ grind only (w.if-insert-ge2.is, w.out-is, w.push-then-insert-ge2.ensures.value,
+         w.push-then-insert-ge2-2.ensures.value, w.symbol.ensures.value, w.symbol-then-insert-ge2.ensures.value)
+    | inr w ↦ grind only (w.if-insert-ge2.is, w.out-is) ] in
+  let four : known.if-insert-eq4.out ≡ cond (eqb cmd.0 4)
+        ((known.if-insert-ge2.out ++ [ symbol input (pos + 2) a b ]) ++ [ symbol input (pos + 3) a b ])
+        known.if-insert-ge2.out = elim known.if-insert-eq4.branch [
+      inl w ↦ grind only (w.if-insert-eq4.is, w.out-is, w.push-then-insert-eq4.ensures.value,
+         w.push-then-insert-eq4-2.ensures.value, w.symbol-then-insert-eq4.ensures.value, w.symbol-then-insert-eq4-2.ensures.value)
+    | inr w ↦ grind only (w.if-insert-eq4.is, w.out-is) ] in
+  let a-is : a ≡ field input 41 8 % 256 = sym (mod-eq_of_lt known.a.range) ∙ ap (λ x. x % 256) (known.a.is ∙ known.bits.ensures.value) in
+  let b-is : b ≡ field input 49 8 % 256 = sym (mod-eq_of_lt known.b.range) ∙ ap (λ x. x % 256) (known.b.is ∙ known.bits-2.ensures.value) in
+  let seed : known.if-insert-eq4.out ≡ literals input cmd.0 cmd.1 = grind only (first, pair, four, a-is, b-is) in
+  let left : known.borrow-extend_from_slice.new ≡ known.if-insert-eq4.out ++ known.index.result.now =
+        grind only (with_exact_clones, known.extend_from_slice.ensures.value) in
+  let right : out ≡ known.borrow-ferment.new ++ known.index-3.result.now =
+        grind only (with_exact_clones, known.extend_from_slice-2.ensures.value) in
+  let prefix = known.index.ensures.value ∙ span affixes known.before-2.result (row.2 % 16) in
+  let suffix = known.index-3.ensures.value ∙ span affixes known.after.result (row.3 % 16) in
+  let body = known.index-2.ensures.value ∙ span words known.begin.result known.saturating_sub-count.result in
+  let same = assembled input words out known.args.expected cmd row
+        known.after-if-kind-ge3.skip known.saturating_sub-count.result known.if-kind-le2.mode
+        (grind only (known.if-insert-gt4.is, known.if-pos-gt96.is, known.if-n-gt24.is, known.if-insert-expected.is))
+        (sym known.lookup-offset.ensures.exact ∙ known.in_ok-offset.is)
+        (grind auto) (grind auto) (grind auto)
+        (grind only (known.if-offset-n.is, known.if-kind-gt20.is))
+        (grind only (known.if-before-len.is, known.if-after-len.is, known.len.ensures.value,
+          known.len-else-before-len.ensures.value, known.before-2.is, known.after.is))
+        known.if-insert-expected-2.is
+        (grind only (right, known.ferment.ensures.exact, left, seed, prefix, suffix, body,
+          known.before-2.is, known.after.is, known.begin.is)) in
+  let test : eqb (length out) known.args.expected ≡ true = grind only (known.len-2.ensures.value, known.if-len-expected.is) in
+  sym (same ∙ (λ i. cond (test i) (some out) none))
