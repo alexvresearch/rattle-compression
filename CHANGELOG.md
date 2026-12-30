@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Brotli reads streams where a transform trims a dictionary word to nothing. They are valid and were refused.
+
 ## 0.2.0
 
 Programs for 0.1.0 still build. New in this release: reading and writing in pieces, errors that say why,

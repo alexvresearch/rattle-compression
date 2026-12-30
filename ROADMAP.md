@@ -16,7 +16,7 @@ The original tools and their format documents are the reference: zlib, `snappy`,
 | Dictionaries | Made from samples, as plain content for every format that takes one | No Zstandard tables |
 | Checksums | CRC32, CRC32C, Adler-32, with incremental updates | |
 | Pages | Every format above except zlib and framed Snappy, per-page and total output limits, segmented input with a wire limit | |
-| Brotli | [Multi-block reads](compression_brotli/STREAM.md) with an output limit, windows 10–24, stored streams with incremental writes, [ASCII assets](compression_brotli/TEXT.md) and [byte runs](API.md#write-a-repeated-byte) | Whole-file input. Static references require the RFC dictionary. Zero-output dictionary transforms are rejected. The text writer takes at most 65,536 bytes. |
+| Brotli | [Multi-block reads](compression_brotli/STREAM.md) with an output limit, windows 10–24, stored streams with incremental writes, [ASCII assets](compression_brotli/TEXT.md) and [byte runs](API.md#write-a-repeated-byte) | Whole-file input. Static references require the RFC dictionary. The text writer takes at most 65,536 bytes. |
 | Parquet | Version 2 pages, levels, PLAIN INT32, BYTE_ARRAY, INT64, dictionary indices, columns inside lists and checks of header numbers | No Thrift, other types or version 1 pages |
 
 Snappy and LZ4 support incremental writing. The Snappy reader accepts split input

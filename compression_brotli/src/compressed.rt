@@ -175,7 +175,7 @@ fn static_word(words: &[u8], expected: usize, size: usize, offset: usize, next: 
     ensures cache { (it : _) → result ≡ Some it → (it.recent ≡ state.recent) × (it.pos ≡ next) }
     ensures progress {
         (it : _) → result ≡ Some it →
-        (length state.out + 1 ≤ length it.out) × (length it.out ≤ expected)
+        (length state.out ≤ length it.out) × (length it.out ≤ expected)
     }
 {
     let used = state.out.len();
@@ -217,13 +217,14 @@ fn step(input: &[u8], words: &[u8], end: usize, trees: &Trees, expected: usize, 
 }
 
 fn body(input: &[u8], words: &[u8], start: usize, end: usize, trees: &Trees, expected: usize) -> Option<State>
+    requires room { expected + end ≤ 8454144 }
     ensures { result ≡ block.body input.now words.now start end trees.now expected }
 {
     let mut state = State { pos: start, out: Vec::new(), recent: distance::initial() };
-    // A transformed word must emit at least one byte.
-    // Bound the command count independently of the bit cursor. Singleton
-    // codes can produce output without consuming bits.
-    let mut left = expected;
+    // Bound the command count. Singleton codes can produce output without
+    // consuming bits. A word trimmed to nothing produces no output, but its
+    // distance is at least 34817, which takes extra bits.
+    let mut left = expected + end.saturating_sub(start);
     while left > 0 {
         if state.out.len() == expected { return Some(state); }
         state = step(input, words, end, trees, expected, state)?;
@@ -275,8 +276,7 @@ pub fn decode(input: &[u8], expected: usize) -> Option<Vec<u8>>
 
 /// Decode the same single-block layout with RFC 7932 Appendix A supplied
 /// by the caller. Check the dictionary length and trust its contents.
-/// The transformed word must emit at least one byte and fit the declared
-/// output length. History copies can reference those emitted bytes.
+/// The transformed word must fit the declared output length. History copies can reference those emitted bytes.
 pub fn decode_with_dictionary(input: &[u8], expected: usize, words: &[u8]) -> Option<Vec<u8>>
     ensures compressed { result ≡ block.decode_with_dictionary input.now expected words.now }
     ensures output_length { (out : _) → result ≡ Some out → (length out ≡ expected) × (1 ≤ expected) × (expected ≤ 65536) × (length words.now ≡ 122784) }

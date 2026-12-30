@@ -176,7 +176,7 @@ commands_from input words end codes expected wbits (suc left) state =
 abbrev compressed : Bytes → Bytes → ℕ → ℕ → ℕ → ℕ → stream-Cursor → Option stream-Cursor
 compressed input words end wbits expected size state =
   bind (setup input end state) (λ setup_result.
-  bind (commands_from input words end setup_result.0 expected wbits size setup_result.1) (λ after.
+  bind (commands_from input words end setup_result.0 expected wbits (size + (end - setup_result.1.cursor.pos)) setup_result.1) (λ after.
     cond (eqb (length after.out) expected) (some after) none))
 
 abbrev pub payload : Bytes → Bytes → ℕ → ℕ → ℕ → ℕ → stream-Cursor → Option stream-Cursor
@@ -219,7 +219,7 @@ blocks input words end wbits limit start =
 abbrev pub decode : Bytes → Bytes → ℕ → Option Bytes
 decode input words limit =
   let end = length input * 8 in
-  cond (ltb 2305843009213693951 (length input)) none
+  cond (ltb 1152921504606846975 (length input)) none
     (bind (window input end) (λ win.
      bind (blocks input words end win.0 limit win.1) (λ state.
        cond (ltb limit (length state.out)) none

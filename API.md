@@ -148,9 +148,9 @@ copies. The transformed bytes count towards the declared size and
 become available for subsequent copies. Dictionary references leave
 the four recent history distances unchanged.
 
-The reader rejects a transform that emits no bytes, even if another
-command could complete the block. Every command therefore contributes
-at least one byte, limiting the command count to `expected`.
+A transform may leave out the whole word and emit no bytes. Such a
+command still reads bits, so the bytes to write plus the bits to read
+limit the command count.
 The [dictionary packet tests](tests/brotli_lexicon.rt) cover CSS, text
 and a history copy immediately after a transformed word.
 

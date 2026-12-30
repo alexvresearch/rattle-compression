@@ -141,7 +141,7 @@ commands_from input words end trees expected (suc left) state =
 
 abbrev pub body : List ℕ → List ℕ → ℕ → ℕ → compressed-Trees → ℕ → Option compressed-State
 body input words start end trees expected =
-  commands_from input words end trees expected expected
+  commands_from input words end trees expected (expected + (end - start))
     (record { pos = start; out = []; recent = dist.initial; })
 
 abbrev pub finish : List ℕ → ℕ → ℕ → Bool → Option Bool

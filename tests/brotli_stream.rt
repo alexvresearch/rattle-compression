@@ -70,6 +70,15 @@ fn main() {
     assert!(decode_with_dictionary(&word, 7, &words).is_none());
     assert!(decode_with_dictionary(&word, 8, &words[1..]).is_none());
     let empty = [27, 0, 0, 0, 32, 130, 10, 1, 65, 66, 77, 128, 0];
-    assert!(decode_with_dictionary(&empty, 1, &words).is_none());
+    assert_eq!(decode_with_dictionary(&empty, 1, &words), Some(b"A".to_vec()));
+    assert!(decode_with_dictionary(&empty, 0, &words).is_none());
+    assert!(decode_with_dictionary(&empty[..12], 1, &words).is_none());
+    // Forty words trimmed to nothing before any output.
+    let forty = [27, 1, 0, 0, 32, 194, 74, 16, 73, 66, 181, 128, 88, 64, 44, 32, 22, 16,
+                 11, 136, 5, 196, 2, 98, 1, 177, 128, 88, 64, 44, 32, 22, 16, 11, 136, 5,
+                 196, 2, 98, 1, 177, 128, 88, 64, 44, 32, 22, 16, 11, 136, 5, 196, 2, 98,
+                 1, 177, 128, 88, 64, 44, 32, 22, 16, 11, 136, 5, 196, 2, 98, 1, 177, 128,
+                 88, 64, 44, 32, 22, 16, 11, 136, 5, 196, 2, 98, 1, 9];
+    assert_eq!(decode_with_dictionary(&forty, 2, &words), Some(b"aa".to_vec()));
     println!("Brotli complete streams ok");
 }

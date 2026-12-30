@@ -48,9 +48,16 @@ fn main() {
     check(&words, &[27, 11, 0, 0, 164, 194, 196, 194, 148, 8, 24], b"aabbcampaign");
 
     // Transform 34 drops all four bytes before a terminal literal A.
-    // A zero-length reference is deliberately outside the supported subset.
     let empty = [27, 0, 0, 0, 32, 130, 10, 1, 65, 66, 77, 128, 0];
-    assert!(decode_with_dictionary(&empty, 1, &words).is_none());
+    check(&words, &empty, b"A");
+    // The same between two insertions, and forty of them before any output.
+    check(&words, &[27, 2, 0, 0, 32, 194, 74, 17, 73, 66, 85, 128, 4], b"aaa");
+    let forty = [27, 1, 0, 0, 32, 194, 74, 16, 73, 66, 181, 128, 88, 64, 44, 32, 22, 16,
+                 11, 136, 5, 196, 2, 98, 1, 177, 128, 88, 64, 44, 32, 22, 16, 11, 136, 5,
+                 196, 2, 98, 1, 177, 128, 88, 64, 44, 32, 22, 16, 11, 136, 5, 196, 2, 98,
+                 1, 177, 128, 88, 64, 44, 32, 22, 16, 11, 136, 5, 196, 2, 98, 1, 177, 128,
+                 88, 64, 44, 32, 22, 16, 11, 136, 5, 196, 2, 98, 1, 9];
+    check(&words, &forty, b"aa");
     let invalid = [27, 7, 0, 0, 36, 0, 194, 144, 104, 9, 200]; // transform 121
     assert!(decode_with_dictionary(&invalid, 8, &words).is_none());
 

@@ -9,7 +9,7 @@ use Rattle.compression_brotli.specs.Compressed as block
 use Rattle.compression_brotli.specs.Stream as br
 from Rattle.compression_brotli.specs.Distance use copied
 from Rattle.compression_brotli.specs.Dictionary use emit
-from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌, ◌<◌, ◌*◌
+from Prim.Native.Nat use ◌-◌, ℕ, ◌+◌, ◌≤◌, ◌<◌, ◌*◌
 from native.List use length
 from std.Bool use true
 from std.List use List, ◌++◌
@@ -153,7 +153,7 @@ stream-commands = record {
   loop-left = λ now. br.commands_from now.input.now now.words.now now.end now.codes.now
       now.expected now.wbits now.left now.state
     ≡ br.commands_from now.input.now now.words.now now.end now.codes.now
-      now.expected now.wbits now.size now.args.prior;
+      now.expected now.wbits (now.size + (now.end - now.args.prior.cursor.pos)) now.args.prior;
 }
 
 abbrev pub stream-blocks : goal.stream-blocks-given {0}

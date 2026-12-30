@@ -185,5 +185,5 @@ word words n id room =
     | some row ↦
       let omit = cond (leb 12 row.1) (row.1 - 11) (cond (leb 3 row.1) (row.1 - 2) 0) in
       let size = row.2 % 16 + (n - omit) + row.3 % 16 in
-      cond (eqb size 0 || ltb room size) none (render [] size words (0, 0, n, id))
+      cond (ltb room size) none (cond (eqb size 0) (some []) (render [] size words (0, 0, n, id)))
     ])

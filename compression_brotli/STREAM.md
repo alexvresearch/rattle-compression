@@ -22,11 +22,11 @@ preserves the history and recent distances across blocks. See
 [RFC 7932 sections 9 and 10](https://www.rfc-editor.org/rfc/rfc7932.html#section-9).
 
 A truncated packet, nonzero fill, trailing bytes, a length above the
-limit, or an unsupported encoding returns `None`. One valid form outside
-the supported subset is a [section 8](https://www.rfc-editor.org/rfc/rfc7932.html#section-8)
-dictionary transform that omits the entire word and emits no bytes.
-Requiring each completed command to emit a byte or more bounds the
-number of commands by the declared output size even for zero-bit codes.
+limit, or a malformed field returns `None`. A
+[section 8](https://www.rfc-editor.org/rfc/rfc7932.html#section-8) dictionary
+transform may omit the entire word and emit no bytes. Its distance is at
+least 34,817, which takes extra bits. So each command writes a byte or reads
+a bit, and that bounds their number even for zero-bit codes.
 
 Run `./run tests/brotli_stream.rt` from the repository root. With the
 Brotli 1.2.1 CLI on PATH, `python3 tests/brotli_stream_interop.py`

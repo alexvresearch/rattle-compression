@@ -12,7 +12,7 @@ use crate::switches;
 use crate::switches::Blocks;
 
 ghost { use Rattle.compression_brotli.specs.Stream as br };
-ghost { from Prim.Native.Nat use ◌≤◌, ◌+◌ };
+ghost { from Prim.Native.Nat use ◌≤◌, ◌+◌, ◌-◌ };
 ghost { from native.List use length };
 ghost { from std.List use [] };
 ghost { from RattleGenerated.Prelude use Some };
@@ -245,11 +245,13 @@ fn step(input: &[u8], words: &[u8], end: usize, codes: &Tables, expected: usize,
 
 fn commands(input: &[u8], words: &[u8], end: usize, codes: &Tables, expected: usize,
             wbits: usize, size: usize, prior: Body) -> Option<Cursor>
-    ensures { result ≡ br.commands_from input.now words.now end codes.now expected wbits size prior }
+    requires room { (size ≤ 16777216) × (end ≤ 9223372036854775800) }
+    ensures { result ≡ br.commands_from input.now words.now end codes.now expected wbits (size + (end - prior.cursor.pos)) prior }
 {
-    // Singleton codes need no bits, so use a byte budget for commands.
+    // Singleton codes need no bits, and a word trimmed to nothing writes no byte
+    // but reads bits of its distance. So a command takes a byte or a bit.
     let mut state = prior;
-    let mut left = size;
+    let mut left = size + end.saturating_sub(state.cursor.pos);
     while left > 0 {
         if state.cursor.out.len() == expected { return Some(state.cursor); }
         state = step(input, words, end, codes, expected, wbits, state)?;
@@ -260,6 +262,7 @@ fn commands(input: &[u8], words: &[u8], end: usize, codes: &Tables, expected: us
 
 fn payload(input: &[u8], words: &[u8], end: usize, wbits: usize, limit: usize,
         kind: usize, mut state: Cursor) -> Option<Cursor>
+    requires room { end ≤ 9223372036854775800 }
     ensures { result ≡ br.payload input.now words.now end wbits limit kind state }
 {
     if kind > 2 { return None; }
@@ -283,6 +286,7 @@ fn payload(input: &[u8], words: &[u8], end: usize, wbits: usize, limit: usize,
 
 fn block(input: &[u8], words: &[u8], end: usize, wbits: usize, limit: usize,
          mut state: Cursor) -> Option<Cursor>
+    requires room { end ≤ 9223372036854775800 }
     ensures { result ≡ br.block input.now words.now end wbits limit state }
 {
     let (last, empty, p) = flags(input, state.pos, end)?;
@@ -300,6 +304,7 @@ fn block(input: &[u8], words: &[u8], end: usize, wbits: usize, limit: usize,
 
 fn blocks(input: &[u8], words: &[u8], end: usize, wbits: usize, limit: usize, start: usize)
     -> Option<Cursor>
+    requires room { end ≤ 9223372036854775800 }
     ensures { result ≡ br.blocks input.now words.now end wbits limit start }
 {
     let mut state = Cursor { pos: start, last: false, out: Vec::new(), recent: initial() };
@@ -318,7 +323,7 @@ fn decode(input: &[u8], words: &[u8], limit: usize) -> Option<Vec<u8>>
     ensures { result ≡ br.decode input.now words.now limit }
     ensures bound { (out : _) → result ≡ Some out → length out ≤ limit }
 {
-    if input.len() > 2305843009213693951 { return None; }
+    if input.len() > 1152921504606846975 { return None; }
     let end = input.len() * 8;
     let (wbits, start) = window(input, end)?;
     let state = blocks(input, words, end, wbits, limit, start)?;
@@ -337,7 +342,7 @@ pub fn decode_within(input: &[u8], limit: usize) -> Option<Vec<u8>>
 }
 
 /// As above, using caller-supplied RFC 7932 Appendix A bytes. Contents
-/// are trusted. Word transforms producing no bytes are unsupported.
+/// are trusted.
 pub fn decode_with_dictionary(input: &[u8], limit: usize, words: &[u8]) -> Option<Vec<u8>>
     ensures exact { result ≡ br.with_dictionary input.now limit words.now }
     ensures bound { (out : _) → result ≡ Some out → length out ≤ limit }
