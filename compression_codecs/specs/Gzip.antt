@@ -285,6 +285,29 @@ after_header text = on_some (taken 10 text) (λ it. cond (eqb (get_or it.0 0 0) 
   (on_some (if_on (on (get_or it.0 3 0) 4) after_extra it.1) (λ rest. on_some (if_on (on (get_or it.0 3 0) 8) after_zero rest) (λ rest.
     on_some (if_on (on (get_or it.0 3 0) 16) after_zero rest) (if_on (on (get_or it.0 3 0) 2) (after_check text))))) none)
 
+-- The bytes before the first zero, and those after it.
+abbrev pub up_to_zero : List ℕ → Read
+up_to_zero [] = none
+up_to_zero (byte ∷ rest) = cond (eqb byte 0) (some ([], rest)) (on_some (up_to_zero rest) (λ it. some (byte ∷ it.0, it.1)))
+
+abbrev pub extra_in : List ℕ → Read
+extra_in text = on_some (number_in 2 text) (λ size. taken size.0 size.1)
+
+abbrev pub field_if : (goes : Bool) → (List ℕ → Read) → List ℕ → Option (Option (List ℕ) × List ℕ)
+field_if goes next text = cond goes (on_some (next text) (λ it. some (some it.0, it.1))) (some (none, text))
+
+-- The first ten bytes, the extra field, the name and the comment of a header, and what comes after it.
+abbrev pub details_in : List ℕ → Option ((List ℕ × Option (List ℕ) × Option (List ℕ) × Option (List ℕ)) × List ℕ)
+details_in text = on_some (taken 10 text) (λ it. cond (eqb (get_or it.0 0 0) 31 && (eqb (get_or it.0 1 0) 139 && (eqb (get_or it.0 2 0) 8 && ltb (get_or it.0 3 0) 32)))
+  (on_some (field_if (on (get_or it.0 3 0) 4) extra_in it.1) (λ extra. on_some (field_if (on (get_or it.0 3 0) 8) up_to_zero extra.1) (λ name.
+    on_some (field_if (on (get_or it.0 3 0) 16) up_to_zero name.1) (λ comment. on_some (if_on (on (get_or it.0 3 0) 2) (after_check text) comment.1) (λ rest.
+      some ((it.0, extra.0, name.0, comment.0), rest)))))) none)
+
+-- What the first ten bytes say: is it text, when it changed, how it was packed, and on which system.
+abbrev pub start_says : (start : List ℕ) → Bool × ℕ × ℕ × ℕ
+start_says start = (on (get_or start 3 0) 1,
+  get_or start 4 0 + 256 * (get_or start 5 0 + 256 * (get_or start 6 0 + 256 * get_or start 7 0)), get_or start 8 0, get_or start 9 0)
+
 -- After the blocks: the checksum and the size of this member's output.
 abbrev pub after_member : (start : ℕ) → (out text : List ℕ) → Read
 after_member start out text = on_some (number_in 4 text) (λ sum. on_some (number_in 4 sum.1) (λ size.

@@ -162,6 +162,13 @@ gzip-after_zero = record {
   loop-cursor-measure = λ now. length now.cursor.rest.now;
 }
 
+abbrev pub gzip-zero_at : goal.gzip-zero_at-given {0}
+gzip-zero_at = record {
+  loop-n = λ now. (now.n ≤ length now.args.text.now)
+    × (specs.up_to_zero now.args.text.now ≡ specs.on_some (specs.up_to_zero (drop now.n now.args.text.now)) (λ it. Some (take now.n now.args.text.now ++ it.0, it.1)));
+  loop-n-measure = λ now. length now.args.text - now.n;
+}
+
 abbrev pub gzip-decode_within : goal.gzip-decode_within-given {0}
 gzip-decode_within = record {
   loop-cursor = λ now. (length now.out ≤ now.limit) × ((steps : ℕ) × (length now.cursor.rest.now ≤ steps)

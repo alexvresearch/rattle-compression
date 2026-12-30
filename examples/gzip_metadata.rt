@@ -14,6 +14,9 @@ fn main() {
     let mut remaining = 1024usize;
     let mut count = 0usize;
     while !rest.is_empty() {
+        let (details, _) = gzip::describe(rest).unwrap();
+        assert_eq!(details.name.unwrap(), if count == 0 { b"north.csv" } else { b"south.csv" });
+        assert_eq!(details.mtime, 1700000000);
         let (rows, tail) = gzip::decode_member(rest, remaining).unwrap();
         assert_eq!(rows, if count == 0 { b"north,12\n".to_vec() } else { b"south,97\n".to_vec() });
         remaining -= rows.len();

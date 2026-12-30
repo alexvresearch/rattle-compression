@@ -33,6 +33,7 @@ pub mod Headers
 pub mod Sealing
 pub mod Pouring
 pub mod Wrapping
+pub mod Details
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.compression_codecs.crate.proofs.Older use older-at, older-later, older-none, older-set

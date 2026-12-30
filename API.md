@@ -426,8 +426,26 @@ contains a zero or the combined cost exceeds the budget.
 
 Concatenate complete members to store several batches. Each carries its
 own CRC32 and uncompressed length. The existing `decode` and `decode_within`
-readers join their contents and discard the metadata. The existing writers
+readers join their contents and leave out the metadata. The existing writers
 still omit both text fields and use timestamp zero.
+
+`gzip::describe(input)` reads those fields back. It returns
+`Option<(Details<'_>, &[u8])>` without unpacking or copying anything.
+
+| Field of `Details` | Meaning |
+| --- | --- |
+| `name`, `comment`, `extra` | `Option<&[u8]>`. An empty field is `Some`, a missing one `None`. |
+| `mtime` | Seconds since 1970, or zero if unknown |
+| `text` | The writer believed that the data is text |
+| `effort` | 2 for the writer's slowest method, 4 for its fastest |
+| `system` | The file system, such as 3 for Unix or 255 for unknown |
+
+The second part of the result starts at the DEFLATE data. The call accepts
+exactly the headers that `decode_member` accepts, with their header checksum,
+and says nothing about the data. Anyone can write any name into a file, so
+don't use it as a path unchecked. To list an archive, call `describe` and
+then `decode_member` on the same input, as in
+[two named CSV batches](examples/gzip_metadata.rt).
 
 ## Reading one GZIP member
 
@@ -441,7 +459,7 @@ bytes. The call leaves it unchecked.
 A missing, incomplete, damaged or oversized first member returns `None`.
 Retain the complete input for a retry. There is no partial output or
 separate indication of truncation. The limit covers decoded data only.
-The reader scans and discards optional header fields.
+The reader skips optional header fields, which `describe` returns.
 
 For an archive, keep passing the suffix until it is empty. Subtract each
 batch length from the remaining output budget as in

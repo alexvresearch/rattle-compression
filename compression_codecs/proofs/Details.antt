@@ -1,0 +1,167 @@
+-- What a GZIP header says, and that the same headers are accepted as for reading.
+from RattleGenerated.Prelude use ThisTarget
+mod Details {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_codecs.crate.needs as needs
+from Prim.Native.Nat use suc, ℕ, ◌+◌
+from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use opens, take-more
+from Rattle.compression_codecs.specs.Gzip use after_check, after_extra, after_header, after_zero, details_in, extra_in, field_if, if_on, on, start_says, up_to_zero
+from Rattle.compression_codecs.specs.Snappy use Read, number_in, on_some, taken
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Text : Type 0
+Text = List ℕ
+
+abbrev Said : Type 0
+Said = Text × Option Text × Option Text × Option Text
+
+-- What comes after a part, without the part.
+abbrev pub after : {A : Type 0} → Option (A × Text) → Option Text
+after it = on_some it (λ it. some it.1)
+
+in-turn : {A B C : Type 0} (it : Option A) (f : A → Option B) (g : B → Option C) → on_some it (λ x. on_some (f x) g) ≡ on_some (on_some it f) g
+in-turn none _ _ = refl
+in-turn (some _) _ _ = refl
+
+zero-same : (text : Text) → after_zero text ≡ after (up_to_zero text)
+unfolding after
+zero-same [] = refl
+zero-same (byte ∷ rest) = by (eqb byte 0) (up_to_zero rest) (after_zero rest) (zero-same rest)
+  where
+    by : (none? : Bool) (front : Read) (plain : Option Text) → plain ≡ after front
+      → cond none? (some rest) plain ≡ after (cond none? (some ([], rest)) (on_some front (λ it. some (byte ∷ it.0, it.1))))
+    by true _ _ _ = refl
+    by false none _ same = same
+    by false (some _) _ same = same
+
+extra-same : (text : Text) → after_extra text ≡ after (extra_in text)
+unfolding after
+extra-same text = in-turn (number_in 2 text) (λ size. taken size.0 size.1) (λ it. some it.1)
+
+field-same : (goes : Bool) (plain : Text → Option Text) (next : Text → Read) → ((text : Text) → plain text ≡ after (next text))
+  → (text : Text) → if_on goes plain text ≡ after (field_if goes next text)
+unfolding after
+field-same false _ _ _ _ = refl
+field-same true plain next same text = same text ∙ by (next text)
+  where
+    by : (it : Read) → after it ≡ after (on_some it (λ it. some (some it.0, it.1)))
+    by none = refl
+    by (some _) = refl
+
+-- One field after the other, with the fields kept and without.
+field-step : {A B : Type 0} (it : Option (A × Text)) (plain : Text → Option Text) (kept : A × Text → Option (B × Text))
+  → ((x : A × Text) → plain x.1 ≡ after (kept x)) → on_some (after it) plain ≡ after (on_some it kept)
+unfolding after
+field-step none _ _ _ = refl
+field-step (some x) _ _ same = same x
+
+last-step : {B : Type 0} (it : Option Text) (kept : B) → it ≡ after (on_some it (λ rest. some (kept, rest)))
+unfolding after
+last-step none _ = refl
+last-step (some _) _ = refl
+
+if-good : {B : Type 0} (good : Bool) (plain : Option Text) (kept : Option (B × Text)) → plain ≡ after kept → cond good plain none ≡ after (cond good kept none)
+unfolding after
+if-good true _ _ same = same
+if-good false _ _ _ = refl
+
+abbrev checked : (text : Text) → (flags : ℕ) → Text → Option Text
+checked text flags = if_on (on flags 2) (after_check text)
+
+abbrev plain-two : (text : Text) → (flags : ℕ) → Text → Option Text
+plain-two text flags rest = on_some (if_on (on flags 16) after_zero rest) (checked text flags)
+
+abbrev plain-one : (text : Text) → (flags : ℕ) → Text → Option Text
+plain-one text flags rest = on_some (if_on (on flags 8) after_zero rest) (plain-two text flags)
+
+abbrev Field : Type 0
+Field = Option Text × Text
+
+abbrev Answer : Type 0
+Answer = Option ((Text × Option Text × Option Text × Option Text) × Text)
+
+abbrev kept-three : (text start : Text) → (flags : ℕ) → (extra name comment : Field) → Answer
+kept-three text start flags extra name comment = on_some (checked text flags comment.1) (λ rest. some ((start, extra.0, name.0, comment.0), rest))
+
+abbrev kept-two : (text start : Text) → (flags : ℕ) → (extra name : Field) → Answer
+kept-two text start flags extra name = on_some (field_if (on flags 16) up_to_zero name.1) (kept-three text start flags extra name)
+
+abbrev kept-one : (text start : Text) → (flags : ℕ) → (extra : Field) → Answer
+kept-one text start flags extra = on_some (field_if (on flags 8) up_to_zero extra.1) (kept-two text start flags extra)
+
+fields-agree : (text start : Text) (flags : ℕ) (rest : Text)
+  → on_some (if_on (on flags 4) after_extra rest) (plain-one text flags) ≡ after (on_some (field_if (on flags 4) extra_in rest) (kept-one text start flags))
+fields-agree text start flags rest =
+  let three : (extra name comment : Field) → checked text flags comment.1 ≡ after (kept-three text start flags extra name comment) =
+        λ extra name comment. last-step (checked text flags comment.1) (start, extra.0, name.0, comment.0) in
+  let two : (extra name : Field) → plain-two text flags name.1 ≡ after (kept-two text start flags extra name) =
+        λ extra name. ap (λ it. on_some it (checked text flags)) (field-same (on flags 16) after_zero up_to_zero zero-same name.1)
+          ∙ field-step (field_if (on flags 16) up_to_zero name.1) (checked text flags) (kept-three text start flags extra name) (three extra name) in
+  let one : (extra : Field) → plain-one text flags extra.1 ≡ after (kept-one text start flags extra) =
+        λ extra. ap (λ it. on_some it (plain-two text flags)) (field-same (on flags 8) after_zero up_to_zero zero-same extra.1)
+          ∙ field-step (field_if (on flags 8) up_to_zero extra.1) (plain-two text flags) (kept-two text start flags extra) (two extra) in
+  ap (λ it. on_some it (plain-one text flags)) (field-same (on flags 4) after_extra extra_in extra-same rest)
+    ∙ field-step (field_if (on flags 4) extra_in rest) (plain-one text flags) (kept-one text start flags) one
+
+abbrev good : Text → Bool
+good start = eqb (get_or start 0 0) 31 && (eqb (get_or start 1 0) 139 && (eqb (get_or start 2 0) 8 && ltb (get_or start 3 0) 32))
+
+pub header-agrees : (text : Text) → after_header text ≡ after (details_in text)
+unfolding after
+header-agrees text = by (taken 10 text)
+  where
+    by : (it : Read)
+      → on_some it (λ it. cond (good it.0) (on_some (if_on (on (get_or it.0 3 0) 4) after_extra it.1) (plain-one text (get_or it.0 3 0))) none)
+        ≡ after (on_some it (λ it. cond (good it.0) (on_some (field_if (on (get_or it.0 3 0) 4) extra_in it.1) (kept-one text it.0 (get_or it.0 3 0))) none))
+    by none = refl
+    by (some it) = if-good (good it.0) _ _ (fields-agree text it.0 (get_or it.0 3 0) it.1)
+
+-- A part found later, with the bytes before it.
+abbrev past : Text → Read → Read
+past front it = on_some it (λ (it : Text × Text). some (front ++ it.0, it.1))
+
+-- One more byte that isn't zero.
+grown : (front : Text) (byte : ℕ) (it : Read) → past front (past (byte ∷ []) it) ≡ past (front ++ byte ∷ []) it
+grown front byte none = refl
+grown front byte (some it) = ap (λ (text : Text). some (text, it.1)) (sym (append_assoc front (byte ∷ []) it.0))
+
+starts-with : (byte : ℕ) (rest : Text) (test : Bool) → eqb byte 0 ≡ test → up_to_zero (byte ∷ rest) ≡ cond test (some ([], rest)) (past (byte ∷ []) (up_to_zero rest))
+starts-with byte rest test is = ap (λ (t : Bool). cond t (some ([], rest)) (past (byte ∷ []) (up_to_zero rest))) is
+
+pub gzip-zero_at-loop-n-preserved : needs.gzip-zero_at-loop-n-preserved-goal {𝓁}
+gzip-zero_at-loop-n-preserved known =
+  let text = known.args.text.now in let n = known.loop-n.n in let byte = known.element-text.value in
+  let next : known.n.result ≡ suc n = omega only known.n.is in
+  let (inside, same) = known.loop-n.invariant in
+  let test : eqb byte 0 ≡ false = grind auto in
+  let rest = drop (suc n) text in
+  let here : up_to_zero (drop n text) ≡ past (byte ∷ []) (up_to_zero rest) = ap up_to_zero (opens text n known.element-text.is) ∙ starts-with byte rest false test in
+  ( omega only (next, known.loop-n-test.is, known.len.ensures.value)
+  , same ∙ ap (past (take n text)) here ∙ grown (take n text) byte (up_to_zero rest)
+      ∙ ap (λ (front : Text). past front (up_to_zero rest)) (take-more text n known.element-text.is)
+      ∙ ap (λ (n : ℕ). past (take n text) (up_to_zero (drop n text))) (sym next) )
+
+pub gzip-zero_at-returns-then-text-eq0 : needs.gzip-zero_at-returns-then-text-eq0-goal {𝓁}
+gzip-zero_at-returns-then-text-eq0 known =
+  let text = known.args.text.now in let n = known.loop-n.n in let byte = known.element-text.value in
+  let (inside, same) = known.loop-n.invariant in
+  let test : eqb byte 0 ≡ true = grind auto in
+  let rest = drop (suc n) text in
+  let here : up_to_zero (drop n text) ≡ some ([], rest) = ap up_to_zero (opens text n known.element-text.is) ∙ starts-with byte rest true test in
+  ( omega only (known.loop-n-test.is, known.len.ensures.value)
+  , same ∙ ap (past (take n text)) here ∙ ap (λ (front : Text). some (front, rest)) (append-nil (take n text))
+      ∙ ap (λ (m : ℕ). some (take n text, drop m text)) (let it : suc n ≡ n + 1 = omega in it) )
+
+pub gzip-details-returns : needs.gzip-details-returns-goal {𝓁}
+gzip-details-returns known =
+  let start = known.in_ok-start.field-0.now in
+  (start, grind auto, grind auto)
+
+pub gzip-describe-returns-clause-same : needs.gzip-describe-returns-clause-same-goal {𝓁}
+gzip-describe-returns-clause-same known = grind (auto, header-agrees known.args.input.now, known.details.ensures.value)

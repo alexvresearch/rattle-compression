@@ -1,0 +1,42 @@
+//! `gzip::describe` against headers put together here, with every set of optional fields.
+use compression::{crc::crc32, gzip::{decode_member, describe, encode, encode_member}};
+
+fn main() {
+    let packed = encode(b"three little words");
+    let body = &packed[10..];
+    for flags in 0..32u8 {
+        let mut head = vec![31, 139, 8, flags, 0x15, 0xcd, 0x5b, 0x07, 2, 3];
+        if flags / 4 % 2 == 1 { head.extend_from_slice(&[6, 0, b'A', b'p', 2, 0, 0, 9]); }
+        if flags / 8 % 2 == 1 { head.extend_from_slice(b"caf\xe9.txt\0"); }
+        if flags / 16 % 2 == 1 { head.extend_from_slice(b"\0"); }
+        if flags / 2 % 2 == 1 {
+            let sum = crc32(&head) % 65536;
+            head.push((sum % 256) as u8);
+            head.push((sum / 256) as u8);
+        }
+        let size = head.len();
+        head.extend_from_slice(body);
+        let (it, rest) = describe(&head).unwrap();
+        assert_eq!(rest, body);
+        assert_eq!((it.text, it.mtime, it.effort, it.system), (flags % 2 == 1, 123456789, 2, 3));
+        assert_eq!(it.extra, if flags / 4 % 2 == 1 { Some(&b"Ap\x02\0\0\x09"[..]) } else { None });
+        assert_eq!(it.name, if flags / 8 % 2 == 1 { Some(&b"caf\xe9.txt"[..]) } else { None });
+        // An empty comment is there, unlike none.
+        assert_eq!(it.comment, if flags / 16 % 2 == 1 { Some(&b""[..]) } else { None });
+        assert_eq!(decode_member(&head, 100).unwrap().0, b"three little words");
+        // No shorter piece has a whole header.
+        for end in 0..size { assert!(describe(&head[..end]).is_none()); }
+        assert_eq!(describe(&head[..size]).unwrap(), (it, &b""[..]));
+        // Each damaged header is refused by both or neither.
+        for at in 0..size { for with in [0u8, 1, 32, 255] {
+            let mut bad = head.clone();
+            bad[at] = bad[at] ^ with;
+            if describe(&bad).is_none() { assert!(decode_member(&bad, 100).is_none()); }
+            if flags / 2 % 2 == 1 { assert_eq!(describe(&bad).is_none(), with != 0); }
+        } }
+    }
+    let named = encode_member(b"x", 6, u32::MAX, b"log", b"since noon", 100).unwrap();
+    let it = describe(&named).unwrap().0;
+    assert_eq!((it.mtime, it.name, it.comment, it.extra), (u32::MAX, Some(&b"log"[..]), Some(&b"since noon"[..]), None));
+    println!("ok GZIP headers with 32 sets of fields");
+}

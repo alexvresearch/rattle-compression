@@ -7,7 +7,7 @@ The original tools and their format documents are the reference: zlib, `snappy`,
 
 | Format | Supported | Limits |
 | --- | --- | --- |
-| GZIP | Read members together, separately or in pieces, write names, timestamps and comments at levels 0 to 9 | Readers discard metadata |
+| GZIP | Read members together, separately or in pieces, write and [read](API.md#gzip-member-metadata) names, timestamps and comments, levels 0 to 9 | |
 | zlib, plain DEFLATE | Reading and writing, levels 0 to 9, dictionaries, one zlib stream with unread suffix, reading and writing in pieces | |
 | Snappy | Blocks, frames with checksums and incremental writing and reading with a total read limit | Blocks below 4 GiB |
 | LZ4 | Blocks and frames, levels 1 to 9, checksums, incremental writing and reading frame sequences including skippable frames, reading in pieces, raw block and frame reads with a dictionary | No writing with a dictionary |
@@ -32,4 +32,3 @@ Checksums can continue across chunks with one 32-bit value each.
 3. Content checksums from the incremental LZ4 writer.
 4. Faster writing at the high levels.
 5. Zstandard levels above 9 with a dictionary and in pieces, and blocks that end where the data changes.
-6. Read GZIP metadata under a separate header budget. `checked::gzip` already limits its size.
