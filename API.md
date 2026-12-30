@@ -10,7 +10,7 @@ except where noted below.
 
 | Module | Write | Read |
 | --- | --- | --- |
-| `brotli` (unreleased on main) | `encode(input)`, `Writer` | `decode_within(input, limit)` for stored streams |
+| `brotli` (unreleased on main) | `encode(input)`, `Writer`, [`text::encode_within`](compression_brotli/TEXT.md) | [`stream::decode_within`, `stream::decode_with_dictionary`](compression_brotli/STREAM.md), `decode_within` for stored streams |
 | `gzip` | `encode(input)`, `encode_at(input, level)` | `decode(input, size)`, `decode_within(input, limit)` |
 | `zlib`, `raw` | The same, and `encode_with(dictionary, input, level)` | The same, and `decode_with(dictionary, input, limit)` |
 | `zstd` | `encode(input)`, `encode_at(input, level)` | `decode(input, size)`, `decode_within(input, limit)` |
@@ -36,6 +36,22 @@ except where noted below.
   [`zstd::Dictionary`](#zstandard-dictionaries-unreleased-on-main) or [`lz4::decode_frame_with`](#lz4-frames-with-a-dictionary-unreleased-on-main).
 - `zstd` caps explicit window descriptors at 512 MiB. For single-segment frames the window is the content size, bounded by the output limit in the aggregate readers.
 - DEFLATE copies reach the last 32 KiB of a preset dictionary. Supply the whole dictionary to zlib so its Adler-32 identifier can be checked.
+
+## Choosing a Brotli reader or writer
+
+For a complete `.br` file, choose a maximum output size in bytes.
+`brotli::stream::decode_within(input, limit)` reads stored and compressed
+blocks across windows 10 through 24. If the encoder can reference the
+static dictionary, call `brotli::stream::decode_with_dictionary(input, limit, words)`
+with the exact RFC dictionary. A different dictionary of the same length
+can silently change the result. See the [file reader](compression_brotli/STREAM.md)
+for supported transforms and memory use.
+
+For CSS or another small text asset, use
+`brotli::text::encode_within(input, wire_limit)`. This limit counts
+**encoded** bytes. It compresses ASCII assets of 130 through 65,536
+bytes and stores shorter or non-ASCII inputs. Inputs larger than 65,536
+bytes return `None`. See the [text writer](compression_brotli/TEXT.md).
 
 ## Stored Brotli streams (unreleased on main)
 

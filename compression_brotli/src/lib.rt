@@ -12,8 +12,11 @@ pub mod dictionary;
 pub mod prefix;
 pub mod context_map;
 pub mod command;
+pub mod switches;
 pub mod compressed;
 pub mod text;
+pub mod postfix;
+pub mod stream;
 
 ghost { from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌ };
 ghost { from native.List use length };

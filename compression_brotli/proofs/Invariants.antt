@@ -6,6 +6,7 @@ use Rattle.compression_brotli.specs.Text as txtspec
 use Rattle.compression_brotli.specs.PrefixCodes as pc
 use Rattle.compression_brotli.specs.ContextMap as cm
 use Rattle.compression_brotli.specs.Compressed as block
+use Rattle.compression_brotli.specs.Stream as br
 from Rattle.compression_brotli.specs.Distance use copied
 from Rattle.compression_brotli.specs.Dictionary use emit
 from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌, ◌<◌, ◌*◌
@@ -130,4 +131,28 @@ text-literals = record {
     × (txtspec.literals now.byte-iterator now.state ≡ txtspec.literals now.input.now now.args.initial)
     × (8 * length now.state.out + now.state.used + 7 * length now.byte-iterator
         ≡ 8 * length now.args.initial.out + now.args.initial.used + 7 * length now.input.now);
+}
+
+abbrev pub stream-insert : goal.stream-insert-given {0}
+stream-insert = record {
+  loop-left-measure = λ now. now.left;
+  loop-left = λ now. (length now.state.cursor.out + now.left ≡ length now.args.prior.cursor.out + now.n) ×
+    (br.insert_from now.input.now now.end now.codes.now now.left now.state
+    ≡ br.insert_from now.input.now now.end now.codes.now now.n now.args.prior);
+}
+
+abbrev pub stream-commands : goal.stream-commands-given {0}
+stream-commands = record {
+  loop-left-measure = λ now. now.left;
+  loop-left = λ now. br.commands_from now.input.now now.words.now now.end now.codes.now
+      now.expected now.wbits now.left now.state
+    ≡ br.commands_from now.input.now now.words.now now.end now.codes.now
+      now.expected now.wbits now.size now.args.prior;
+}
+
+abbrev pub stream-blocks : goal.stream-blocks-given {0}
+stream-blocks = record {
+  loop-left-measure = λ now. now.left;
+  loop-left = λ now. br.blocks_from now.input.now now.words.now now.end now.wbits now.limit now.left now.state
+    ≡ br.blocks now.input.now now.words.now now.end now.wbits now.limit now.start;
 }

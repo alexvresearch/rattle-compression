@@ -1,0 +1,82 @@
+-- RFC 7932 §§2, 6 and 9.2. One state per category.
+mod Switches where
+
+use Rattle.compression_brotli.specs.Command as cmd
+use Rattle.compression_brotli.specs.PrefixCodes as pc
+from Rattle.compression_brotli.types use prefix-Code, switches-Blocks
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌^◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use cond, ◌&&◌, ◌||◌
+from std.List use List
+from std.Option use Option, none, some
+
+abbrev bind : {A B : Type 0} → Option A → (A → Option B) → Option B
+bind none _ = none
+bind (some a) f = f a
+
+abbrev pub types : List ℕ → ℕ → ℕ → Option (ℕ × ℕ)
+types input start end =
+  bind (cmd.field input start end 1) (λ flag.
+    cond (eqb flag.0 0) (some (1, flag.1))
+      (bind (cmd.field input flag.1 end 3) (λ width.
+        cond (ltb 7 width.0) none
+          (bind (cmd.field input width.1 end width.0) (λ extra.
+            let base = 2 ^ width.0 in
+            cond (ltb 128 base || ltb 127 extra.0) none (some (1 + base + extra.0, extra.1)))))))
+
+abbrev pub range : ℕ → ℕ × ℕ
+range code =
+  cond (ltb code 4) (1 + 4 * code, 2)
+  (cond (ltb code 8) (17 + 8 * (code - 4), 3)
+  (cond (ltb code 12) (49 + 16 * (code - 8), 4)
+  (cond (ltb code 16) (113 + 32 * (code - 12), 5)
+  (cond (ltb code 18) (241 + 64 * (code - 16), 6)
+  (cond (eqb code 18) (369, 7)
+  (cond (eqb code 19) (497, 8)
+  (cond (eqb code 20) (753, 9)
+  (cond (eqb code 21) (1265, 10)
+  (cond (eqb code 22) (2289, 11)
+  (cond (eqb code 23) (4337, 12)
+  (cond (eqb code 24) (8433, 13) (16625, 24))))))))))))
+
+abbrev pub length_of : List ℕ → ℕ → ℕ → prefix-Code → Option (ℕ × ℕ)
+length_of input start end code =
+  bind (pc.symbol code input start end) (λ s.
+    cond (leb 26 s.0) none
+      (let pair = range s.0 in
+       bind (cmd.field input s.1 end pair.1) (λ extra. some (pair.0 + extra.0, extra.1))))
+
+abbrev pub read : List ℕ → ℕ → ℕ → Option (switches-Blocks × ℕ)
+read input start end =
+  bind (types input start end) (λ n.
+    cond (eqb n.0 1)
+      (some (record { count = n.0; current = 0; previous = 1; remaining = 0; codes = none; }, n.1))
+      (cond (ltb n.0 2 || ltb 256 n.0) none
+        (bind (pc.read input n.1 end (n.0 + 2)) (λ kinds.
+         bind (pc.read input kinds.1 end 26) (λ counts.
+         bind (length_of input counts.1 end counts.0) (λ size.
+           some (record { count = n.0; current = 0; previous = 1; remaining = size.0;
+                          codes = some (kinds.0, counts.0); }, size.1)))))))
+
+abbrev pub select : ℕ → ℕ → ℕ → ℕ → Option ℕ
+select count current previous symbol =
+  cond (ltb count 2 || ltb 256 count || leb count current || leb count previous) none
+    (let kind = cond (eqb symbol 0) previous
+       (cond (eqb symbol 1) (cond (eqb (current + 1) count) 0 (current + 1)) (symbol - 2)) in
+     cond (eqb kind current || leb count kind) none (some kind))
+
+abbrev pub advance : List ℕ → ℕ → ℕ → switches-Blocks → Option (switches-Blocks × ℕ)
+advance input start end state =
+  bind (cmd.field input start end 0) (λ checked.
+    cond (eqb state.count 1 && eqb state.current 0) (some (state, start))
+    (cond (ltb state.count 2 || ltb 256 state.count || leb state.count state.current) none
+    (cond (ltb 0 state.remaining)
+      (some (record { count = state.count; current = state.current; previous = state.previous;
+                      remaining = state.remaining - 1; codes = state.codes; }, start))
+      (bind state.codes (λ codes.
+       bind (pc.symbol codes.0 input start end) (λ s.
+       bind (select state.count state.current state.previous s.0) (λ kind.
+       bind (length_of input s.1 end codes.1) (λ size.
+         cond (eqb size.0 0) none
+           (some (record { count = state.count; current = kind; previous = state.current;
+                           remaining = size.0 - 1; codes = state.codes; }, size.1))))))))))

@@ -46,7 +46,7 @@ fn header(input: &[u8], end: usize, expected: usize) -> Option<bool>
     None
 }
 
-fn count(input: &[u8], start: usize, end: usize) -> Option<(usize, usize)>
+pub(crate) fn count(input: &[u8], start: usize, end: usize) -> Option<(usize, usize)>
     ensures { result ≡ block.count input.now start end }
 {
     let (flag, p) = command::field(input, start, end, 1)?;
@@ -79,7 +79,7 @@ fn add_tree(input: &[u8], end: usize, alphabet: usize, state: (Vec<Code>, usize)
     Some((codes, next))
 }
 
-fn forest(input: &[u8], start: usize, end: usize, alphabet: usize, trees: usize)
+pub(crate) fn forest(input: &[u8], start: usize, end: usize, alphabet: usize, trees: usize)
     -> Option<(Vec<Code>, usize)>
     ensures { result ≡ block.forest input.now start end alphabet trees }
 {
@@ -108,7 +108,7 @@ fn setup(input: &[u8], end: usize) -> Option<(Trees, usize)>
     Some((Trees { mode: mode as u8, literal_map, distance_map, literals, commands, distances }, next))
 }
 
-fn symbol(input: &[u8], pos: usize, end: usize, ids: &[usize], codes: &[Code], id: usize)
+pub(crate) fn symbol(input: &[u8], pos: usize, end: usize, ids: &[usize], codes: &[Code], id: usize)
     -> Option<(usize, usize)>
     ensures { result ≡ block.symbol input.now pos end ids.now codes.now id }
 {
@@ -118,7 +118,7 @@ fn symbol(input: &[u8], pos: usize, end: usize, ids: &[usize], codes: &[Code], i
     codes[tree].symbol(input, pos, end)
 }
 
-fn previous(out: &[u8], back: usize) -> Option<u8>
+pub(crate) fn previous(out: &[u8], back: usize) -> Option<u8>
     ensures { result ≡ block.previous out.now back }
 {
     if back == 0 { return None; }

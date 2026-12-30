@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Postfix {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_brotli.crate.needs {𝓁} as needs
+from native.Bits use two-pow-le-two-pow, two-pow-pos
+from Rattle.core.specs.Lemmas.Auto use auto
+
+-- The two-bit NPOSTFIX parameter gives a positive stride of at most
+-- eight. This bounds both the four-bit direct count and the alphabet.
+pub postfix-stride-returns-clause-bound : needs.postfix-stride-returns-clause-bound-goal
+postfix-stride-returns-clause-bound known =
+  let positive = two-pow-pos known.args.postfix in
+  let upper = two-pow-le-two-pow known.args.postfix 3 known.requires.small in
+  grind (auto, positive, upper)

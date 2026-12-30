@@ -1,0 +1,347 @@
+//! Complete RFC 7932 streams. Keep output history and recent distances
+//! across meta-blocks. Reset context maps and switch states per data block.
+use crate::command::{field, lengths};
+use crate::compressed::{count, forest, previous, symbol};
+use crate::context_map;
+use crate::dictionary;
+use crate::distance::{initial, Recent};
+use crate::postfix;
+use crate::prefix::Code;
+use crate::simple::power;
+use crate::switches;
+use crate::switches::Blocks;
+
+ghost { use Rattle.compression_brotli.specs.Stream as br };
+ghost { from Prim.Native.Nat use ◌≤◌, ◌+◌ };
+ghost { from native.List use length };
+ghost { from std.List use [] };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from std.Path use ◌≡◌ };
+
+#[derive(Drop)]
+struct Cursor {
+    pos: usize,
+    last: bool,
+    out: Vec<u8>,
+    recent: Recent,
+}
+
+#[derive(Drop)]
+struct Body {
+    cursor: Cursor,
+    lit: Blocks,
+    cmd: Blocks,
+    dist: Blocks,
+}
+
+#[derive(Drop)]
+struct Tables {
+    modes: usize,
+    postfix: usize,
+    direct: usize,
+    literal_map: Vec<usize>,
+    distance_map: Vec<usize>,
+    literals: Vec<Code>,
+    commands: Vec<Code>,
+    distances: Vec<Code>,
+}
+
+fn window(input: &[u8], end: usize) -> Option<(usize, usize)>
+    ensures { result ≡ br.window input.now end }
+{
+    let (flag, _) = field(input, 0, end, 1)?;
+    if flag == 0 { return Some((16, 1)); }
+    let (short, _) = field(input, 1, end, 3)?;
+    if short > 0 { return Some((17 + short, 4)); }
+    let (long, _) = field(input, 4, end, 3)?;
+    if long == 0 { return Some((17, 7)); }
+    if long == 1 { return None; }
+    Some((8 + long, 7))
+}
+
+fn flags(input: &[u8], start: usize, end: usize) -> Option<(bool, bool, usize)>
+    ensures { result ≡ br.flags input.now start end }
+{
+    let (last, p) = field(input, start, end, 1)?;
+    if last == 0 { return Some((false, false, p)); }
+    let (empty, next) = field(input, p, end, 1)?;
+    Some((true, empty != 0, next))
+}
+
+fn align(input: &[u8], pos: usize, end: usize) -> Option<usize>
+    ensures { result ≡ br.align input.now pos end }
+{
+    let (bits, next) = field(input, pos, end, (8 - pos % 8) % 8)?;
+    if bits != 0 { return None; }
+    Some(next)
+}
+
+// Zero skip bytes means no payload. Otherwise MSKIPLEN encodes size minus one.
+fn metadata(input: &[u8], start: usize, end: usize) -> Option<usize>
+    ensures { result ≡ br.metadata input.now start end }
+{
+    let (reserved, p) = field(input, start, end, 1)?;
+    if reserved != 0 { return None; }
+    let (width, q) = field(input, p, end, 2)?;
+    if width == 0 { return align(input, q, end); }
+    if width > 3 { return None; }
+    let (raw, r) = field(input, q, end, width * 8)?;
+    if (width == 2 && raw < 256) || (width == 3 && raw < 65536) { return None; }
+    let first = align(input, r, end)?;
+    let bits = (raw + 1) * 8;
+    if first > end || bits > end - first { return None; }
+    Some(first + bits)
+}
+
+fn stored(input: &[u8], end: usize, size: usize, mut state: Cursor) -> Option<Cursor>
+    ensures { result ≡ br.stored input.now end size state }
+{
+    let pos = align(input, state.pos, end)?;
+    if pos > end || size > (end - pos) / 8 { return None; }
+    let first = pos / 8;
+    if first > input.len() || size > input.len() - first { return None; }
+    state.out.extend_from_slice(&input[first..first + size]);
+    state.pos = pos + size * 8;
+    Some(state)
+}
+
+fn mapping(input: &[u8], start: usize, end: usize, blocks: usize, contexts: usize)
+    -> Option<(usize, Vec<usize>, usize)>
+    ensures { result ≡ br.mapping input.now start end blocks contexts }
+{
+    let (n, p) = count(input, start, end)?;
+    let (map, next) = context_map::read(input, p, end, blocks, contexts, n)?;
+    Some((n, map, next))
+}
+
+// Record the absolute start of the context-mode table. Only two bits
+// need to be read for the active literal block type.
+fn tables(input: &[u8], start: usize, end: usize, nl: usize, nc: usize, nd: usize)
+    -> Option<(Tables, usize)>
+    ensures { result ≡ br.tables input.now start end nl nc nd }
+{
+    let (post, p) = field(input, start, end, 2)?;
+    let (units, modes) = field(input, p, end, 4)?;
+    if post > 3 || nl > 256 || nc > 256 { return None; }
+    let scale = power(post);
+    if scale > 8 { return None; }
+    let direct = units * scale;
+    let alphabet = postfix::alphabet(post, direct)?;
+    if modes > end || nl * 2 > end - modes { return None; }
+    let (lt, literal_map, q) = mapping(input, modes + nl * 2, end, nl, 64)?;
+    let (dt, distance_map, r) = mapping(input, q, end, nd, 4)?;
+    let (literals, s) = forest(input, r, end, 256, lt)?;
+    let (commands, t) = forest(input, s, end, 704, nc)?;
+    let (distances, next) = forest(input, t, end, alphabet, dt)?;
+    Some((Tables { modes, postfix: post, direct, literal_map, distance_map, literals, commands, distances }, next))
+}
+
+fn setup(input: &[u8], end: usize, mut cursor: Cursor) -> Option<(Tables, Body)>
+    ensures { result ≡ br.setup input.now end cursor }
+{
+    let (lit, p) = switches::read(input, cursor.pos, end)?;
+    let (cmd, q) = switches::read(input, p, end)?;
+    let (dist, r) = switches::read(input, q, end)?;
+    let (codes, next) = tables(input, r, end, lit.count, cmd.count, dist.count)?;
+    cursor.pos = next;
+    Some((codes, Body { cursor, lit, cmd, dist }))
+}
+
+fn literal(input: &[u8], end: usize, codes: &Tables, mut state: Body) -> Option<Body>
+    ensures { result ≡ br.literal input.now end codes.now state }
+    ensures size { (it : _) → result ≡ Some it → length it.cursor.out ≡ length state.cursor.out + 1 }
+{
+    let (lit, p) = switches::advance(input, state.cursor.pos, end, state.lit)?;
+    let index = lit.current;
+    if index >= 256 || codes.modes > end || index * 2 > end - codes.modes { return None; }
+    let (mode, _) = field(input, codes.modes + index * 2, end, 2)?;
+    if mode > 3 { return None; }
+    let p1 = previous(&state.cursor.out, 1)?;
+    let p2 = previous(&state.cursor.out, 2)?;
+    let context = context_map::literal(mode as u8, p1, p2)?;
+    let (byte, next) = symbol(input, p, end, &codes.literal_map, &codes.literals, index * 64 + context)?;
+    if byte > 255 { return None; }
+    state.cursor.out.push(byte as u8);
+    state.cursor.pos = next;
+    state.lit = lit;
+    Some(state)
+}
+
+fn insert(input: &[u8], end: usize, codes: &Tables, n: usize, prior: Body) -> Option<Body>
+    ensures { result ≡ br.insert_from input.now end codes.now n prior }
+    ensures stream_size { (it : _) → result ≡ Some it → length it.cursor.out ≡ length prior.cursor.out + n }
+{
+    let mut state = prior;
+    let mut left = n;
+    while left > 0 {
+        state = literal(input, end, codes, state)?;
+        left -= 1;
+    }
+    Some(state)
+}
+
+fn reference(input: &[u8], end: usize, codes: &Tables, command: usize, size: usize,
+             pos: usize, prior: Blocks) -> Option<(Blocks, usize, usize)>
+    ensures { result ≡ br.reference input.now end codes.now command size pos prior }
+{
+    // An implicit zero does not charge the distance block.
+    if command < 128 { return Some((prior, 0, pos)); }
+    let (dist, p) = switches::advance(input, pos, end, prior)?;
+    if dist.current >= 256 { return None; }
+    let context = context_map::distance(size)?;
+    let (code, next) = symbol(input, p, end, &codes.distance_map, &codes.distances,
+                              dist.current * 4 + context)?;
+    Some((dist, code, next))
+}
+
+fn emit(words: &[u8], expected: usize, size: usize, offset: usize, id: Option<usize>,
+        mut out: Vec<u8>) -> Option<Vec<u8>>
+    ensures { result ≡ br.emit words.now expected size offset id out }
+{
+    match id {
+        Some(index) => {
+            if out.len() >= expected { return None; }
+            let word = dictionary::word(words, size, index, expected - out.len())?;
+            out.extend_from_slice(&word);
+            Some(out)
+        }
+        None => {
+            postfix::copy(&mut out, offset, size, expected)?;
+            Some(out)
+        }
+    }
+}
+
+fn duplicate(input: &[u8], words: &[u8], end: usize, codes: &Tables, expected: usize,
+             wbits: usize, command: usize, size: usize, mut state: Body) -> Option<Body>
+    ensures { result ≡ br.duplicate input.now words.now end codes.now expected wbits command size state }
+{
+    let (dist, code, p) = reference(input, end, codes, command, size, state.cursor.pos, state.dist)?;
+    let (recent, offset, id, next) = postfix::read_update(input, p, end, code, codes.postfix, codes.direct,
+                                                         state.cursor.recent, state.cursor.out.len(), wbits)?;
+    state.cursor.out = emit(words, expected, size, offset, id, state.cursor.out)?;
+    state.cursor.recent = recent;
+    state.cursor.pos = next;
+    state.dist = dist;
+    Some(state)
+}
+
+fn step(input: &[u8], words: &[u8], end: usize, codes: &Tables, expected: usize,
+        wbits: usize, mut state: Body) -> Option<Body>
+    ensures { result ≡ br.step input.now words.now end codes.now expected wbits state }
+{
+    let (cmd, p) = switches::advance(input, state.cursor.pos, end, state.cmd)?;
+    if cmd.current >= codes.commands.len() { return None; }
+    let (command, q) = codes.commands[cmd.current].symbol(input, p, end)?;
+    let (n, size, next) = lengths(input, q, end, command)?;
+    let used = state.cursor.out.len();
+    if used > expected || n > expected - used { return None; }
+    state.cmd = cmd;
+    state.cursor.pos = next;
+    let after = insert(input, end, codes, n, state)?;
+    if after.cursor.out.len() == expected { return Some(after); }
+    duplicate(input, words, end, codes, expected, wbits, command, size, after)
+}
+
+fn commands(input: &[u8], words: &[u8], end: usize, codes: &Tables, expected: usize,
+            wbits: usize, size: usize, prior: Body) -> Option<Cursor>
+    ensures { result ≡ br.commands_from input.now words.now end codes.now expected wbits size prior }
+{
+    // Singleton codes need no bits, so use a byte budget for commands.
+    let mut state = prior;
+    let mut left = size;
+    while left > 0 {
+        if state.cursor.out.len() == expected { return Some(state.cursor); }
+        state = step(input, words, end, codes, expected, wbits, state)?;
+        left -= 1;
+    }
+    Some(state.cursor)
+}
+
+fn payload(input: &[u8], words: &[u8], end: usize, wbits: usize, limit: usize,
+        kind: usize, mut state: Cursor) -> Option<Cursor>
+    ensures { result ≡ br.payload input.now words.now end wbits limit kind state }
+{
+    if kind > 2 { return None; }
+    let (raw, p) = field(input, state.pos, end, 16 + kind * 4)?;
+    if (kind == 1 && raw < 65536) || (kind == 2 && raw < 1048576) { return None; }
+    let size = raw + 1;
+    let used = state.out.len();
+    if used > limit || size > limit - used { return None; }
+    let expected = used + size;
+    state.pos = p;
+    if !state.last {
+        let (plain, q) = field(input, p, end, 1)?;
+        state.pos = q;
+        if plain != 0 { return stored(input, end, size, state); }
+    }
+    let (codes, body) = setup(input, end, state)?;
+    let after = commands(input, words, end, &codes, expected, wbits, size, body)?;
+    if after.out.len() != expected { return None; }
+    Some(after)
+}
+
+fn block(input: &[u8], words: &[u8], end: usize, wbits: usize, limit: usize,
+         mut state: Cursor) -> Option<Cursor>
+    ensures { result ≡ br.block input.now words.now end wbits limit state }
+{
+    let (last, empty, p) = flags(input, state.pos, end)?;
+    state.last = last;
+    state.pos = p;
+    if empty { return Some(state); }
+    let (kind, q) = field(input, p, end, 2)?;
+    state.pos = q;
+    if kind == 3 {
+        state.pos = metadata(input, q, end)?;
+        return Some(state);
+    }
+    payload(input, words, end, wbits, limit, kind, state)
+}
+
+fn blocks(input: &[u8], words: &[u8], end: usize, wbits: usize, limit: usize, start: usize)
+    -> Option<Cursor>
+    ensures { result ≡ br.blocks input.now words.now end wbits limit start }
+{
+    let mut state = Cursor { pos: start, last: false, out: Vec::new(), recent: initial() };
+    // Every header consumes at least two bits, even for empty blocks.
+    let mut left = end;
+    while left > 0 {
+        let last = state.last;
+        if last { return Some(state); }
+        state = block(input, words, end, wbits, limit, state)?;
+        left -= 1;
+    }
+    None
+}
+
+fn decode(input: &[u8], words: &[u8], limit: usize) -> Option<Vec<u8>>
+    ensures { result ≡ br.decode input.now words.now limit }
+    ensures bound { (out : _) → result ≡ Some out → length out ≤ limit }
+{
+    if input.len() > 2305843009213693951 { return None; }
+    let end = input.len() * 8;
+    let (wbits, start) = window(input, end)?;
+    let state = blocks(input, words, end, wbits, limit, start)?;
+    if state.out.len() > limit { return None; }
+    let next = align(input, state.pos, end)?;
+    if next != end { return None; }
+    Some(state.out)
+}
+
+/// Decode one complete .br stream. Reject dictionary references.
+pub fn decode_within(input: &[u8], limit: usize) -> Option<Vec<u8>>
+    ensures stream_exact { result ≡ br.decode input.now [] limit }
+    ensures stream_bound { (out : _) → result ≡ Some out → length out ≤ limit }
+{
+    decode(input, &[], limit)
+}
+
+/// As above, using caller-supplied RFC 7932 Appendix A bytes. Contents
+/// are trusted. Word transforms producing no bytes are unsupported.
+pub fn decode_with_dictionary(input: &[u8], limit: usize, words: &[u8]) -> Option<Vec<u8>>
+    ensures exact { result ≡ br.with_dictionary input.now limit words.now }
+    ensures bound { (out : _) → result ≡ Some out → length out ≤ limit }
+{
+    if words.len() != 122784 { return None; }
+    decode(input, words, limit)
+}

@@ -1,0 +1,117 @@
+//! RFC 7932 §§2, 6 and 9.2. Each symbol category has its own block state.
+//! Positions are absolute bit offsets and the end is exclusive.
+use crate::command::field;
+use crate::prefix;
+use crate::prefix::Code;
+use crate::simple::power;
+
+ghost { use Rattle.compression_brotli.specs.Switches as sw };
+ghost { from Prim.Native.Nat use ◌≤◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from std.Path use ◌≡◌ };
+
+#[derive(Drop)]
+pub struct Blocks {
+    pub count: usize,
+    pub current: usize,
+    previous: usize,
+    /// Zero for a single type, whose block never expires.
+    pub remaining: usize,
+    codes: Option<(Code, Code)>,
+}
+
+fn types(input: &[u8], start: usize, end: usize) -> Option<(usize, usize)>
+    ensures { result ≡ sw.types input.now start end }
+{
+    let (flag, p) = field(input, start, end, 1)?;
+    if flag == 0 { return Some((1, p)); }
+    let (width, q) = field(input, p, end, 3)?;
+    if width > 7 { return None; }
+    let (extra, next) = field(input, q, end, width)?;
+    let base = power(width);
+    if base > 128 || extra > 127 { return None; }
+    Some((1 + base + extra, next))
+}
+
+// Minimum count and extra bits for a symbol of the 26-entry alphabet.
+fn range(code: usize) -> (usize, usize)
+    requires { code < 26 }
+    ensures exact { result ≡ sw.range code }
+    ensures bound { (0 < result.0) × (result.0 ≤ 16625) × (result.1 ≤ 24) }
+{
+    if code < 4 { return (1 + 4 * code, 2); }
+    if code < 8 { return (17 + 8 * (code - 4), 3); }
+    if code < 12 { return (49 + 16 * (code - 8), 4); }
+    if code < 16 { return (113 + 32 * (code - 12), 5); }
+    if code < 18 { return (241 + 64 * (code - 16), 6); }
+    if code == 18 { return (369, 7); }
+    if code == 19 { return (497, 8); }
+    if code == 20 { return (753, 9); }
+    if code == 21 { return (1265, 10); }
+    if code == 22 { return (2289, 11); }
+    if code == 23 { return (4337, 12); }
+    if code == 24 { return (8433, 13); }
+    (16625, 24)
+}
+
+fn length(input: &[u8], start: usize, end: usize, code: &Code) -> Option<(usize, usize)>
+    ensures exact { result ≡ sw.length_of input.now start end code.now }
+    ensures bound { (it : _) → result ≡ Some it → (0 < it.0) × (it.0 ≤ 16793840) }
+{
+    let (symbol, p) = code.symbol(input, start, end)?;
+    if symbol >= 26 { return None; }
+    let (base, width) = range(symbol);
+    let (extra, next) = field(input, p, end, width)?;
+    Some((base + extra, next))
+}
+
+/// Read the type count and, for multiple types, both prefix codes and the
+/// first block length. The first type is implicitly zero.
+pub fn read(input: &[u8], start: usize, end: usize) -> Option<(Blocks, usize)>
+    ensures { result ≡ sw.read input.now start end }
+{
+    let (count, p) = types(input, start, end)?;
+    if count == 1 {
+        return Some((Blocks { count, current: 0, previous: 1, remaining: 0, codes: None }, p));
+    }
+    if count < 2 || count > 256 { return None; }
+    let (kinds, q) = prefix::read(input, p, end, count + 2)?;
+    let (counts, r) = prefix::read(input, q, end, 26)?;
+    let (remaining, next) = length(input, r, end, &counts)?;
+    Some((Blocks { count, current: 0, previous: 1, remaining, codes: Some((kinds, counts)) }, next))
+}
+
+fn select(count: usize, current: usize, previous: usize, symbol: usize) -> Option<usize>
+    ensures { result ≡ sw.select count current previous symbol }
+{
+    if count < 2 || count > 256 || current >= count || previous >= count { return None; }
+    let kind = if symbol == 0 { previous }
+        else if symbol == 1 { if current + 1 == count { 0 } else { current + 1 } }
+        else { symbol - 2 };
+    if kind == current || kind >= count { return None; }
+    Some(kind)
+}
+
+/// Charge one symbol just before reading it. Use the returned current type.
+/// Only an exhausted block consumes a switch. Unused counts at the end of
+/// a meta-block do not require a final switch.
+pub fn advance(input: &[u8], start: usize, end: usize, mut state: Blocks) -> Option<(Blocks, usize)>
+    ensures { result ≡ sw.advance input.now start end state }
+{
+    field(input, start, end, 0)?;
+    if state.count == 1 && state.current == 0 { return Some((state, start)); }
+    if state.count < 2 || state.count > 256 || state.current >= state.count { return None; }
+    if state.remaining > 0 {
+        state.remaining -= 1;
+        return Some((state, start));
+    }
+    let Some((kinds, counts)) = &state.codes else { return None; };
+    let (symbol, p) = kinds.symbol(input, start, end)?;
+    let kind = select(state.count, state.current, state.previous, symbol)?;
+    let (size, next) = length(input, p, end, counts)?;
+    if size == 0 { return None; }
+    state.previous = state.current;
+    state.current = kind;
+    state.remaining = size - 1;
+    Some((state, next))
+}

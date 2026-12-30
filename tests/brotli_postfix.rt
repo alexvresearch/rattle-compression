@@ -1,0 +1,114 @@
+use compression::brotli::{distance, postfix::{alphabet, copy, read_update}};
+
+fn main() {
+    let initial = distance::initial();
+    // Brotli CLI verified distance payloads from a compressed block after
+    // a stored history. The field starts at bit 6 and bit 7 respectively.
+    assert_eq!(read_update(&[204], 6, 8, 24, 1, 4, initial, 32, 16),
+        Some(((19, 4, 11, 15), 19, None, 8)));
+    assert_eq!(read_update(&[17, 0], 7, 9, 35, 2, 8, initial, 32, 18),
+        Some(((28, 4, 11, 15), 28, None, 9)));
+    assert_eq!(read_update(&[17, 0], 7, 8, 35, 2, 8, initial, 32, 18), None);
+    assert_eq!(read_update(&[0], 1, 1, 132, 3, 120, initial, 128, 22),
+        Some(((117, 4, 11, 15), 117, None, 1)));
+
+    // After 1024 produced bytes, WBITS 10 permits the last 1008.
+    // The next offset selects "position", and six words later comes "campaign".
+    assert_eq!(read_update(&[0], 0, 6, 111, 3, 8, initial, 1024, 10),
+        Some(((1008, 4, 11, 15), 1008, None, 6)));
+    assert_eq!(read_update(&[1], 0, 6, 104, 3, 8, initial, 1024, 10),
+        Some((initial, 1009, Some(0), 6)));
+    assert_eq!(read_update(&[1], 0, 6, 110, 3, 8, initial, 1024, 10),
+        Some((initial, 1015, Some(6), 6)));
+
+    // A nonzero code pushes even a duplicate. Reuse and references beyond
+    // the emitted prefix preserve all four entries.
+    for (code, want) in [4usize, 11, 15, 16, 3, 5, 2, 6, 1, 7, 10, 12, 9, 13, 8, 14].iter().enumerate() {
+        let offset = *want;
+        let next = if code == 0 { initial } else { (offset, 4, 11, 15) };
+        assert_eq!(read_update(&[], 0, 0, code, 3, 120, initial, 16, 22),
+            Some((next, offset, None, 0)));
+        assert_eq!(read_update(&[], 0, 0, code, 1, 2, initial, 0, 22),
+            Some((initial, offset, Some(offset - 1), 0)));
+    }
+    let mut recent = initial;
+    for (code, offset) in [(17usize, 2usize), (1, 4), (2, 4), (3, 4), (11, 5)] {
+        let next = (offset, recent.0, recent.1, recent.2);
+        assert_eq!(read_update(&[], 0, 0, code, 2, 8, recent, 16, 22),
+            Some((next, offset, None, 0)));
+        recent = next;
+    }
+
+    // Independent construction by counting through each width's two
+    // contiguous ranges. Cover every legal parameter pair and symbol.
+    for p in 0..4usize {
+        let step = 1usize << p;
+        for header in 0..16usize {
+            let direct = header * step;
+            let total = 16 + direct + 48 * step;
+            assert_eq!(alphabet(p, direct), Some(total));
+            for d in 1..direct + 1 {
+                assert_eq!(read_update(&[0], 8, 8, 15 + d, p, direct, initial, direct, 24),
+                    Some(((d, 4, 11, 15), d, None, 8)));
+            }
+            let mut code = 16 + direct;
+            let mut first = direct + 1;
+            for width in 1..25usize {
+                let span = (1usize << width) * step;
+                for _ in 0..2usize {
+                    for low in 0..step {
+                        let end = 7 + width;
+                        let least = first + low;
+                        let most = least + span - step;
+                        assert_eq!(read_update(&[0; 4], 7, end, code, p, direct, initial, 0, 16),
+                            Some((initial, least, Some(least - 1), end)));
+                        assert_eq!(read_update(&[255; 4], 7, end, code, p, direct, initial, 0, 16),
+                            Some((initial, most, Some(most - 1), end)));
+                        assert_eq!(read_update(&[0; 4], 7, end - 1, code, p, direct, initial, 0, 16), None);
+                        code += 1;
+                    }
+                    first += span;
+                }
+            }
+            assert_eq!(code, total);
+            assert_eq!(read_update(&[0; 4], 0, 32, total, p, direct, initial, 0, 16), None);
+        }
+    }
+    for bits in 10..25usize {
+        let window = (1usize << bits) - 16;
+        let edge = (window, 4, 11, 15);
+        assert_eq!(read_update(&[], 0, 0, 0, 0, 0, edge, usize::MAX, bits),
+            Some((edge, window, None, 0)));
+        assert_eq!(read_update(&[], 0, 0, 0, 0, 0, edge, window - 1, bits),
+            Some((edge, window, Some(0), 0)));
+        assert_eq!(read_update(&[], 0, 0, 5, 0, 0, edge, window + 100, bits),
+            Some((edge, window + 1, Some(0), 0)));
+    }
+
+    for (p, d) in [(4usize, 0usize), (3, 7), (2, 64), (0, 16), (1, usize::MAX), (usize::MAX, 0)] {
+        assert_eq!(alphabet(p, d), None);
+        assert_eq!(read_update(&[], 0, 0, 0, p, d, initial, 0, 22), None);
+    }
+    for bits in [9usize, 25, usize::MAX] {
+        assert_eq!(read_update(&[], 0, 0, 0, 0, 0, initial, 0, bits), None);
+    }
+    for code in [4usize, 6, 8, 10, 12, 14] {
+        assert_eq!(read_update(&[], 0, 0, code, 0, 0, (1, 1, 3, 4), 16, 10), None);
+    }
+    assert_eq!(read_update(&[], 0, 0, 0, 0, 0, (0, 1, 2, 3), 16, 10), None);
+    assert_eq!(read_update(&[], 0, 0, 0, 0, 0, (1, 2, 3, 1009), 16, 10), None);
+    assert_eq!(read_update(&[], 0, 1, 0, 0, 0, initial, 16, 10), None);
+    assert_eq!(read_update(&[], 1, 0, 16, 0, 1, initial, 16, 10), None);
+    assert_eq!(read_update(&[], 0, 0, usize::MAX, 3, 120, initial, 16, 10), None);
+    assert_eq!(read_update(&[], usize::MAX, usize::MAX, 0, 0, 0, initial, 16, 10), None);
+
+    let mut out = b"abcd".to_vec();
+    for (offset, size, limit) in [(0usize, 4usize, 8usize), (5, 4, 8), (1, 1, 8), (1, 2, 3),
+                                   (2, 5, 8), (1, 16777217, usize::MAX), (1, usize::MAX, usize::MAX)] {
+        assert_eq!(copy(&mut out, offset, size, limit), None);
+        assert_eq!(out.as_slice(), b"abcd");
+    }
+    assert_eq!(copy(&mut out, 3, 10, 14), Some(()));
+    assert_eq!(out.as_slice(), b"abcdbcdbcdbcdb");
+    println!("Brotli postfix, direct distances and window boundaries ok");
+}

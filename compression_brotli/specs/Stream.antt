@@ -1,0 +1,229 @@
+-- RFC 7932. Complete files with bounded output and a caller-owned
+-- dictionary. Each meta-block carries forward bytes and the distance
+-- cache but initializes three independent block-switch machines.
+mod Stream where
+
+use Rattle.compression_brotli.specs.Command as bits
+use Rattle.compression_brotli.specs.Compressed as old
+use Rattle.compression_brotli.specs.ContextMap as cm
+use Rattle.compression_brotli.specs.Dictionary as dict
+use Rattle.compression_brotli.specs.Distance as history
+use Rattle.compression_brotli.specs.Postfix as pf
+use Rattle.compression_brotli.specs.PrefixCodes as pc
+use Rattle.compression_brotli.specs.Switches as sw
+from Rattle.compression_brotli.types use switches-Blocks, stream-Body, stream-Cursor, stream-Tables
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌
+from native.Bool use eqb, leb, ltb
+from native.List use length, get_elem?, drop, take
+from std.Bool use Bool, true, false, cond, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+
+abbrev bind : {A B : Type 0} → Option A → (A → Option B) → Option B
+bind none _ = none
+bind (some a) f = f a
+
+abbrev Bytes : Type 0
+Bytes = List ℕ
+
+abbrev move : stream-Cursor → ℕ → stream-Cursor
+move state pos = record { pos = pos; last = state.last; out = state.out; recent = state.recent; }
+
+abbrev pub window : Bytes → ℕ → Option (ℕ × ℕ)
+window input end =
+  bind (bits.field input 0 end 1) (λ flag.
+    cond (eqb flag.0 0) (some (16, 1))
+      (bind (bits.field input 1 end 3) (λ short.
+        cond (ltb 0 short.0) (some (17 + short.0, 4))
+          (bind (bits.field input 4 end 3) (λ long.
+            cond (eqb long.0 0) (some (17, 7))
+              (cond (eqb long.0 1) none (some (8 + long.0, 7))))))))
+
+abbrev pub flags : Bytes → ℕ → ℕ → Option (Bool × Bool × ℕ)
+flags input start end =
+  bind (bits.field input start end 1) (λ last.
+    cond (eqb last.0 0) (some (false, false, last.1))
+      (bind (bits.field input last.1 end 1) (λ empty.
+        some (true, not (eqb empty.0 0), empty.1))))
+
+abbrev pub align : Bytes → ℕ → ℕ → Option ℕ
+align input pos end =
+  bind (bits.field input pos end ((8 - pos % 8) % 8)) (λ pad.
+    cond (eqb pad.0 0) (some pad.1) none)
+
+abbrev pub metadata : Bytes → ℕ → ℕ → Option ℕ
+metadata input start end =
+  bind (bits.field input start end 1) (λ reserved.
+    cond (eqb reserved.0 0)
+      (bind (bits.field input reserved.1 end 2) (λ width.
+        cond (eqb width.0 0) (align input width.1 end)
+          (cond (ltb 3 width.0) none
+            (bind (bits.field input width.1 end (width.0 * 8)) (λ raw.
+              let span = (raw.0 + 1) * 8 in
+              cond ((eqb width.0 2 && ltb raw.0 256) || (eqb width.0 3 && ltb raw.0 65536)) none
+                (bind (align input raw.1 end) (λ first.
+                  cond (ltb end first || ltb (end - first) span) none (some (first + span)))))))))
+      none)
+
+abbrev pub stored : Bytes → ℕ → ℕ → stream-Cursor → Option stream-Cursor
+stored input end size state =
+  bind (align input state.pos end) (λ pos.
+    let first = pos / 8 in
+    cond (ltb end pos || ltb ((end - pos) / 8) size) none
+      (cond (ltb (length input) first || ltb (length input - first) size) none
+        (some (record { pos = pos + size * 8; last = state.last;
+                        out = state.out ++ drop first (take (first + size) input); recent = state.recent; }))))
+
+abbrev pub mapping : Bytes → ℕ → ℕ → ℕ → ℕ → Option (ℕ × Bytes × ℕ)
+mapping input start end blocks contexts =
+  bind (old.count input start end) (λ n.
+    bind (cm.read input n.1 end blocks contexts n.0) (λ ids. some (n.0, ids.0, ids.1)))
+
+abbrev pub tables : Bytes → ℕ → ℕ → ℕ → ℕ → ℕ → Option (stream-Tables × ℕ)
+tables input start end nl nc nd =
+  bind (bits.field input start end 2) (λ post.
+  bind (bits.field input post.1 end 4) (λ units.
+    let scale = 2 ^ post.0 in
+    let direct = units.0 * scale in
+    cond (ltb 3 post.0 || ltb 256 nl || ltb 256 nc || ltb 8 scale) none
+      (bind (pf.alphabet post.0 direct) (λ alphabet.
+        cond (ltb end units.1 || ltb (end - units.1) (nl * 2)) none
+          (bind (mapping input (units.1 + nl * 2) end nl 64) (λ lm.
+           bind (mapping input lm.2 end nd 4) (λ dm.
+           bind (old.forest input dm.2 end 256 lm.0) (λ ls.
+           bind (old.forest input ls.1 end 704 nc) (λ cs.
+           bind (old.forest input cs.1 end alphabet dm.0) (λ ds.
+            some (record { modes = units.1; postfix = post.0; direct = direct;
+                           literal_map = lm.1; distance_map = dm.1; literals = ls.0;
+                           commands = cs.0; distances = ds.0; }, ds.1)))))))))))
+
+abbrev pub setup : Bytes → ℕ → stream-Cursor → Option (stream-Tables × stream-Body)
+setup input end cursor =
+  bind (sw.read input cursor.pos end) (λ lit.
+  bind (sw.read input lit.1 end) (λ cmd.
+  bind (sw.read input cmd.1 end) (λ dist.
+  bind (tables input dist.1 end lit.0.count cmd.0.count dist.0.count) (λ codes.
+    some (codes.0, record { cursor = move cursor codes.1; lit = lit.0; cmd = cmd.0; dist = dist.0; })))))
+
+abbrev pub literal : Bytes → ℕ → stream-Tables → stream-Body → Option stream-Body
+literal input end codes state =
+  let cursor = state.cursor in
+  bind (sw.advance input cursor.pos end state.lit) (λ lit.
+    let index = lit.0.current in
+    cond (leb 256 index || ltb end codes.modes || ltb (end - codes.modes) (index * 2)) none
+      (bind (bits.field input (codes.modes + index * 2) end 2) (λ mode.
+        cond (ltb 3 mode.0) none
+          (bind (old.previous cursor.out 1) (λ p1.
+           bind (old.previous cursor.out 2) (λ p2.
+           bind (cm.literal mode.0 p1 p2) (λ context.
+           bind (old.symbol input lit.1 end codes.literal_map codes.literals (index * 64 + context)) (λ byte.
+             cond (ltb 255 byte.0) none
+               (some (record { cursor = record { pos = byte.1; last = cursor.last;
+                               out = cursor.out ++ (byte.0 ∷ []); recent = cursor.recent; };
+                               lit = lit.0; cmd = state.cmd; dist = state.dist; }))))))))))
+
+unfoldable pub insert_from : Bytes → ℕ → stream-Tables → ℕ → stream-Body → Option stream-Body
+insert_from input end codes zero state = some state
+insert_from input end codes (suc left) state =
+  bind (literal input end codes state) (insert_from input end codes left)
+
+abbrev pub reference : Bytes → ℕ → stream-Tables → ℕ → ℕ → ℕ → switches-Blocks → Option (switches-Blocks × ℕ × ℕ)
+reference input end codes command size pos prior =
+  cond (ltb command 128) (some (prior, 0, pos))
+    (bind (sw.advance input pos end prior) (λ dist.
+      cond (leb 256 dist.0.current) none
+        (bind (cm.distance size) (λ context.
+         bind (old.symbol input dist.1 end codes.distance_map codes.distances
+                 (dist.0.current * 4 + context)) (λ code. some (dist.0, code.0, code.1))))))
+
+abbrev pub emit : Bytes → ℕ → ℕ → ℕ → Option ℕ → Bytes → Option Bytes
+emit words expected size offset none out = pf.copy out offset size expected
+emit words expected size offset (some id) out =
+  cond (leb expected (length out)) none
+    (bind (dict.word words size id (expected - length out)) (λ word. some (out ++ word)))
+
+abbrev pub duplicate : Bytes → Bytes → ℕ → stream-Tables → ℕ → ℕ → ℕ → ℕ → stream-Body → Option stream-Body
+duplicate input words end codes expected wbits command size state =
+  let cursor = state.cursor in
+  bind (reference input end codes command size cursor.pos state.dist) (λ dist.
+  bind (pf.read_update input dist.2 end dist.1 codes.postfix codes.direct
+        cursor.recent (length cursor.out) wbits) (λ item.
+  bind (emit words expected size item.1 item.2 cursor.out) (λ out.
+    some (record { cursor = record { pos = item.3; last = cursor.last; out = out; recent = item.0; };
+                   lit = state.lit; cmd = state.cmd; dist = dist.0; }))))
+
+abbrev pub step : Bytes → Bytes → ℕ → stream-Tables → ℕ → ℕ → stream-Body → Option stream-Body
+step input words end codes expected wbits state =
+  let used = length state.cursor.out in
+  bind (sw.advance input state.cursor.pos end state.cmd) (λ cmd.
+    cond (leb (length codes.commands) cmd.0.current) none
+      (bind (get_elem? codes.commands cmd.0.current) (λ tree.
+       bind (pc.symbol tree input cmd.1 end) (λ command.
+       bind (bits.lengths input command.1 end command.0) (λ sizes.
+         cond (ltb expected used || ltb (expected - used) sizes.0) none
+           (bind (insert_from input end codes sizes.0
+             (record { cursor = move state.cursor sizes.2; lit = state.lit; cmd = cmd.0; dist = state.dist; })) (λ after.
+               cond (eqb (length after.cursor.out) expected) (some after)
+                 (duplicate input words end codes expected wbits command.0 sizes.1 after))))))))
+
+unfoldable pub commands_from : Bytes → Bytes → ℕ → stream-Tables → ℕ → ℕ → ℕ → stream-Body → Option stream-Cursor
+commands_from input words end codes expected wbits zero state = some state.cursor
+commands_from input words end codes expected wbits (suc left) state =
+  cond (eqb (length state.cursor.out) expected) (some state.cursor)
+    (bind (step input words end codes expected wbits state)
+      (commands_from input words end codes expected wbits left))
+
+abbrev compressed : Bytes → Bytes → ℕ → ℕ → ℕ → ℕ → stream-Cursor → Option stream-Cursor
+compressed input words end wbits expected size state =
+  bind (setup input end state) (λ setup_result.
+  bind (commands_from input words end setup_result.0 expected wbits size setup_result.1) (λ after.
+    cond (eqb (length after.out) expected) (some after) none))
+
+abbrev pub payload : Bytes → Bytes → ℕ → ℕ → ℕ → ℕ → stream-Cursor → Option stream-Cursor
+payload input words end wbits limit kind state =
+  cond (ltb 2 kind) none
+    (bind (bits.field input state.pos end (16 + kind * 4)) (λ raw.
+      let size = raw.0 + 1 in
+      let used = length state.out in
+      let expected = used + size in
+      cond ((eqb kind 1 && ltb raw.0 65536) || (eqb kind 2 && ltb raw.0 1048576)) none
+        (cond (ltb limit used || ltb (limit - used) size) none
+          (cond state.last
+            (compressed input words end wbits expected size (move state raw.1))
+            (bind (bits.field input raw.1 end 1) (λ plain.
+              cond (eqb plain.0 0)
+                (compressed input words end wbits expected size (move state plain.1))
+                (stored input end size (move state plain.1))))))))
+
+abbrev pub block : Bytes → Bytes → ℕ → ℕ → ℕ → stream-Cursor → Option stream-Cursor
+block input words end wbits limit state =
+  bind (flags input state.pos end) (λ header.
+    let current : stream-Cursor = record { pos = header.2; last = header.0; out = state.out; recent = state.recent; } in
+    cond header.1 (some current)
+      (bind (bits.field input header.2 end 2) (λ kind.
+        cond (eqb kind.0 3)
+          (bind (metadata input kind.1 end) (λ next. some (move current next)))
+          (payload input words end wbits limit kind.0 (move current kind.1)))))
+
+unfoldable pub blocks_from : Bytes → Bytes → ℕ → ℕ → ℕ → ℕ → stream-Cursor → Option stream-Cursor
+blocks_from input words end wbits limit zero state = none
+blocks_from input words end wbits limit (suc left) state =
+  cond state.last (some state)
+    (bind (block input words end wbits limit state) (blocks_from input words end wbits limit left))
+
+abbrev pub blocks : Bytes → Bytes → ℕ → ℕ → ℕ → ℕ → Option stream-Cursor
+blocks input words end wbits limit start =
+  blocks_from input words end wbits limit end
+    (record { pos = start; last = false; out = []; recent = history.initial; })
+
+abbrev pub decode : Bytes → Bytes → ℕ → Option Bytes
+decode input words limit =
+  let end = length input * 8 in
+  cond (ltb 2305843009213693951 (length input)) none
+    (bind (window input end) (λ win.
+     bind (blocks input words end win.0 limit win.1) (λ state.
+       cond (ltb limit (length state.out)) none
+         (bind (align input state.pos end) (λ next. cond (eqb next end) (some state.out) none)))))
+
+abbrev pub with_dictionary : Bytes → ℕ → Bytes → Option Bytes
+with_dictionary input limit words = cond (eqb (length words) 122784) (decode input words limit) none

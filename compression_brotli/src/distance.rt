@@ -52,7 +52,7 @@ fn at(list: &[u8], i: usize) -> u8
 
 // Advance the source along with the destination. A later byte may read
 // from this same copy, even when the distance is just one.
-fn expand(out: &mut Vec<u8>, offset: usize, count: usize)
+pub(crate) fn expand(out: &mut Vec<u8>, offset: usize, count: usize)
     requires history { (1 ≤ offset) × (offset ≤ length out.old) }
     ensures exact { out.new ≡ distance.copied offset count out.old }
     ensures size { length out.new ≡ length out.old + count }

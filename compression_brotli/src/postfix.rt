@@ -1,0 +1,125 @@
+//! RFC 7932 §§4, 8, 9.1 and 9.2. Distance parameters may change at
+//! meta-block boundaries. The recent-distance cache belongs to the stream.
+
+use crate::command::field;
+use crate::distance::{expand, initial, resolve, Recent};
+use crate::simple::power;
+
+ghost { use Rattle.compression_brotli.specs.Postfix as pf };
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌, ◌<◌, ◌^◌ };
+ghost { from RattleGenerated.Prelude use Some, None };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+fn stride(postfix: usize) -> usize
+    requires small { postfix ≤ 3 }
+    ensures exact { result ≡ 2 ^ postfix }
+    ensures bound { (1 ≤ result) × (result ≤ 8) }
+{
+    power(postfix)
+}
+
+/// Number of distance symbols, including the 16 cache references. Supply
+/// NDIRECT after shifting the header's four-bit value by NPOSTFIX.
+pub fn alphabet(postfix: usize, direct: usize) -> Option<usize>
+    ensures exact { result ≡ pf.alphabet postfix direct }
+    ensures bound {
+        (n : _) → result ≡ Some n →
+        (postfix ≤ 3) × (direct ≤ 120) × (64 ≤ n) × (n ≤ 520)
+    }
+{
+    if postfix > 3 { return None; }
+    let step = stride(postfix);
+    if direct > 15 * step || direct % step != 0 { return None; }
+    Some(16 + direct + 48 * step)
+}
+
+// The high part is an ordinary zero-postfix distance, before adding
+// the direct range and interleaving the low bits of the symbol.
+fn encoded(input: &[u8], start: usize, end: usize, index: usize, step: usize, direct: usize)
+    -> Option<(usize, usize)>
+    requires valid { (1 ≤ step) × (step ≤ 8) × (direct ≤ 120) × (index < 520) }
+    ensures exact { result ≡ pf.encoded input.now start end index step direct }
+    ensures bound {
+        (it : _) → result ≡ Some it →
+        (1 ≤ it.0) × (start ≤ it.1) × (it.1 ≤ end) × (it.1 ≤ start + 24)
+    }
+{
+    let high = index / step;
+    let width = 1 + high / 2;
+    if width > 24 { return None; }
+    let (extra, next) = field(input, start, end, width)?;
+    let base = resolve(initial(), 16 + high, extra);
+    if base == 0 || base > 67108860 { return None; }
+    Some((direct + 1 + index % step + (base - 1) * step, next))
+}
+
+fn read(input: &[u8], start: usize, end: usize, code: usize, postfix: usize,
+        direct: usize, recent: Recent) -> Option<(usize, usize)>
+    ensures exact { result ≡ pf.read input.now start end code postfix direct recent }
+    ensures bound {
+        (it : _) → result ≡ Some it →
+        (1 ≤ it.0) × (start ≤ it.1) × (it.1 ≤ end) × (it.1 ≤ start + 24)
+    }
+{
+    let count = alphabet(postfix, direct)?;
+    if code >= count { return None; }
+    if code >= 16 + direct {
+        return encoded(input, start, end, code - 16 - direct, stride(postfix), direct);
+    }
+    // Zero-width fields still validate both bit positions.
+    let (_, next) = field(input, start, end, 0)?;
+    if code >= 16 { return Some((code - 15, next)); }
+    let offset = resolve(recent, code, 0);
+    if offset == 0 { return None; }
+    Some((offset, next))
+}
+
+fn valid(recent: Recent, window: usize) -> bool
+    ensures exact { result ≡ pf.valid recent window }
+{
+    recent.0 > 0 && recent.0 <= window && recent.1 > 0 && recent.1 <= window
+        && recent.2 > 0 && recent.2 <= window && recent.3 > 0 && recent.3 <= window
+}
+
+/// Read the extra bits of a distance symbol. For implicit reuse pass code
+/// zero. Positions are absolute bit offsets with an exclusive end. Count
+/// all bytes already produced, including this command's inserted literals.
+///
+/// Returns (next cache, offset, optional dictionary word ID, next bit).
+/// A dictionary ID still needs validation against the nominal copy length
+/// by dictionary::word. Dictionary references and code zero keep the cache.
+pub fn read_update(input: &[u8], start: usize, end: usize, code: usize, postfix: usize,
+                   direct: usize, recent: Recent, produced: usize, wbits: usize)
+    -> Option<(Recent, usize, Option<usize>, usize)>
+    ensures exact { result ≡ pf.read_update input.now start end code postfix direct recent produced wbits }
+    ensures bound {
+        (it : _) → result ≡ Some it →
+        (1 ≤ it.1) × (start ≤ it.3) × (it.3 ≤ end) × (it.3 ≤ start + 24)
+    }
+{
+    if wbits < 10 || wbits > 24 { return None; }
+    let window = power(wbits).saturating_sub(16);
+    if !valid(recent, window) { return None; }
+    let (offset, next) = read(input, start, end, code, postfix, direct, recent)?;
+    let available = produced.min(window);
+    if offset > available {
+        return Some((recent, offset, Some(offset - available - 1), next));
+    }
+    if code == 0 { return Some((recent, offset, None, next)); }
+    Some(((offset, recent.0, recent.1, recent.2), offset, None, next))
+}
+
+/// Append a history copy after read_update classified it as non-dictionary.
+/// The limit includes the existing prefix. Refusal leaves the prefix intact.
+pub fn copy(out: &mut Vec<u8>, offset: usize, size: usize, limit: usize) -> Option<()>
+    ensures postfix_exact { elim result [ Some _ ↦ Some out.new | None ↦ None ] ≡ pf.copy out.old offset size limit }
+    ensures postfix_size { (it : _) → result ≡ Some it → length out.new ≡ length out.old + size }
+    ensures postfix_refused { result ≡ None → out.new ≡ out.old }
+{
+    if offset == 0 || offset > out.len() || offset > 16777200 { return None; }
+    if size < 2 || size > 16777216 { return None; }
+    if out.len() > limit || size > limit - out.len() { return None; }
+    expand(out, offset, size);
+    Some(())
+}

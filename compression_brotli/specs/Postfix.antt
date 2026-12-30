@@ -1,0 +1,75 @@
+-- RFC 7932 §§4, 8 and 9. The cache is most-recent first.
+mod Postfix where
+
+use Rattle.compression_brotli.specs.Distance as dist
+from Rattle.compression_brotli.specs.Command use field
+from Prim.Native.Nat use min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, not, ◌&&◌, ◌||◌
+from std.List use List
+from std.Option use Option, none, some
+
+abbrev bind : {A B : Type 0} → Option A → (A → Option B) → Option B
+bind none _ = none
+bind (some a) f = f a
+
+abbrev Recent : Type 0
+Recent = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub alphabet : ℕ → ℕ → Option ℕ
+alphabet postfix direct =
+  let step = 2 ^ postfix in
+  cond (ltb 3 postfix) none
+    (cond (ltb (15 * step) direct || not (eqb (direct % step) 0)) none
+      (some (16 + direct + 48 * step)))
+
+-- The low bits are in the symbol, not the extra field. Subtract one
+-- from the one-based ordinary distance before scaling by the stride.
+abbrev pub encoded : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Option (ℕ × ℕ)
+encoded input start end index step direct =
+  let high = index / step in
+  let width = 1 + high / 2 in
+  cond (ltb 24 width) none
+    (bind (field input start end width) (λ extra.
+      let base = dist.resolve dist.initial (16 + high) extra.0 in
+      cond (eqb base 0 || ltb 67108860 base) none
+        (some (direct + 1 + index % step + (base - 1) * step, extra.1))))
+
+abbrev pub read : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Recent → Option (ℕ × ℕ)
+read input start end code postfix direct recent =
+  bind (alphabet postfix direct) (λ count.
+    cond (leb count code) none
+      (cond (leb (16 + direct) code)
+        (encoded input start end (code - 16 - direct) (2 ^ postfix) direct)
+        (bind (field input start end 0) (λ empty.
+          let offset = dist.resolve recent code 0 in
+          cond (leb 16 code) (some (code - 15, empty.1))
+            (cond (eqb offset 0) none (some (offset, empty.1)))))))
+
+abbrev pub valid : Recent → ℕ → Bool
+valid recent window =
+  ltb 0 recent.0 && leb recent.0 window && ltb 0 recent.1 && leb recent.1 window
+    && ltb 0 recent.2 && leb recent.2 window && ltb 0 recent.3 && leb recent.3 window
+
+-- The maximum backward distance saturates at the window. Dictionary
+-- word IDs are zero based and are not inserted into the distance cache.
+abbrev pub read_update : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Recent → ℕ → ℕ →
+    Option (Recent × ℕ × Option ℕ × ℕ)
+read_update input start end code postfix direct recent produced wbits =
+  let window = 2 ^ wbits - 16 in
+  let available = min produced window in
+  cond (ltb wbits 10 || ltb 24 wbits) none
+    (cond (not (valid recent window)) none
+      (bind (read input start end code postfix direct recent) (λ pair.
+        let offset = pair.0 in
+        cond (ltb available offset) (some (recent, offset, some (offset - available - 1), pair.1))
+          (cond (eqb code 0) (some (recent, offset, none, pair.1))
+            (some ((offset, recent.0, recent.1, recent.2), offset, none, pair.1))))))
+
+abbrev pub copy : List ℕ → ℕ → ℕ → ℕ → Option (List ℕ)
+copy out offset size limit =
+  cond (eqb offset 0 || ltb (length out) offset || ltb 16777200 offset) none
+    (cond (ltb size 2 || ltb 16777216 size) none
+      (cond (ltb limit (length out) || ltb (limit - length out) size) none
+        (some (dist.copied offset size out))))

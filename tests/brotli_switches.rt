@@ -1,0 +1,106 @@
+//! RFC 7932 §§6, 9.2. Positions are absolute, including unaligned headers.
+use compression::brotli::switches::{read, advance};
+
+fn single() {
+    let (mut state, next) = read(&[0x7f], 7, 8).unwrap();
+    assert_eq!((state.count, state.current, next), (1, 0, 8));
+    for _ in 0..100 {
+        let (after, pos) = advance(&[0x7f], next, 8, state).unwrap();
+        assert_eq!((after.current, pos), (0, 8));
+        state = after;
+    }
+    assert!(advance(&[0x7f], 9, 8, state).is_none());
+    assert!(read(&[], 0, 0).is_none());
+    assert!(read(&[0], 0, 9).is_none());
+    assert!(read(&[0], usize::MAX, usize::MAX).is_none());
+}
+
+// Two complete streams decoded as ABBA by the reference brotli CLI.
+// Literal tree 0 emits A, tree 1 emits B. Both consume zero payload bits.
+// 4 selects the previous type. 5 increments the current type modulo two.
+fn reference() {
+    for selector in [4, 5] {
+        let wire = [27, 3, 0, 17, selector, 0, 0, 66, 9, 0, 0, 0, 0, 0, 0, 0,
+                    240, 255, 255, 255, 255, 255, 255, 255, 79, 4, 133, 80, 128, 16, 64, 0];
+        let (s, pos) = read(&wire, 24, 250).unwrap();
+        assert_eq!((s.count, s.remaining, pos), (2, 1, 45));
+        // The remaining header and the single insert command end at bit 246.
+        let (s, pos) = advance(&wire, 246, 250, s).unwrap();
+        assert_eq!((s.current, s.remaining, pos), (0, 0, 246));
+        let (s, pos) = advance(&wire, pos, 250, s).unwrap();
+        assert_eq!((s.current, s.remaining, pos), (1, 1, 248));
+        let (s, pos) = advance(&wire, pos, 250, s).unwrap();
+        assert_eq!((s.current, s.remaining, pos), (1, 0, 248));
+        let (s, pos) = advance(&wire, pos, 250, s).unwrap();
+        assert_eq!((s.current, s.remaining, pos), (0, 0, 250));
+    }
+}
+
+// RFC 7932 §6 intervals, with an exclusive sentinel for the final class.
+fn counts() {
+    let starts = [1usize, 5, 9, 13, 17, 25, 33, 41, 49, 65, 81, 97, 113,
+                  145, 177, 209, 241, 305, 369, 497, 753, 1265, 2289, 4337,
+                  8433, 16625, 16793841];
+    for code in 0..26 {
+        let span = starts[code + 1] - starts[code];
+        let end = 19 + span.trailing_zeros() as usize;
+        for extra in [0, span - 1] {
+            // Two types, singleton switch code 1 and singleton count code.
+            let input = (0x511usize | (code << 14) | (extra << 19)).to_le_bytes();
+            let (s, pos) = read(&input, 0, end).unwrap();
+            assert_eq!((s.remaining, pos), (starts[code] + extra, end));
+            for cut in 0..end {
+                assert!(read(&input, 0, cut).is_none());
+            }
+        }
+    }
+    for bad in 26..32 {
+        assert!(read(&(0x511usize | (bad << 14)).to_le_bytes(), 0, 24).is_none());
+    }
+}
+
+fn history() {
+    // Three types. Two-leaf codes [0, 4] and [0, 1]. Initial count 1.
+    // Switch explicitly to 2, then reuse 0 for eight symbols, then reuse 2.
+    let bits = 3u64 | ((5 | (4 << 7)) << 5) | ((5 | (1 << 9)) << 15)
+        | (1 << 32) | (1 << 37) | (3 << 38);
+    let input = bits.to_le_bytes();
+    for end in 32..36 {
+        let (s, pos) = read(&input, 0, end).unwrap();
+        assert_eq!((s.count, s.remaining, pos), (3, 1, 32));
+        let (s, pos) = advance(&input, pos, end, s).unwrap();
+        assert!(advance(&input, pos, end, s).is_none());
+    }
+    let (s, pos) = read(&input, 0, 44).unwrap();
+    let (s, pos) = advance(&input, pos, 44, s).unwrap();
+    let (s, pos) = advance(&input, pos, 44, s).unwrap();
+    assert_eq!((s.current, s.remaining, pos), (2, 0, 36));
+    let (mut s, mut pos) = advance(&input, pos, 44, s).unwrap();
+    for left in (0..8).rev() {
+        assert_eq!((s.current, s.remaining, pos), (0, left, 40));
+        (s, pos) = advance(&input, pos, 44, s).unwrap();
+    }
+    assert_eq!((s.current, s.remaining, pos), (2, 0, 44));
+}
+
+fn maximum() {
+    // 256 types, explicit type 255, initial count 1. A second identical
+    // switch would violate the distinct adjacent block rule in §2.
+    let input = (0xfffu64 | (257 << 15) | (1 << 24)).to_le_bytes();
+    let (s, pos) = read(&input, 0, 39).unwrap();
+    assert_eq!((s.count, pos), (256, 35));
+    let (s, pos) = advance(&input, pos, 39, s).unwrap();
+    let (s, pos) = advance(&input, pos, 39, s).unwrap();
+    assert_eq!((s.current, pos), (255, 37));
+    assert!(advance(&input, pos, 39, s).is_none());
+    let invalid = (0xfffu64 | (258 << 15) | (1 << 24)).to_le_bytes();
+    assert!(read(&invalid, 0, 39).is_none());
+}
+
+fn main() {
+    single();
+    reference();
+    counts();
+    history();
+    maximum();
+}

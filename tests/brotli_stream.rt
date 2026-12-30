@@ -1,0 +1,75 @@
+use compression::brotli::{encode, stream::{decode_within, decode_with_dictionary}};
+
+fn check(wire: &[u8], data: &[u8]) {
+    assert_eq!(decode_within(wire, data.len()).as_deref(), Some(data));
+    assert_eq!(decode_within(wire, usize::MAX).as_deref(), Some(data));
+    if !data.is_empty() { assert!(decode_within(wire, data.len() - 1).is_none()); }
+    for i in 0..wire.len() { assert!(decode_within(&wire[..i], usize::MAX).is_none()); }
+    let mut tail = wire.to_vec();
+    tail.push(0);
+    assert!(decode_within(&tail, usize::MAX).is_none());
+}
+
+fn main() {
+    check(&[6], b"");
+    check(&[59], b"");
+    // WBITS 10. Stored abcd, two metadata bytes, then two compressed
+    // blocks reuse the history. Both bodies consist of zero-bit commands.
+    let mut small = [33, 12, 0, 4, 97, 98, 99, 100, 86, 0, 13, 240, 56, 0, 0, 0,
+                     2, 32, 4, 8, 32, 30, 0, 0, 64, 0, 132, 0, 1, 0];
+    check(&small, b"abcdabcdabcdabcdabcdabcdabcd");
+    for limit in [0usize, 3, 4, 11, 12, 27] { assert!(decode_within(&small, limit).is_none()); }
+    small[29] = 128;
+    assert!(decode_within(&small, 28).is_none());
+    small[29] = 0;
+    small[8] = 94; // metadata reserved bit
+    assert!(decode_within(&small, 28).is_none());
+    small[8] = 86;
+    small[3] = 132; // nonzero stored fill
+    assert!(decode_within(&small, 28).is_none());
+    small[3] = 4;
+    small[0] = 17; // reserved window
+    assert!(decode_within(&small, 28).is_none());
+
+    let mixed = [139, 1, 128, 97, 98, 99, 100, 86, 0, 13, 240, 56, 0, 0, 0, 2, 32,
+                 4, 8, 160, 6, 0, 2, 0, 4, 64, 8, 16, 0];
+    let decoded = decode_within(&mixed, 65552).unwrap();
+    assert_eq!(decoded.len(), 65552);
+    for i in 0..decoded.len() { assert_eq!(decoded[i], b"abcd"[i % 4]); }
+    assert!(decode_within(&mixed, 65551).is_none());
+    let stored = vec![33; 100000];
+    let packet = encode(&stored);
+    assert_eq!(decode_within(&packet, 100000), Some(stored));
+    assert!(decode_within(&packet, 99999).is_none());
+
+    // All three block types switch after their first symbol. The second
+    // command inserts B and copies three at distance 3 instead of 1.
+    check(&[27, 6, 0, 17, 5, 32, 162, 0, 68, 20, 0, 0, 66, 9, 0, 0, 0, 0, 0, 0, 0,
+            240, 255, 255, 255, 255, 255, 255, 255, 47, 148, 240, 34, 40, 132, 2, 145,
+            72, 36, 144, 136, 0], b"AAABAAB");
+
+    // brotli -q 11 -w 22 with nonzero NPOSTFIX and NDIRECT.
+    let large = [91, 159, 134, 129, 95, 66, 43, 30, 11, 4, 178, 252, 2, 0];
+    assert_eq!(decode_within(&large, 100000), Some(vec![90; 100000]));
+    assert!(decode_within(&large, 99999).is_none());
+    // brotli -q 11 -w 10 splits at 131072 bytes.
+    let split = [33, 253, 255, 7, 252, 18, 90, 241, 88, 32, 144, 123, 31, 80, 63, 13,
+                 129, 95, 2, 32, 14, 139, 0, 244, 9, 2, 0];
+    assert_eq!(decode_within(&split, 200000), Some(vec![90; 200000]));
+    for cap in [131071usize, 131072, 199999] { assert!(decode_within(&split, cap).is_none()); }
+
+    // Nonminimal five- and six-nibble MLEN encodings. A zero high
+    // nibble is forbidden even if the rest could represent a run.
+    assert!(decode_within(&[91, 0, 0, 0], 1).is_none());
+    assert!(decode_within(&[155, 0, 0, 0], 1).is_none());
+    let mut words = vec![0; 122784];
+    words[35840..35848].copy_from_slice(b"position");
+    let word = [27, 7, 0, 248, 37, 0, 194, 144, 128, 0];
+    assert!(decode_within(&word, 8).is_none());
+    assert_eq!(decode_with_dictionary(&word, 8, &words), Some(b"position".to_vec()));
+    assert!(decode_with_dictionary(&word, 7, &words).is_none());
+    assert!(decode_with_dictionary(&word, 8, &words[1..]).is_none());
+    let empty = [27, 0, 0, 0, 32, 130, 10, 1, 65, 66, 77, 128, 0];
+    assert!(decode_with_dictionary(&empty, 1, &words).is_none());
+    println!("Brotli complete streams ok");
+}

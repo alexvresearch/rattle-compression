@@ -1,0 +1,9 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Switches {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_brotli.crate.needs {𝓁} as needs
+from Rattle.core.specs.Lemmas.Auto use auto
+
+-- Even the last count class uses at most 24 extra bits.
+pub switches-length-returns-clause-bound : needs.switches-length-returns-clause-bound-goal
+switches-length-returns-clause-bound known it found = grind (auto, found)
