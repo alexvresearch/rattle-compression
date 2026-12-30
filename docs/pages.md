@@ -83,7 +83,7 @@ increase memory use beyond the uncompressed size.
 
 ## Segmented input
 
-On main, run `./run examples/segmented.rt` to [retry a short Snappy page
+Run `./run examples/segmented.rt` to [retry a short Snappy page
 and start a second one from the same packet](../examples/segmented.rt).
 
 1. Call `decoder.buffer(compressed_size, size, max_input)` once per page.

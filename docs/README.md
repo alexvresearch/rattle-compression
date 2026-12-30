@@ -10,13 +10,13 @@
 | Small files that are read often | `zstd` |
 | To lose as little time as possible | `lz4` or `snappy_frames` |
 | What a web server or a PNG file holds | `zlib` |
-| Store a `.br` asset unchanged in pieces | [`brotli::Writer`](../API.md#stored-brotli-streams-unreleased-on-main) (unreleased on main) |
+| Store a `.br` asset unchanged in pieces | [`brotli::Writer`](../API.md#stored-brotli-streams) |
 | A block inside your own format, which knows its size | `snappy`, `lz4::encode_block` or `raw` |
 
 A higher level takes longer and usually gives a smaller file. Reading takes about as long at
 every level. Zstandard at level 3 is a good first choice when both ends are yours.
 For something that is written once and read often, there are
-[levels above 9](../API.md#zstandard-above-level-9-unreleased-on-main).
+[levels above 9](../API.md#zstandard-above-level-9).
 
 ## Set a limit
 
@@ -41,8 +41,8 @@ All readers want complete input and nothing after it. `None` means one of these.
 - The result doesn't have the size you gave, or passes the limit.
 - The file needs a dictionary, and the format's reader here has none.
 
-Nothing that was read before the fault is returned. On main, the
-[`checked` readers](../API.md#errors-that-say-what-is-wrong-unreleased-on-main) say which it is.
+Nothing that was read before the fault is returned. The
+[`checked` readers](../API.md#errors-that-say-what-is-wrong) say which it is.
 
 ## Use a dictionary
 
@@ -55,10 +55,10 @@ let back = zlib::decode_with(common, &packed, 4096).unwrap();
 ```
 
 Put the most common parts last. `zlib` and `raw` write and read with a dictionary.
-On main, [`lz4::decode_frame_with`](../API.md#lz4-frames-with-a-dictionary-unreleased-on-main)
-reads files from `lz4 -D`, and a [`zstd::Dictionary`](../API.md#zstandard-dictionaries-unreleased-on-main)
+[`lz4::decode_frame_with`](../API.md#lz4-frames-with-a-dictionary)
+reads files from `lz4 -D`, and a [`zstd::Dictionary`](../API.md#zstandard-dictionaries)
 writes and reads frames like `zstd -D`. To make one from old messages, use
-[`dictionary::train`](../API.md#dictionaries-from-samples-unreleased-on-main).
+[`dictionary::train`](../API.md#dictionaries-from-samples).
 
 ## Open files from other tools
 

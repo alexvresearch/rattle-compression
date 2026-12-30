@@ -1,6 +1,6 @@
 # What each version can do
 
-| | 0.1.0 | main |
+| | 0.1.0 | 0.2.0 |
 | --- | --- | --- |
 | **GZIP** | Read and write, levels 0 to 9, several members | Also in pieces, one member at a time, names, times and comments |
 | **zlib, plain DEFLATE** | Read and write, levels 0 to 9, preset dictionaries | Also in pieces |
@@ -14,7 +14,7 @@
 | **CRC32, CRC32C, Adler-32** | One buffer | Also in pieces |
 
 The surface of 0.1.0 is in [a test](../tests/first_release.rt) that runs on both, so a
-program for 0.1.0 also builds on main.
+program for 0.1.0 also builds with 0.2.0.
 
 ## Where it runs
 

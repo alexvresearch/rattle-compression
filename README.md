@@ -17,7 +17,9 @@
 [Rattle](https://github.com/anthropics/rattle).
 
 - **Files that other tools open**, and the reverse: GZIP, zlib, plain DEFLATE, Snappy, LZ4 and Zstandard
-- **Levels** from fast to small, and dictionaries for zlib and DEFLATE
+- **Levels** from fast to small, and dictionaries for zlib, DEFLATE and Zstandard, also [made from your own samples](examples/trained_dictionary.rt)
+- **Whole buffers or pieces** of any size, for reading and writing
+- **[Errors that say why](examples/checked.rt)** a file was refused
 - **Limits that you set**, so a small file can't fill your memory
 - **Pages** that mix formats under one budget, and the page data of Parquet columns
 - **Checksums**: CRC32, CRC32C and Adler-32
@@ -33,7 +35,7 @@ You need Docker with Linux x86-64 and AVX2. On Apple silicon it runs under
 translation. You can also [use a compiler that you built](docs/install.md#use-a-compiler-that-you-built).
 
 ```sh
-git clone --branch v0.1.0 https://github.com/alexvresearch/rattle-compression.git
+git clone --branch v0.2.0 https://github.com/alexvresearch/rattle-compression.git
 cd rattle-compression
 ./run
 ```
@@ -78,12 +80,12 @@ zstd     7202 bytes
 
 | Program | What it shows |
 | --- | --- |
-| [brotli_dictionary.rt](examples/brotli_dictionary.rt) | Decode two static dictionary references (unreleased on main) |
-| [brotli_plane.rt](examples/brotli_plane.rt) | Encode a constant alpha plane as 13 bytes (unreleased on main) |
-| [brotli.rt](examples/brotli.rt) | Send a stylesheet as stored Brotli meta-blocks in two pieces (unreleased on main) |
-| [checked.rt](examples/checked.rt) | Say why an upload was refused (unreleased on main) |
-| [zstd_profile.rt](examples/zstd_profile.rt) | Take more time for a smaller Zstandard frame (unreleased on main) |
-| [trained_dictionary.rt](examples/trained_dictionary.rt) | Pack small messages with a dictionary made from old ones (unreleased on main) |
+| [brotli_dictionary.rt](examples/brotli_dictionary.rt) | Decode two static dictionary references |
+| [brotli_plane.rt](examples/brotli_plane.rt) | Encode a constant alpha plane as 13 bytes |
+| [brotli.rt](examples/brotli.rt) | Send a stylesheet as stored Brotli meta-blocks in two pieces |
+| [checked.rt](examples/checked.rt) | Say why an upload was refused |
+| [zstd_profile.rt](examples/zstd_profile.rt) | Take more time for a smaller Zstandard frame |
+| [trained_dictionary.rt](examples/trained_dictionary.rt) | Pack small messages with a dictionary made from old ones |
 | [pipeline.rt](examples/pipeline.rt) | Split a table into pages, each in another format, and read it back under a limit |
 | [pages.rt](examples/pages.rt) | Try again after a page with a wrong size |
 | [chunk.rt](examples/chunk.rt) | Count warm hours in two pages that lie in one buffer |

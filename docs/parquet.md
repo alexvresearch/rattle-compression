@@ -23,7 +23,7 @@ fn main() {
 }
 ```
 
-Start the input just after the page header. On main, [`V2Header::check`](#check-a-page-header)
+Start the input just after the page header. [`V2Header::check`](#check-a-page-header)
 makes the descriptor and refuses wrong numbers. Without it, supply the following
 fields after checking the header for negative lengths.
 
@@ -52,12 +52,12 @@ a raw length mismatch or a codec failure returns
 position and budget unchanged. A successful V2 page consumes exactly
 `compressed_size` input bytes and charges `size` bytes.
 
-On main, a compressed page without value bytes may also leave out the codec's empty
+A compressed page without value bytes may also leave out the codec's empty
 frame, as some writers do.
 
 ## Check a page header
 
-On main, put the numbers of `PageHeader` and `DataPageHeaderV2` into a `V2Header`
+Put the numbers of `PageHeader` and `DataPageHeaderV2` into a `V2Header`
 as they stand in the file. The caller reads them from Thrift's compact form.
 `header.check(codec)` takes the codec of the column chunk, `None` if it has none.
 
@@ -79,7 +79,7 @@ method by the physical type.
 | Type | Call | Result on success | Bytes per present value |
 | --- | --- | --- | --- |
 | INT32 | `body.plain_i32(column, limit)` | `Vec<Option<i32>>` | 4 |
-| INT64 (unreleased on main) | `body.plain_i64(column, limit)` | `Vec<Option<i64>>` | 8 |
+| INT64 | `body.plain_i64(column, limit)` | `Vec<Option<i64>>` | 8 |
 
 Set `FlatColumn.optional` from the schema and copy `num_rows`, `num_values`
 and `num_nulls` from `DataPageHeaderV2` after checking for negative counts.
@@ -127,7 +127,7 @@ The checks run in this order.
 
 ## Flat dictionary indices
 
-On main, run `./run examples/parquet_dictionary.rt` to
+Run `./run examples/parquet_dictionary.rt` to
 [look up city names while retaining nulls](../examples/parquet_dictionary.rt).
 
 For a flat V2 data page marked `RLE_DICTIONARY`, call
@@ -157,7 +157,7 @@ An empty dictionary can serve a page with no present rows.
 
 ## Columns inside lists
 
-On main, run `./run examples/parquet_nested.rt` to [rebuild four rows of lists](../examples/parquet_nested.rt)
+Run `./run examples/parquet_nested.rt` to [rebuild four rows of lists](../examples/parquet_nested.rt)
 from a page that PyArrow wrote.
 
 | Encoding and type | Call | `values` |

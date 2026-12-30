@@ -3,7 +3,7 @@
 Import from `compression`. The [guide](docs/README.md) helps to choose a format.
 
 Whole-buffer readers return `Option<Vec<u8>>`. `None` means that the input is damaged, incomplete,
-too large for the limit, or uses something that isn't supported. The [`checked`](#errors-that-say-what-is-wrong-unreleased-on-main)
+too large for the limit, or uses something that isn't supported. The [`checked`](#errors-that-say-what-is-wrong)
 readers say which. Writers return `Vec<u8>`
 except where noted below.
 
@@ -11,7 +11,7 @@ except where noted below.
 
 | Module | Write | Read |
 | --- | --- | --- |
-| `brotli` (unreleased on main) | `encode(input)`, `Writer`, [`text::encode_within`](compression_brotli/TEXT.md) | [`stream::decode_within`, `stream::decode_with_dictionary`](compression_brotli/STREAM.md), `decode_within` for stored streams |
+| `brotli` | `encode(input)`, `Writer`, [`text::encode_within`](compression_brotli/TEXT.md) | [`stream::decode_within`, `stream::decode_with_dictionary`](compression_brotli/STREAM.md), `decode_within` for stored streams |
 | `gzip` | `encode(input)`, `encode_at(input, level)` | `decode(input, size)`, `decode_within(input, limit)` |
 | `zlib`, `raw` | The same, and `encode_with(dictionary, input, level)` | The same, and `decode_with(dictionary, input, limit)` |
 | `zstd` | `encode(input)`, `encode_at(input, level)` | `decode(input, size)`, `decode_within(input, limit)` |
@@ -34,7 +34,7 @@ except where noted below.
 - `lz4::decode_frame` and `lz4::decode_frame_within` read exactly one frame.
   Both return `None` for concatenated frames or any other trailing bytes.
 - The plain Zstandard and LZ4 frame readers don't accept frames that name a dictionary. Use a
-  [`zstd::Dictionary`](#zstandard-dictionaries-unreleased-on-main) or [`lz4::decode_frame_with`](#lz4-frames-with-a-dictionary-unreleased-on-main).
+  [`zstd::Dictionary`](#zstandard-dictionaries) or [`lz4::decode_frame_with`](#lz4-frames-with-a-dictionary).
 - `zstd` caps explicit window descriptors at 512 MiB. For single-segment frames the window is the content size, bounded by the output limit in the aggregate readers.
 - DEFLATE copies reach the last 32 KiB of a preset dictionary. Supply the whole dictionary to zlib so its Adler-32 identifier can be checked.
 
@@ -57,7 +57,7 @@ block fails that check. So every stream it returns is proved to decode to the
 input. Larger inputs, or limits that are too small, return `None`. See the
 [text writer](compression_brotli/TEXT.md).
 
-## Stored Brotli streams (unreleased on main)
+## Stored Brotli streams
 
 Use `compression::brotli` to send an asset in Brotli format when the
 recipient expects a `.br` stream and the sender can store the bytes
@@ -236,7 +236,7 @@ Expect 65,536 bytes. For short runs, framing can cost more than storing
 the input directly. This writer assumes a known fill value and length.
 It does not scan a general buffer for runs.
 
-## Errors that say what is wrong (unreleased on main)
+## Errors that say what is wrong
 
 `checked` has the whole-buffer readers again, with a `Result`. When there is output,
 it is exactly what the plain reader gives.
@@ -288,7 +288,7 @@ no output. So only refused input takes longer.
 
 [Answer an upload](examples/checked.rt)
 
-## Reading in pieces (unreleased on main)
+## Reading in pieces
 
 `raw::Reader`, `zlib::Reader` and `gzip::Reader` take the input in pieces of any
 size and give as much output as you have room for. They keep the last 32 KiB of
@@ -328,7 +328,7 @@ another reader with it.
 ### Zstandard in pieces
 
 `zstd::Reader` reads one frame, with the same limits as
-[`zstd::decode_frame`](#reading-one-zstandard-frame-unreleased-on-main), and it is
+[`zstd::decode_frame`](#reading-one-zstandard-frame), and it is
 proved to give the same content and rest. A frame says how far back its copies reach. The reader
 fails if that is more than `window_limit`; 8 MiB is enough for what the `zstd`
 tool writes up to level 19. It keeps about twice the frame's window, and at most one
@@ -350,7 +350,7 @@ the frames of `FrameWriter`.
 A frame to skip gives `Done` without output, and its payload is never stored. Frames that
 name a dictionary fail. Read them whole with `lz4::decode_frame_with`.
 
-## Writing in pieces (unreleased on main)
+## Writing in pieces
 
 `raw::Writer`, `zlib::Writer`, `gzip::Writer` and `zstd::Writer` take the input in
 pieces and add what is ready to your output. You can clear the output between calls. The first
@@ -387,7 +387,7 @@ that the frame reads back as all of the input, whatever the pieces, and that a r
 all input up to a flush. On 16 MB of rows the frames were as small as those of
 `encode_at`, which takes the whole input at once, and took up to 8% longer.
 
-## Reading one zlib stream (unreleased on main)
+## Reading one zlib stream
 
 `zlib::decode_stream(input, limit)` and
 `zlib::decode_stream_with(dictionary, input, limit)` return
@@ -407,7 +407,7 @@ These calls need a complete stream in memory. The existing `decode`,
 `decode_within` and `decode_with` still reject any trailing bytes.
 See [two batches sharing an output limit](examples/zlib_stream.rt).
 
-## GZIP member metadata (unreleased on main)
+## GZIP member metadata
 
 `gzip::encode_member(input, level, mtime, name, comment, budget)` returns
 `Option<Vec<u8>>` for one complete member. Levels 0 to 9 work as for
@@ -429,7 +429,7 @@ own CRC32 and uncompressed length. The existing `decode` and `decode_within`
 readers join their contents and discard the metadata. The existing writers
 still omit both text fields and use timestamp zero.
 
-## Reading one GZIP member (unreleased on main)
+## Reading one GZIP member
 
 `gzip::decode_member(input, limit)` returns `Option<(Vec<u8>, &[u8])>`.
 On success you get at most `limit` uncompressed bytes and the borrowed
@@ -449,7 +449,7 @@ batch length from the remaining output budget as in
 after you have processed earlier batches. Use `decode_within` if you need
 the whole archive checked before using any output.
 
-## Raw LZ4 blocks with history (unreleased on main)
+## Raw LZ4 blocks with history
 
 `lz4::decode_block_with(dictionary, input, limit)` returns
 `Option<Vec<u8>>` for one complete raw block. A match can start in the
@@ -471,7 +471,7 @@ format. This call does not parse an LZ4 frame.
 
 See [a record that reuses the previous city name](examples/lz4_dictionary.rt).
 
-## LZ4 frames with a dictionary (unreleased on main)
+## LZ4 frames with a dictionary
 
 `lz4::decode_frame_with(dictionary, id, input, limit)` returns
 `Option<Vec<u8>>` for one complete frame, such as a file from
@@ -492,7 +492,7 @@ declares a larger size is refused before any block is read.
 The call holds a copy of the used dictionary bytes together with the
 output, so its working memory is up to 65,535 bytes more than the limit.
 
-## Zstandard dictionaries (unreleased on main)
+## Zstandard dictionaries
 
 A `zstd::Dictionary` holds content that a writer and a reader both have before a
 frame. Small records with much in common get far smaller with one.
@@ -528,7 +528,7 @@ for 16 KiB. Frames can't be written in pieces with a dictionary yet.
 
 See [short records with a typical one as the dictionary](examples/zstd_dictionary.rt).
 
-## Dictionaries from samples (unreleased on main)
+## Dictionaries from samples
 
 `dictionary::train(samples, sizes, &budget)` returns a dictionary for messages like
 the samples. The samples lie one after another in `samples`, and `sizes` says how long
@@ -561,7 +561,7 @@ Besides the samples and the result, training holds 832 KiB of tables.
 
 [Messages from weather stations](examples/trained_dictionary.rt)
 
-## Incremental LZ4 writing (unreleased on main)
+## Incremental LZ4 writing
 
 `lz4::FrameWriter::new(&mut out, limit)` starts one frame with a seven-byte
 header. The limit caps the length of the caller's output vector, including
@@ -586,7 +586,7 @@ does not cover temporary compression storage.
 
 See [two batches through a reusable 4 KiB buffer](examples/lz4_writer.rt).
 
-## LZ4 frame sequences (unreleased on main)
+## LZ4 frame sequences
 
 `lz4::decode_frames_within(input, limit)` returns `Some(bytes)` for one or
 more complete data frames. It joins their decoded bytes in order. Each
@@ -602,7 +602,7 @@ header, arbitrary trailing bytes or excess output rejects the entire input.
 See [two log batches separated by metadata](examples/lz4_frames.rt).
 Use `decode_frame_within` to require exactly one frame.
 
-## Reading one Zstandard frame (unreleased on main)
+## Reading one Zstandard frame
 
 `zstd::decode_frame(input, limit, window_limit)` returns `Option<zstd::Frame>`.
 Both limits are in bytes. Each successful read consumes exactly one complete
@@ -627,7 +627,7 @@ each output length as in [the batch reader](examples/zstd_reader.rt).
 Earlier batches can succeed even when a later checksum fails. The aggregate
 readers still check the entire sequence and require at least one data frame.
 
-## Zstandard above level 9 (unreleased on main)
+## Zstandard above level 9
 
 `zstd::encode_with(input, &profile)` takes more time and memory for a smaller frame.
 
@@ -655,7 +655,7 @@ written in pieces yet.
 
 [A release that is packed once](examples/zstd_profile.rt)
 
-## Zstandard content checksums (unreleased on main)
+## Zstandard content checksums
 
 Use `zstd::encode_with_checksum(input)` for level 3 or
 `zstd::encode_at_with_checksum(input, level)` for levels 1 to 9. Each frame
@@ -666,7 +666,7 @@ missing or incorrect trailer on a flagged frame. The original `encode` and
 
 ## Incremental framed Snappy writes
 
-On main, `snappy_frames::Writer::new(&mut out)` appends the ten-byte stream
+`snappy_frames::Writer::new(&mut out)` appends the ten-byte stream
 identifier to a `Vec<u8>`. Send it even if there is no input. The writer
 keeps no pending data. You can drain or reuse the output buffer after
 sending its contents.
@@ -684,7 +684,7 @@ See [a writer and reader sharing one reusable buffer](examples/snappy_writer.rt)
 
 ## Incremental framed Snappy reads
 
-On main, use `snappy_frames::Reader::new(total_limit)` to track the stream identifier
+Use `snappy_frames::Reader::new(total_limit)` to track the stream identifier
 and a cumulative decoded byte limit. Feed `reader.read(input, capacity)` the unread
 bytes starting at the next chunk. It returns `Result<(Vec<u8>, &[u8]), ReadError>`.
 On success process the decoded bytes and keep the borrowed suffix. A successful
@@ -712,7 +712,7 @@ reader. See [the example with split input](examples/snappy_reader.rt).
 
 ## Reading framed Snappy one chunk at a time
 
-On main, `snappy_frames::decode_chunk(input, first, limit)` returns
+`snappy_frames::decode_chunk(input, first, limit)` returns
 `Option<(Vec<u8>, &[u8])>`. Pass `true` for the first chunk of a stream
 to require its identifier. Pass `false` for subsequent chunks. On success
 the pair holds the decoded bytes and the unread suffix of the input.
@@ -731,7 +731,7 @@ applies to decoded bytes, so bound the input buffer separately.
 
 ## Checksums
 
-| Whole input | Next chunk (unreleased on main) | Start with | Used by |
+| Whole input | Next chunk | Start with | Used by |
 | --- | --- | --- | --- |
 | `crc::crc32(bytes)` | `crc::crc32_update(previous, bytes)` | `0` | GZIP, Parquet |
 | `crc::crc32c(bytes)` | `crc::crc32c_update(previous, bytes)` | `0` | Framed Snappy |
@@ -763,7 +763,7 @@ See [checksums across chunks](examples/checksums.rt).
 
 An error leaves everything as it was, so you can try again.
 
-## Segmented pages (unreleased on main)
+## Segmented pages
 
 Use a `pages::Decoder` with a `pages::PageBuffer` for each payload that
 arrives in pieces. See [retrying a short page](docs/pages.md#segmented-input).
@@ -783,10 +783,10 @@ arrives in pieces. See [retrying a short page](docs/pages.md#segmented-input).
 | Call | Result |
 | --- | --- |
 | `reader.read_v2(descriptor)` | A `V2Payload` with `repetition`, `definition` and `values()`. |
-| `payload.plain_i32(column, limit)`, `plain_i64(column, limit)` (unreleased on main), `plain_bytes(column, limit)` | One `Option` for each row of a flat column. |
-| `payload.dictionary_indices(column, entries, limit)` (unreleased on main) | Flat V2 dictionary IDs as `Vec<Option<u32>>`, checked against the dictionary length. |
-| `payload.nested_i32(column, limit)`, `nested_i64`, `nested_bytes`, `nested_indices(column, entries, limit)`, `nested_levels(column, limit)` (unreleased on main) | [A column inside lists](docs/parquet.md#columns-inside-lists): both levels, and one `Option` for each pair. |
-| `header.check(codec)` on a `pages::V2Header` (unreleased on main) | [A checked page header](docs/parquet.md#check-a-page-header) with its descriptor and counts, or a `HeaderError`. |
+| `payload.plain_i32(column, limit)`, `plain_i64(column, limit)`, `plain_bytes(column, limit)` | One `Option` for each row of a flat column. |
+| `payload.dictionary_indices(column, entries, limit)` | Flat V2 dictionary IDs as `Vec<Option<u32>>`, checked against the dictionary length. |
+| `payload.nested_i32(column, limit)`, `nested_i64`, `nested_bytes`, `nested_indices(column, entries, limit)`, `nested_levels(column, limit)` | [A column inside lists](docs/parquet.md#columns-inside-lists): both levels, and one `Option` for each pair. |
+| `header.check(codec)` on a `pages::V2Header` | [A checked page header](docs/parquet.md#check-a-page-header) with its descriptor and counts, or a `HeaderError`. |
 | `pages::decode_levels(input, max_level, count, limit)` | One stream of levels. |
 | `hybrid::decode(input, count, width)` | Numbers in the run-length and bit-packed encoding. |
 | `hybrid::flags(input, count)` | The same for numbers of one bit, without going through them if they are a single run. |

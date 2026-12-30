@@ -1,7 +1,7 @@
 module(name = "consumer")
 
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattle_compression", version = "0.1.0")
+bazel_dep(name = "rattle_compression", version = "0.2.0")
 local_path_override(
     module_name = "rattle_compression",
     path = "../rattle-compression",

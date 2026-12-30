@@ -17,10 +17,10 @@ The files are the same, so you can change one side at a time. Every row is in
 - **Reading needs a limit.** The other libraries unpack as much as a file holds. Here you say how
   much you accept.
 - **A reader returns `None`** where others raise an error. The
-  [`checked`](../API.md#errors-that-say-what-is-wrong-unreleased-on-main) readers say why (unreleased on main).
+  [`checked`](../API.md#errors-that-say-what-is-wrong) readers say why.
 - **Whole buffers come first.** For files that don't fit in memory there are
-  [readers and writers in pieces](../API.md#writing-in-pieces-unreleased-on-main) (unreleased on main).
+  [readers and writers in pieces](../API.md#writing-in-pieces).
 - **The bytes differ.** A level here finds other matches than the same level elsewhere, so compare what you
   get back and not the packed bytes.
-- **Zstandard stops at level 15**, in [profiles](../API.md#zstandard-above-level-9-unreleased-on-main) of its
+- **Zstandard stops at level 15**, in [profiles](../API.md#zstandard-above-level-9) of its
   own. Their sizes are near those of the `zstd` tool at 19.
