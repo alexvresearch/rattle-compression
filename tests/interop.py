@@ -161,6 +161,13 @@ def tool_program(data):
         sink.write_all(&(encoded.len() as u32).to_le_bytes()).unwrap();
         sink.write_all(&encoded).unwrap();
     }
+    // Levels 10 to 15, and then each window with a checksum.
+    for i in 10..30u32 {
+        let profile = if i < 16 { zstd::Profile::at(i).unwrap() } else { zstd::Profile { window: i - 6, tries: 8, passes: 1, matches: 90_000, checksum: true } };
+        let encoded = zstd::encode_with(&original, &profile).unwrap();
+        sink.write_all(&(encoded.len() as u32).to_le_bytes()).unwrap();
+        sink.write_all(&encoded).unwrap();
+    }
 """
     return "use compression::{lz4, zstd};\nuse std::io::{self, Write};\n" + source + "}\n"
 
@@ -611,6 +618,18 @@ def main():
         frame, result = result[4:4 + size], result[4 + size:]
         if subprocess.check_output(["zstd", "-q", "-d", "-c"], input=frame) != data or frame[-4:] != reference[-4:]:
             raise ValueError(f"Zstandard level {level} in pieces changed the original bytes")
+    planned = []
+    for i in range(10, 30):
+        size, = struct.unpack("<I", result[:4])
+        frame, result = result[4:4 + size], result[4 + size:]
+        if subprocess.check_output(["zstd", "-q", "-d", "-c"], input=frame) != data:
+            raise ValueError(f"Zstandard profile {i} changed the original bytes")
+        if i > 15 and (not frame[4] & 4 or frame[-4:] != reference[-4:]):
+            raise ValueError(f"Wrong Zstandard content checksum in profile {i}")
+        planned.append(size)
+    if max(planned) > len(data) * 7 // 8:
+        raise ValueError(f"Unexpected zstd sizes {planned}")
+    print("ok zstd levels 10 to 15 and windows 10 to 23, read by zstd. Sizes:", *planned)
     print("ok checksummed levels 1 to 9, read by zstd and compared to zstd --check")
     print("ok frames written in pieces at levels 1 to 9, read by zstd")
     if result:

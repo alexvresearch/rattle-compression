@@ -1,0 +1,19 @@
+//! A release that is packed once and downloaded many times: more time for
+//! writing, less for everyone who gets it.
+use compression::zstd::{self, Profile};
+
+fn main() {
+    let mut manifest = String::new();
+    for i in 0..4000 {
+        manifest.push_str(&format!("{{\"file\":\"assets/{}/{i}.png\",\"size\":{},\"mode\":\"{}\"}}\n", i % 40, i * 7919 % 90000, if i % 9 == 0 { "0755" } else { "0644" }));
+    }
+    let data = manifest.as_bytes();
+    let usual = zstd::encode_at(data, 9);
+    let small = zstd::encode_with(data, &Profile::at(14).unwrap()).unwrap();
+    println!("{} bytes, {} at level 9, {} at level 14", data.len(), usual.len(), small.len());
+    assert_eq!(zstd::decode(&small, data.len()).unwrap(), data);
+
+    // Limits of your own. A small window is easier on the reader.
+    let gentle = Profile { window: 16, tries: 32, passes: 4, matches: 200_000, checksum: true };
+    println!("{} with copies from at most 64 KiB back", zstd::encode_with(data, &gentle).unwrap().len());
+}

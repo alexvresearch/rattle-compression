@@ -27,6 +27,8 @@ pub mod Pieces
 pub from Pieces use *
 pub mod Writing
 pub from Writing use *
+pub mod Planning
+pub from Planning use *
 pub mod Pour
 pub mod Cut
 pub from Pour use *

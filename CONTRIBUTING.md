@@ -10,6 +10,7 @@ into it. To use your own build of the compiler instead, set
 | Command | What it checks |
 | --- | --- |
 | `./run test` | Every format in both directions, at every level, with damaged input and limits |
+| `./run test-optimized` | The same with `-O3` |
 | `./run interop` | Files from and for Python's `gzip` and `zlib` and the `lz4` and `zstd` tools, which must be installed |
 | `python3 tests/brotli_dictionary_interop.py` | Optional comparison of all 121 static dictionary transforms with the `brotli` CLI |
 | `python3 tests/brotli_distance_interop.py` | Optional history-copy decoding of streams from the `brotli` 1.2.1 CLI |
@@ -18,11 +19,17 @@ into it. To use your own build of the compiler instead, set
 | `python3 tests/brotli_prefix_interop.py` | Compare literal, command and distance symbols from 13 streams against the `brotli` CLI and their expected bit positions |
 | `python3 tests/brotli_interop.py` | Optional comparison of stored streams with the `brotli` 1.2.1 CLI on PATH and the usual runner |
 | `./run prove` | The proofs of the whole library |
-| `./run check` | Tests, examples and proofs |
+| `./run consumer` | A [small project](tests/consumer) that depends on the library, with proofs of its own |
+| `./run check` | Tests, examples, proofs and the small project |
 | `./run benches/speed.rt` | [Sizes and times](benches/README.md) |
 
 Tests, examples and benchmarks are built without proofs, and the compiler
 prints a note about it. Check the exit status of `./run prove` for the library.
+
+The proofs are about the source, and the compiler's optimizer isn't covered. The first
+release of Rattle gives wrong code with `-O3` for some loops that cut a number with
+`x as u8` and also shift or divide it. Write `(x % 256) as u8` there, and run
+`./run test-optimized` after a change to code that writes bytes.
 
 `./run prove` takes a minute or two and needs about 10 GB of free disk space in Docker while
 it runs. If it ends with `No space left on device`, that is the reason.
@@ -72,6 +79,8 @@ bad indices, integer overflow, endless loops and panics.
 The Zstandard writer checks its own result with the proved reader, and stores the
 bytes as they are if that ever fails. No test has made it fail. Its search for matches
 is proved by itself too: played back, the steps spell the input.
+Above level 9 a planner suggests the matches. The search looks at the bytes of each one
+again before it takes it, so a bad plan can only cost space.
 
 ### What is not proved
 

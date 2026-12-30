@@ -122,7 +122,7 @@ search-impl-Places-steps-loop-self-preserved known =
   let anchor = known.loop-pos.anchor in
   let whole : 2 * length known.args.input.now < 2 ^ 64 = subst (λ it. 2 * length known.args.input.now < it) known.wide_words.address_space known.ranges.input-length in
   let end-in : known.args.end ≤ length known.args.input.now = known.loop-pos.invariant.placed.3 in
-  let inside : pos + 5 ≤ known.args.end = grind only (known.if-saturating_add-end.is, known.saturating_add-then-lazy.ensures.value, known.target-width, known.wide_words.address_space, whole, end-in) in
+  let inside : pos + 5 ≤ known.args.end = grind only (known.if-saturating_add-end.is, known.saturating_add-then-not-planned.ensures.value, known.target-width, known.wide_words.address_space, whole, end-in) in
   let next : known.saturating_add-pos-then-saturating_add-end.result ≡ pos + 1 = grind only (known.saturating_add-pos-then-saturating_add-end.ensures.value, known.target-width, known.wide_words.address_space, whole, end-in, inside) in
   let same : known.saturating_add-then-saturating_add-end.result ≡ known.saturating_add-pos-then-saturating_add-end.result = known.saturating_add-then-saturating_add-end.ensures.value ∙ sym known.saturating_add-pos-then-saturating_add-end.ensures.value in
   let recent : known.borrow-best-then-saturating_add-end.new.recent ≡ known.loop-self.self.recent = known.best-later.ensures.recent in
@@ -181,7 +181,10 @@ search-impl-Places-steps-loop-pos-preserved-2 known =
   let part-long : length part ≡ pos - anchor = ap length picks ∙ length-drop anchor (take pos input) ∙ ap (λ n. n - anchor) (long-take input pos inside) in
   let (literals, literals-is, (distance, a, b, names, small-offset, repeats)) = looked.found in
   let (one, near, _, size-3, fits, same) = repeats in
-  let Q-is : Q ≡ R = looked.kept ∙ known.best-found.ensures.recent in
+  let Q-is : Q ≡ R = looked.kept ∙ elim known.if-not-planned.branch [
+          inl way ↦ ap (λ it. it.recent) way.self-is ∙ way.best-found.ensures.recent
+        | inr way ↦ ap (λ it. it.recent) way.self-is
+        ] in
   let after-is : known.after-loop-self.self.recent ≡ Q = elim known.after-loop-self.branch [
           inl way ↦ ap (λ it. it.recent) way.self-is ∙ way.best-later.ensures.recent
         | inr way ↦ ap (λ it. it.recent) way.self-is

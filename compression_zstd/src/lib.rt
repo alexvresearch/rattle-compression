@@ -14,7 +14,9 @@ mod fse;
 mod huffman;
 mod out;
 mod pieces;
+mod plan;
 mod pour;
+mod profile;
 mod search;
 mod sequences;
 
@@ -22,6 +24,7 @@ pub use decode::{Frame, decode, decode_frame, decode_within, dictionary_id};
 pub use dictionary::Dictionary;
 pub use pieces::Reader;
 pub use pour::Writer;
+pub use profile::{Profile, Unsupported, encode_with};
 pub use encode::{encode, encode_at, encode_at_with_checksum, encode_with_checksum};
 
 const MAGIC: usize = 0xfd2f_b528;

@@ -1,0 +1,35 @@
+//! Size, time and memory of one Zstandard level. `profiles.py` runs it.
+use compression::zstd::{self, Profile};
+use std::{env, fs, time::Instant};
+
+/// The most memory so far, in KiB.
+fn peak() -> usize {
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    for line in status.lines() {
+        if line.starts_with("VmHWM:") { return line.split_whitespace().nth(1).unwrap().parse().unwrap(); }
+    }
+    0
+}
+
+fn pack(data: &[u8], level: u32) -> Vec<u8> {
+    if level < 10 { zstd::encode_at(data, level) } else { zstd::encode_with(data, &Profile::at(level).unwrap()).unwrap() }
+}
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    let name = &args[1];
+    let level: u32 = args[2].parse().unwrap();
+    let data = fs::read(name).unwrap();
+    let before = peak();
+    let out = pack(&data, level);
+    let memory = peak() - before;
+    let mut least = u128::MAX;
+    for _ in 0..5 {
+        let start = Instant::now();
+        let again = pack(&data, level);
+        least = least.min(start.elapsed().as_micros());
+        assert_eq!(again, out);
+    }
+    println!("RESULT {name} {level} {} {least} {memory}", out.len());
+    fs::write(format!("{name}.{level}.zst"), &out).unwrap();
+}

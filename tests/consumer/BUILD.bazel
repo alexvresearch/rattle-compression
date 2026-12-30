@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "consumer",
+    deps = [
+        "@rattle//library/std",
+        "@rattle_compression//:compression",
+        # Contracts can name what these two specify.
+        "@rattle_compression//compression_checked",
+        "@rattle_compression//compression_zstd",
+    ],
+)

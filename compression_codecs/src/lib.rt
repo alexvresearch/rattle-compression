@@ -31,3 +31,4 @@ mod wrap;
 pub mod zlib;
 
 pub use flow::Progress;
+pub use matches::{alike, same};

@@ -4,6 +4,7 @@ use crate::MAX_BLOCK;
 use crate::checksum::Hash;
 use crate::decode::{block, Cursor};
 use crate::encode;
+use crate::plan::Planner;
 use crate::search::Places;
 use crate::sequences::History;
 
@@ -76,7 +77,7 @@ impl Writer {
         let end = start + part.len();
         let mut out = Vec::new();
         self.text.extend_from_slice(part);
-        encode::block(&mut out, &mut self.places, &self.text, start, end, last, None)?;
+        encode::block(&mut out, &mut self.places, &mut Planner::none(), &self.text, start, end, last, None)?;
         self.text.truncate(start);
         let mut source = Cursor { rest: &out };
         let found = block(&mut source, &mut self.history, &mut self.text, 0, self.window, end)?;

@@ -39,8 +39,8 @@ fn runs() {
 fn packed() {
     for count in 1..9usize {
         // All used indices are zero. All unused indices exceed the dictionary.
-        let padded = (65535u32 << (2 * count)) as u16;
-        let bytes = [2, 3, padded as u8, (padded >> 8) as u8];
+        let padded = (65535u32 << (2 * count)) % 65536;
+        let bytes = [2, 3, (padded % 256) as u8, (padded / 256) as u8];
         let page = raw(&bytes, 0, 0);
         let Ok(rows) = page.dictionary_indices(flat(false, count, 0), 3, count) else { panic!(); };
         assert_eq!(rows, vec![Some(0); count]);

@@ -1,0 +1,38 @@
+//! Times every writer on one file. `writing.py` runs it.
+use compression::{lz4, zlib, zstd};
+use std::{env, fs, time::Instant};
+
+fn pack(format: &str, data: &[u8], level: u32) -> Vec<u8> {
+    match format {
+        "zlib" => zlib::encode_at(data, level),
+        "lz4" => lz4::encode_frame_at(data, level),
+        _ => zstd::encode_at(data, level),
+    }
+}
+
+/// FNV-1a, so that two builds can be compared.
+fn mark(data: &[u8]) -> u64 {
+    let mut sum = 0xcbf2_9ce4_8422_2325u64;
+    for byte in data { sum = (sum ^ *byte as u64).wrapping_mul(0x100_0000_01b3); }
+    sum
+}
+
+/// Arguments: a format, a level and files. Each case gets a process of its own,
+/// so that one writer's memory doesn't change another's time.
+fn main() {
+    let mut args = env::args().skip(1);
+    let format = args.next().unwrap();
+    let level = args.next().unwrap().parse::<u32>().unwrap();
+    for name in args {
+        let data = fs::read(&name).unwrap();
+        let out = pack(&format, &data, level);
+        let mut least = u128::MAX;
+        for _ in 0..3 {
+            let start = Instant::now();
+            let again = pack(&format, &data, level);
+            least = least.min(start.elapsed().as_micros());
+            assert_eq!(again.len(), out.len());
+        }
+        println!("RESULT {name} {format} {level} {least} {} {}", out.len(), mark(&out));
+    }
+}

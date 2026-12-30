@@ -1,0 +1,83 @@
+//! Zstandard above level 9: what is written, what is refused, and the limits.
+use compression::zstd::{self, Profile, Unsupported};
+
+fn noise(n: usize, mut seed: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    while out.len() < n {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        out.push((seed >> 24) as u8);
+    }
+    out
+}
+
+fn table(rows: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut seed = 5u32;
+    for row in 0..rows {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        out.extend_from_slice(&(row as u32 * 3).to_le_bytes());
+        out.extend_from_slice(&(seed >> 27).to_le_bytes());
+        out.extend_from_slice(format!("station {} is {}\n", seed % 40, if seed % 7 == 0 { "down" } else { "up" }).as_bytes());
+    }
+    out
+}
+
+fn main() {
+    let mut long = table(9000);
+    let copy = long[1000..60000].to_vec();
+    long.extend_from_slice(&copy);
+    let mut runs = vec![7u8; 200_000];
+    runs.extend_from_slice(b"abc");
+    runs.extend_from_slice(&vec![0u8; 5000]);
+    let cases = [Vec::new(), b"a".to_vec(), b"abcabcabc".to_vec(), vec![9u8; 300_000], runs, noise(140_000, 1), table(300), long.clone()];
+    for level in 10..=15u32 {
+        let profile = Profile::at(level).unwrap();
+        for case in &cases {
+            let frame = zstd::encode_with(case, &profile).unwrap();
+            assert_eq!(zstd::decode(&frame, case.len()).as_ref(), Some(case));
+            let summed = zstd::encode_with(case, &Profile { checksum: true, ..profile }).unwrap();
+            assert_eq!(zstd::decode(&summed, case.len()).as_ref(), Some(case));
+            assert_eq!(summed.len(), frame.len() + 4);
+        }
+        // Bytes without a pattern are stored.
+        assert!(zstd::encode_with(&cases[5], &profile).unwrap().len() < 140_020);
+        if level > 11 { assert!(zstd::encode_with(&long, &profile).unwrap().len() < zstd::encode_at(&long, 9).len()); }
+    }
+    // More passes never lose the first plan of a frame with one block.
+    let one = table(300);
+    let mut last = usize::MAX;
+    for passes in [1u32, 2, 4, 8] {
+        let size = zstd::encode_with(&one, &Profile { passes, ..Profile::at(12).unwrap() }).unwrap().len();
+        println!("{passes} passes: {size}");
+        last = last.min(size);
+    }
+    assert!(last < zstd::encode_at(&one, 9).len());
+
+    // The smallest and the largest limits work, also without room for matches.
+    let least = Profile { window: 10, tries: 1, passes: 1, matches: 0, checksum: false };
+    let most = Profile { window: 23, tries: 4096, passes: 64, matches: 0x100_0000, checksum: true };
+    for profile in [least, most] {
+        assert!(profile.supported());
+        assert_eq!(zstd::decode(&zstd::encode_with(&one, &profile).unwrap(), one.len()), Some(one.clone()));
+    }
+    // Each window gives a real frame, not one of stored blocks.
+    for window in 10..=23u32 {
+        let frame = zstd::encode_with(&long, &Profile { window, ..Profile::at(11).unwrap() }).unwrap();
+        assert!(frame.len() * 3 < long.len());
+        assert_eq!(zstd::decode(&frame, long.len()).as_ref(), Some(&long));
+    }
+    let long_frame = zstd::encode_with(&long, &least).unwrap();
+    println!("{} of {} with the smallest limits", long_frame.len(), long.len());
+    assert!(long_frame.len() < long.len());
+    assert_eq!(zstd::decode(&long_frame, long.len()), Some(long));
+
+    for level in [0u32, 1, 9, 16, 22, u32::MAX] { assert_eq!(Profile::at(level), None); }
+    for profile in [
+        Profile { window: 9, ..least }, Profile { window: 24, ..least }, Profile { tries: 0, ..least }, Profile { tries: 4097, ..least },
+        Profile { passes: 0, ..least }, Profile { passes: 65, ..least }, Profile { matches: 0x100_0001, ..least },
+    ] {
+        assert!(!profile.supported());
+        assert_eq!(zstd::encode_with(&one, &profile), Err(Unsupported));
+    }
+    println!("ok zstd profiles");
+}

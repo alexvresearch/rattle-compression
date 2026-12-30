@@ -1,0 +1,48 @@
+-- What the planner for levels above 9 computes.
+mod Planning where
+
+from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.compression_zstd.specs.Writing use weight
+from Rattle.compression_zstd.types use plan-Way, profile-Profile
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+
+-- As much as a price can hold.
+abbrev pub capped : (n : ℕ) → ℕ
+capped n = min n 4294967295
+
+-- All of the counts and one more for each.
+abbrev pub tally : (counts : List ℕ) → (total : ℕ) → ℕ
+tally [] total = total
+tally (n ∷ rest) total = tally rest (capped (capped (total + n) + 1))
+
+-- 256 times how many bits a symbol takes that occurs this often and once more.
+abbrev pub prices : (total : ℕ) → (counts : List ℕ) → List ℕ
+prices _ [] = []
+prices total (n ∷ rest) = capped (weight total - weight (capped (n + 1))) ∷ prices total rest
+
+-- What all symbols take together.
+abbrev pub bits_taken : (total : ℕ) → (counts : List ℕ) → (bits : ℕ) → ℕ
+bits_taken _ [] bits = bits
+bits_taken total (n ∷ rest) bits = bits_taken total rest (capped (bits + capped (capped (weight total - weight n) * n)))
+
+abbrev pub all_taken : (counts : List ℕ) → ℕ
+all_taken counts = bits_taken (tally counts 0) counts 0
+
+-- There is no way to a place after the end.
+abbrev pub way : (ways : List plan-Way) → (i : ℕ) → plan-Way
+way ways i = elim (get_elem? ways i) [
+    none ↦ record { cost = 4294967295; size = 0; distance = 0; run = 0; a = 0; b = 0; c = 0; }
+  | some it ↦ it
+  ]
+
+-- The recent distances after a match, with this one first.
+abbrev pub after : (it : plan-Way) → (distance : ℕ) → (fresh : Bool) → ℕ × ℕ × ℕ
+after it distance fresh = cond (eqb distance it.a && not fresh) (it.a, it.b, it.c) (cond (eqb distance it.b) (it.b, it.a, it.c) (distance, it.a, it.b))
+
+-- The limits of a profile.
+abbrev pub Supported : (it : profile-Profile) → Type 0
+Supported it = (10 ≤ it.window) × (it.window ≤ 23) × (1 ≤ it.tries) × (it.tries ≤ 4096) × (1 ≤ it.passes) × (it.passes ≤ 64) × (it.matches ≤ 16777216)

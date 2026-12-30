@@ -627,6 +627,34 @@ each output length as in [the batch reader](examples/zstd_reader.rt).
 Earlier batches can succeed even when a later checksum fails. The aggregate
 readers still check the entire sequence and require at least one data frame.
 
+## Zstandard above level 9 (unreleased on main)
+
+`zstd::encode_with(input, &profile)` takes more time and memory for a smaller frame.
+
+```rust
+let frame = zstd::encode_with(&data, &Profile::at(12).unwrap()).unwrap();
+```
+
+`Profile::at(level)` has a profile for each level from 10 to 15, and `None` for others. You can
+also set the limits yourself:
+
+| Field | Range | What it limits |
+| --- | --- | --- |
+| `window` | 10 to 23 | Copies reach back less than two to this power |
+| `tries` | 1 to 4,096 | Places to look at for each byte |
+| `passes` | 1 to 64 | Plans for each block. The smallest is written |
+| `matches` | 0 to 16,777,216 | Matches to keep for each block, eight bytes each |
+| `checksum` | | A checksum of the content at the end |
+
+Any other value gives `Unsupported`, before anything is allocated. For all supported
+profiles there is a frame, and reading it is proved to give the input back. How small it is isn't
+proved. [Sizes, times and memory for each level](benches/profiles.md)
+
+Any reader with a window of 8 MiB can read these frames. They can't use a dictionary or be
+written in pieces yet.
+
+[A release that is packed once](examples/zstd_profile.rt)
+
 ## Zstandard content checksums (unreleased on main)
 
 Use `zstd::encode_with_checksum(input)` for level 3 or

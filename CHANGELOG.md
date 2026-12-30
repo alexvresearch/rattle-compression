@@ -5,6 +5,12 @@
 - [Readers that say what is wrong](API.md#errors-that-say-what-is-wrong-unreleased-on-main) for GZIP, zlib, DEFLATE,
   Snappy, LZ4 and Zstandard: cut off, damaged, over a budget or in need of a dictionary. The meaning of each
   error is proved. Output, window, GZIP header fields and the number of frames have budgets of their own.
+- [Zstandard levels 10 to 15](API.md#zstandard-above-level-9-unreleased-on-main), and profiles with your own limits for the search.
+  At level 10, [three kinds of files](benches/profiles.md) are up to 14% smaller than at level 9.
+- LZ4 writes [up to 21% faster](benches/writing.md), and Zstandard and zlib a little faster at level 9.
+  The bytes are the same.
+- [What each version can do](docs/capabilities.md), a [guide for coming from another library](docs/migrate.md)
+  and `./run consumer`, which proves a small project that depends on this one.
 - [Make a dictionary from samples](API.md#dictionaries-from-samples-unreleased-on-main) for Zstandard, zlib, DEFLATE and LZ4.
   On [held-out records](benches/trained_dictionary.md) it saves about as much as one from `zstd --train`.
 - `lz4::decode_next` reads one LZ4 frame and gives the rest of the input.

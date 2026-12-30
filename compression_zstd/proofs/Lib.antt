@@ -19,6 +19,7 @@ pub mod Pieces
 pub mod Tallies
 pub mod Search
 pub mod Steps
+pub mod Planning
 pub mod Hashing
 pub mod Chunks
 pub mod Sliding

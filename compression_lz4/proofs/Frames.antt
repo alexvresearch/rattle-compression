@@ -223,7 +223,7 @@ some-bytes block after (pieces, literals, low, _, block-is, _, _, _) =
 pub encode-chunk-returns : encode-chunk-returns-goal {𝓁}
 encode-chunk-returns known =
   let block = known.args.block.now in
-  let packed = known.encode_block_at-packed.result in
+  let packed = known.pack-packed.result in
   let (least, most) = known.requires.size in
   elim known.if-len-len.branch [
     inl way ↦
@@ -233,7 +233,7 @@ encode-chunk-returns known =
       let second : known.args.out.new ≡ way.borrow-extend_from_slice.new ++ packed = grind (auto, way.extend_from_slice-then-len-len.ensures.value, way.deref.ensures.value) in
       ( false, packed
       , second ∙ ap (λ it. it ++ packed) first ∙ joined known.args.out.old way.to_le_bytes.result packed ∙ (λ i. known.args.out.old ++ (sym tag i ++ sym (no-more packed) i))
-      , (λ before. (inr (some-bytes packed block known.encode_block_at-packed.ensures.format), omega (shorter, most), (let it = length-append before block in omega (it, most)), block-after before packed block known.encode_block_at-packed.ensures.format))
+      , (λ before. (inr (some-bytes packed block known.pack-packed.ensures.value), omega (shorter, most), (let it = length-append before block in omega (it, most)), block-after before packed block known.pack-packed.ensures.value))
       , omega shorter
       , ap length second ∙ length-append way.borrow-extend_from_slice.new packed ∙ ap (λ n. n + length packed)
           (ap length first ∙ length-append known.args.out.old way.to_le_bytes.result ∙ ap (λ it. length known.args.out.old + length it) (sym tag)) )

@@ -98,7 +98,7 @@ fn levels() {
         (0b0_0010, [3, 2, 0, 1, 0], true), (0b1_0000, [3, 2, 0, 3, 2], true), (0b1_0000, [3, 2, 0, 0, 2], false),
     ] {
         let bits = ends.iter().enumerate().fold(0u32, |sum, (i, end)| sum | end << (2 * i));
-        let page = [3, starts, 3, bits as u8, (bits >> 8) as u8];
+        let page = [3, starts, 3, (bits % 256) as u8, (bits >> 8) as u8];
         let nulls = ends.iter().filter(|end| **end != 3).count();
         let column = NestedColumn { lists: &[2], max_definition: 3, num_rows: 4, num_values: 5, num_nulls: nulls };
         let found = raw(&page, 2, 3).nested_levels(column, 5);

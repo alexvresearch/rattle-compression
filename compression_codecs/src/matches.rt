@@ -31,15 +31,21 @@ fn wide(input: &[u8], pos: usize) -> u64
     requires { pos + 8 ≤ length input.now }
     ensures { specs.bits_of 8 result ≡ take 8 (drop pos input.now) }
 {
-    u64::from_le_bytes([
-        input[pos], input[pos + 1], input[pos + 2], input[pos + 3],
-        input[pos + 4], input[pos + 5], input[pos + 6], input[pos + 7],
-    ])
+    match input.split_at(pos).1.first_chunk::<8>() { Some(it) => u64::from_le_bytes(*it), None => 0 }
+}
+
+/// Whether four bytes are the same at both places. False if they are not all there.
+#[inline(always)]
+pub fn alike(input: &[u8], at: usize, pos: usize) -> bool
+    ensures { result ≡ true → specs.SameRun input.now at pos 4 }
+{
+    if at > pos || pos > input.len() || input.len() - pos < 4 { return false; }
+    word(input, at) == word(input, pos)
 }
 
 /// Length of the common prefix, up to the end of the search.
 #[inline(always)]
-fn same(input: &[u8], at: usize, pos: usize, end: usize) -> usize
+pub fn same(input: &[u8], at: usize, pos: usize, end: usize) -> usize
     requires { (at < pos) × (pos ≤ end) × (end ≤ length input.now) }
     ensures room { pos + result ≤ end }
     ensures same { specs.SameRun input.now at pos result }

@@ -102,12 +102,6 @@ encode-frame = record {
   loop-pos-measure = λ now. length now.input - now.pos;
 }
 
-abbrev pub search-same : goal.search-same-given {0}
-search-same = record {
-  loop-pos = λ now. specs.SameRun now.input.now now.at now.pos now.n × ((now.n ≡ 0) ⊎ (now.pos + now.n + 5 ≤ length now.input.now));
-  loop-pos-measure = λ now. now.end - now.n;
-}
-
 abbrev pub search-impl-Places-fill : goal.search-impl-Places-fill-given {0}
 search-impl-Places-fill = record {
   loop-self = λ now. record {

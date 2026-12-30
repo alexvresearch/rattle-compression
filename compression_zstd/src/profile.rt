@@ -1,0 +1,102 @@
+//! Zstandard above level 9, with limits for the search.
+
+use crate::bits::log2;
+use crate::decode::decode;
+use crate::encode::{framed, stored};
+use crate::plan::Planner;
+use crate::search::Places;
+
+ghost { from Prim.Native.Nat use ℕ, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use length };
+ghost { from std.Bool use true };
+ghost { from std.Logic use ◌⊎◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// How hard to look for the smallest frame. The writer finds the matches of a
+/// whole block first and then plans which of them to take.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Profile {
+    /// Copies reach back less than two to this power, from 10 to 23.
+    pub window: u32,
+    /// Places to look at for each byte, from 1 to 4,096.
+    pub tries: u32,
+    /// Plans for each block, from 1 to 64. The smallest is written.
+    pub passes: u32,
+    /// Matches to keep for each block, up to 16,777,216. Each takes eight bytes.
+    pub matches: u32,
+    /// Whether a checksum of the content follows it.
+    pub checksum: bool,
+}
+
+/// The limits of a profile are out of range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Unsupported;
+
+impl Profile {
+    /// The profile of a level from 10 to 15. There is none for other levels.
+    pub fn at(level: u32) -> Option<Profile>
+        ensures all { (it : _) → result ≡ Some it → (10 ≤ level) × (level ≤ 15) × specs.Supported it }
+        ensures none { result ≡ None → (level ≤ 9) ⊎ (16 ≤ level) }
+    {
+        let (window, tries, passes) = match level {
+            10 => (22, 8, 1),
+            11 => (22, 16, 1),
+            12 => (22, 16, 2),
+            13 => (22, 64, 2),
+            14 => (23, 128, 2),
+            15 => (23, 256, 4),
+            _ => return None,
+        };
+        Some(Profile { window, tries, passes, matches: 0x10_0000, checksum: false })
+    }
+
+    /// Whether all limits are in range.
+    pub fn supported(&self) -> bool
+        ensures yes { result ≡ true → specs.Supported self.now }
+        ensures no { specs.Supported self.now → result ≡ true }
+    {
+        10 <= self.window && self.window <= 23 && 1 <= self.tries && self.tries <= 4096
+            && 1 <= self.passes && self.passes <= 64 && self.matches <= 0x100_0000
+    }
+}
+
+/// One frame for each gigabyte.
+fn packed(input: &[u8], profile: &Profile) -> Option<Vec<u8>>
+    ensures { (it : _) → result ≡ Some it → 9 ≤ length it }
+{
+    let mut out = Vec::new();
+    let mut rest = input;
+    loop {
+        let (part, after) = rest.split_at(rest.len().min(0x4000_0000));
+        let places = Places::wide((log2(part.len().max(1)) + 1).min(profile.window as usize));
+        let planner = Planner::new(profile.tries as usize, profile.passes as usize, profile.matches as usize);
+        framed(&mut out, places, planner, part, 0, 0, None, profile.checksum)?;
+        if after.is_empty() { return Some(out); }
+        rest = after;
+    }
+}
+
+/// Frames that were read back, or stored blocks.
+fn written(input: &[u8], profile: &Profile) -> Vec<u8>
+    ensures { specs.decoded result (length input.now) ≡ Some input.now }
+{
+    if let Some(out) = packed(input, profile) {
+        if let Some(back) = decode(&out, input.len()) {
+            if back[..] == *input { return out; }
+        }
+    }
+    stored(input, profile.checksum)
+}
+
+/// Zstandard frames that hold the input, as small as this profile gets them.
+/// Any reader with a window of eight megabytes can read them.
+pub fn encode_with(input: &[u8], profile: &Profile) -> Result<Vec<u8>, Unsupported>
+    ensures back { (it : _) → result ≡ Ok it → specs.decoded it (length input.now) ≡ Some input.now }
+    ensures takes { specs.Supported profile.now → (it : _) × (result ≡ Ok it) }
+    ensures refuses { (it : _) → result ≡ Err it → specs.Supported profile.now → ⊥ }
+    ensures only { (it : _) → result ≡ Ok it → specs.Supported profile.now }
+{
+    if !profile.supported() { return Err(Unsupported); }
+    Ok(written(input, profile))
+}

@@ -9,7 +9,7 @@ pub(crate) fn word(bytes: &[u8], start: usize) -> u32
     requires { start + 4 ≤ length bytes.now }
     ensures { specs.bits_of 4 result ≡ take 4 (drop start bytes.now) }
 {
-    u32::from_le_bytes([bytes[start], bytes[start + 1], bytes[start + 2], bytes[start + 3]])
+    match bytes.split_at(start).1.first_chunk::<4>() { Some(it) => u32::from_le_bytes(*it), None => 0 }
 }
 
 /// An earlier place with the same four bytes, if the table has one that is at

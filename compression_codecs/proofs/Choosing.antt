@@ -109,22 +109,6 @@ front-byte input pos n rest {byte} {tail} here next =
   ap (take (suc rest)) (opens input (pos + n) here)
     ∙ ap (λ k. byte ∷ take rest (drop k input)) (let it : suc (pos + n) ≡ pos + suc n = omega in it) ∙ ap (λ it. byte ∷ it) next
 
-pub matches-wide-returns : needs.matches-wide-returns-goal {𝓁}
-matches-wide-returns known =
-  let input = known.args.input.now in let pos = known.args.pos in
-  let start : get_elem? input (pos + 0) ≡ some known.element-input.value = ap (get_elem? input) (let it : pos + 0 ≡ pos = omega in it) ∙ known.element-input.is in
-  known.from_le_bytes.ensures.value.1 ∙ sym (
-    ap (λ k. take 8 (drop k input)) (let it : pos ≡ pos + 0 = omega in it)
-    ∙ front-byte input pos 0 7 start
-      (front-byte input pos 1 6 known.element-input-2.is
-      (front-byte input pos 2 5 known.element-input-3.is
-      (front-byte input pos 3 4 known.element-input-4.is
-      (front-byte input pos 4 3 known.element-input-5.is
-      (front-byte input pos 5 2 known.element-input-6.is
-      (front-byte input pos 6 1 known.element-input-7.is
-      (front-byte input pos 7 0 known.element-input-8.is
-       refl))))))))
-
 -- The low bits agree through each complete byte before the first difference.
 low-byte : (n a b count i : ℕ) → i < n → i < count / 8 → a % 2 ^ count ≡ b % 2 ^ count
   → get_or (bits_of n a) i 0 ≡ get_or (bits_of n b) i 0
@@ -162,6 +146,14 @@ common-word input at pos len a b count prior left right small agree i less = spl
             λ k w word. ap (λ it. get_or it next 0) word ∙ got-take (drop (k + len) input) 8 next (omega (inside, small))
               ∙ got-drop input (k + len) next ∙ ap (λ n. get_or input n 0) (let it : k + len + next ≡ k + i = grind only is in it) in
       sym (read at a left) ∙ agree next inside ∙ read pos b right
+
+pub matches-alike-returns : needs.matches-alike-returns-goal {𝓁}
+matches-alike-returns known is i less =
+  let input = known.args.input.now in let at = known.args.at in let pos = known.args.pos in
+  let words : known.word.result ≡ known.word-2.result = grind only is in
+  sym (got-drop input at i) ∙ sym (got-take (drop at input) 4 i less)
+    ∙ ap (λ it. get_or it i 0) (sym known.word.ensures.value ∙ ap (bits_of 4) words ∙ known.word-2.ensures.value)
+    ∙ got-take (drop pos input) 4 i less ∙ got-drop input pos i
 
 pub matches-same-loop-end-preserved : needs.matches-same-loop-end-preserved-goal {𝓁}
 matches-same-loop-end-preserved known =

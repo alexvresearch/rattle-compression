@@ -1,0 +1,128 @@
+from RattleGenerated.Prelude use ThisTarget
+-- The planner for levels above 9: prices, the cheapest way, and what a plan holds.
+mod Planning {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_zstd.crate.needs {𝓁} as needs
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.compression_zstd.crate.proofs.Listing use got, got-first, got-last, joined, list-same, no-more, opens
+from Rattle.compression_zstd.specs use capped, offsets_after, prices, tally, weight
+from Rattle.compression_zstd.types use plan-Way
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_elem?-eq-none, get_or, get_or-eq_default, length, length-append, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+nothing : (list : List ℕ) → eqb (length list) 0 ≡ true → list ≡ []
+nothing [] _ = refl
+nothing (_ ∷ _) is = absurd (grind only is)
+
+-- ---- Prices
+
+prices-long : (total : ℕ) (counts : List ℕ) → length (prices total counts) ≡ length counts
+prices-long _ [] = refl
+prices-long total (_ ∷ rest) = ap suc (prices-long total rest)
+
+pub plan-price-loop-rest-preserved : needs.plan-price-loop-rest-preserved-goal
+plan-price-loop-rest-preserved known =
+  let (whole, so-far) = known.loop-rest.invariant in
+  let total = tally known.args.counts.now 0 in
+  let rest = known.loop-rest.rest.now in
+  let out = known.loop-rest.out in
+  let n = known.element-rest.value in
+  let value : known.small.result ≡ capped (weight total - weight (capped (n + 1))) =
+        known.small.ensures.value ∙ ap capped (known.saturating_sub.ensures.value ∙ (λ i. whole i - (known.weight.ensures.value ∙ ap weight known.saturating_add.ensures.value) i)) in
+  let next : known.index-rest.result.now ≡ drop 1 rest = grind (auto, known.index-rest.ensures.value) in
+  ( whole
+  , (λ i. (known.push.ensures.value ∙ ap (λ x. out ++ [ x ]) value) i ++ prices total (next i))
+      ∙ joined out [ capped (weight total - weight (capped (n + 1))) ] (prices total (drop 1 rest))
+      ∙ ap (λ it. out ++ prices total it) (sym (opens rest 0 known.element-rest.is)) ∙ so-far )
+
+pub plan-price-returns : needs.plan-price-returns-goal
+plan-price-returns known =
+  let total = tally known.args.counts.now 0 in
+  let empty : known.loop-rest.rest.now ≡ [] = nothing known.loop-rest.rest.now (sym known.is_empty.ensures.value ∙ known.loop-rest-test.is) in
+  sym (no-more known.loop-rest.out) ∙ ap (λ it. known.loop-rest.out ++ prices total it) (sym empty) ∙ known.loop-rest.invariant.1
+
+pub plan-mixed-loop-i-preserved : needs.plan-mixed-loop-i-preserved-goal
+plan-mixed-loop-i-preserved known =
+  let (long, inside, each) = known.loop-i.invariant in
+  let out = known.loop-i.out in
+  let i = known.loop-i.i in
+  let grown : known.borrow-push.new ≡ out ++ [ known.saturating_add.result ] = known.push.ensures.value in
+  let size : length known.borrow-push.new ≡ length out + 1 = ap length grown ∙ length-append out [ known.saturating_add.result ] in
+  let next = known.i.is in let test = known.loop-i-test.is in let len = known.len.ensures.value in
+  ( omega only (size, long, next), omega only (test, len, next), λ k less. split k (ltb k i) less refl )
+  where
+    split : (k : ℕ) (it : Bool) → k < known.i.result → ltb k known.loop-i.i ≡ it
+      → get_or known.borrow-push.new k 0 ≡ capped (get_or known.args.now.now k 0 + get_or known.args.old.now k 0 / 2)
+    split k true less is =
+      let (long, _, each) = known.loop-i.invariant in
+      let small : k < known.loop-i.i = grind only is in
+      ap (λ it. get_or it k 0) known.push.ensures.value ∙ got-first known.loop-i.out [ known.saturating_add.result ] k (omega only (small, long)) ∙ each k small
+    split k false less is =
+      let (long, _, _) = known.loop-i.invariant in
+      let next = known.i.is in
+      let here : k ≡ known.loop-i.i = (let large : known.loop-i.i ≤ k = grind only is in omega only (large, less, next)) in
+      ap (λ it. get_or it k 0) known.push.ensures.value ∙ ap (λ n. get_or (known.loop-i.out ++ [ known.saturating_add.result ]) n 0) (here ∙ sym long)
+        ∙ got-last known.loop-i.out known.saturating_add.result
+        ∙ known.saturating_add.ensures.value ∙ (λ j. capped (known.at.ensures.value j + known.at-2.ensures.value j / 2))
+        ∙ ap (λ n. capped (get_or known.args.now.now n 0 + get_or known.args.old.now n 0 / 2)) (sym here)
+
+pub plan-impl-Counts-priced-invariant_of-result : needs.plan-impl-Counts-priced-invariant_of-result-goal
+plan-impl-Counts-priced-invariant_of-result known =
+  let it = known.args.self.now in
+  let (literals, runs, sizes, offsets) = known.ranges.self-invariant.long in
+  record { long =
+    ( ap length known.price.ensures.value ∙ prices-long _ _ ∙ grind (auto, literals)
+    , ap length known.price-2.ensures.value ∙ prices-long _ _ ∙ grind (auto, runs)
+    , ap length known.price-3.ensures.value ∙ prices-long _ _ ∙ grind (auto, sizes)
+    , ap length known.price-4.ensures.value ∙ prices-long _ _ ∙ grind (auto, offsets) ); }
+
+pub plan-byte-returns : needs.plan-byte-returns-goal
+plan-byte-returns known = elim known.if-pos-len.branch [
+    inl way ↦ way.value-is ∙ sym (got known.args.input.now known.args.pos way.element-input.is)
+  | inr way ↦ way.value-is ∙ sym (get_or-eq_default known.args.input.now 0 (omega (way.if-pos-len.is, known.len.ensures.value)))
+  ]
+
+-- ---- Ways
+
+abbrev nowhere : plan-Way
+nowhere = record { cost = 4294967295; size = 0; distance = 0; run = 0; a = 0; b = 0; c = 0; }
+
+pub plan-way-returns : needs.plan-way-returns-goal
+plan-way-returns known = elim known.if-i-len.branch [
+    inl way ↦ way.value-is ∙ ap (λ it. elim it [ none ↦ nowhere | some it ↦ it ]) (sym way.element-ways.is)
+  | inr way ↦ way.value-is ∙ ap (λ it. elim it [ none ↦ nowhere | some it ↦ it ]) (sym (get_elem?-eq-none known.args.ways.now (omega (way.if-i-len.is, known.len.ensures.value))))
+  ]
+
+past : {A : Type 0} (list : List A) (i : ℕ) (value : A) → length list ≤ i → set list i value ≡ list
+past [] _ _ _ = refl
+past (_ ∷ _) zero _ is = absurd (omega is)
+past (x ∷ rest) (suc i) value is = ap (λ it. x ∷ it) (past rest i value (omega is))
+
+pub plan-put_way-returns : needs.plan-put_way-returns-goal
+plan-put_way-returns known = elim known.if-i-len.branch [
+    inl way ↦ sym way.deref_mut.ensures.after ∙ way.end-value ∙ ap (λ list. set list known.args.i known.args.it) way.deref_mut.ensures.before
+  | inr way ↦ way.end-ways ∙ sym (past known.args.ways.old known.args.i known.args.it (omega (way.if-i-len.is, known.len.ensures.value)))
+  ]
+
+-- ---- What is written
+
+pub profile-written-returns-then-eq : needs.profile-written-returns-then-eq-goal
+profile-written-returns-then-eq known =
+  let same : known.index.result.now ≡ known.args.input.now = list-same _ (λ x y is. grind (auto, is)) known.index.result.now known.args.input.now (sym known.eq.ensures.value ∙ known.if-eq.is) in
+  let back : known.in-Some-decode.field-0 ≡ known.args.input.now = grind (auto, same, known.index.ensures.value, known.deref-in-Some.ensures.value) in
+  grind (auto, back, known.decode.ensures.exact, known.in-Some-decode.is, known.deref.ensures.value, known.len.ensures.value)
+
+pub search-number-returns-then-distance-a-clause-names : needs.search-number-returns-then-distance-a-clause-names-goal
+search-number-returns-then-distance-a-clause-names known _ _ =
+  let (a, b, c) = known.args.recent in
+  let plain : known.args.fresh ≡ false = known.if-fresh.is in
+  (b, c, ap (λ it. offsets_after (a, b, c) 1 (cond it 0 1)) plain ∙ ap (λ n. some (n, b, c)) (sym known.if-distance-a.is))
+
+pub plan-impl-Planner-latest-invariant_of-self : needs.plan-impl-Planner-latest-invariant_of-self-goal
+plan-impl-Planner-latest-invariant_of-self known = record { slots = (known.loop-self.invariant.3, known.loop-self.invariant.4); }

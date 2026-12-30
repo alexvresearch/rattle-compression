@@ -1,0 +1,40 @@
+//! What common calls of other libraries become here.
+use compression::{gzip, lz4, raw, zlib, zstd};
+
+fn main() {
+    let data = b"0123456789".repeat(500);
+    let limit = 1 << 20;
+
+    // Python: gzip.compress(data, 9), gzip.decompress(packed)
+    // Rust: flate2::write::GzEncoder::new(file, Compression::best())
+    let packed = gzip::encode_at(&data, 9);
+    assert_eq!(gzip::decode_within(&packed, limit).unwrap(), data);
+
+    // Python: zlib.compress(data, 6), and wbits=-15 for the plain form
+    let packed = zlib::encode_at(&data, 6);
+    assert_eq!(zlib::decode_within(&packed, limit).unwrap(), data);
+    let plain = raw::encode_at(&data, 6);
+    assert_eq!(raw::decode_within(&plain, limit).unwrap(), data);
+
+    // Python: zstandard.ZstdCompressor(level=3).compress(data)
+    // Rust: zstd::encode_all(file, 3), zstd::decode_all(file)
+    let packed = zstd::encode_at(&data, 3);
+    assert_eq!(zstd::decode_within(&packed, limit).unwrap(), data);
+    // Its level 19 asks for time. Here that is a profile.
+    let small = zstd::encode_with(&data, &zstd::Profile::at(14).unwrap()).unwrap();
+    assert_eq!(zstd::decode_within(&small, limit).unwrap(), data);
+
+    // Python: lz4.frame.compress(data), and lz4.block without a header
+    let packed = lz4::encode_frame(&data);
+    assert_eq!(lz4::decode_frame_within(&packed, limit).unwrap(), data);
+    let block = lz4::encode_block(&data);
+    assert_eq!(lz4::decode_block(&block, data.len()).unwrap(), data);
+
+    // Rust: GzEncoder with write and finish, for a file that doesn't fit in memory
+    let mut writer = zstd::Writer::with_checksum(3);
+    let mut out = Vec::new();
+    for piece in data.chunks(700) { writer.write(piece, &mut out); }
+    writer.finish(&mut out);
+    assert_eq!(zstd::decode_within(&out, limit).unwrap(), data);
+    println!("{} bytes through every format", data.len());
+}

@@ -377,32 +377,32 @@ pub pour-impl-Writer-packed-index-requires : needs.pour-impl-Writer-packed-index
 pour-impl-Writer-packed-index-requires known =
   let old = known.args.self.old in let text = known.borrow-truncate.new in
   let exact = known.block-found.ensures.exact in
-  let is : chunk_in known.deref-2.result.now (past_now old.history) text 0 old.window known.end.result ≡ some ((known.in_ok-found.field-0, past_now known.borrow-block-4.new, known.borrow-block-5.new), known.borrow-block-3.new.rest.now) = grind (auto, exact, known.in_ok-found.is) in
-  let longer = grown-long text known.borrow-block-5.new (chunk-grows known.deref-2.result.now (past_now old.history) text old.window known.end.result ((known.in_ok-found.field-0, past_now known.borrow-block-4.new, known.borrow-block-5.new), known.borrow-block-3.new.rest.now) is) in
+  let is : chunk_in known.deref-2.result.now (past_now old.history) text 0 old.window known.end.result ≡ some ((known.in_ok-found.field-0, past_now known.borrow-block-5.new, known.borrow-block-6.new), known.borrow-block-4.new.rest.now) = grind (auto, exact, known.in_ok-found.is) in
+  let longer = grown-long text known.borrow-block-6.new (chunk-grows known.deref-2.result.now (past_now old.history) text old.window known.end.result ((known.in_ok-found.field-0, past_now known.borrow-block-5.new, known.borrow-block-6.new), known.borrow-block-4.new.rest.now) is) in
   let cut : length text ≡ length old.text = grind (auto, known.truncate.ensures) in
-  let there : length old.text ≤ length known.borrow-block-5.new = omega (longer, cut) in
+  let there : length old.text ≤ length known.borrow-block-6.new = omega (longer, cut) in
   grind (auto, there)
 
 pub pour-impl-Writer-packed-returns-clause-back : needs.pour-impl-Writer-packed-returns-clause-back-goal {𝓁}
 pour-impl-Writer-packed-returns-clause-back known bytes is = elim known.after-if-found-last.branch [
     inl way ↦
       let old = known.args.self.old in let new = known.args.self.new in let text = known.borrow-truncate.new in let part = known.args.part.now in
-      let grown = known.borrow-block-5.new in let input = known.deref-2.result.now in
+      let grown = known.borrow-block-6.new in let input = known.deref-2.result.now in
       let bytes-is : bytes ≡ input = grind (auto, is, way.value-is, known.deref-2.ensures) in
       let longer : known.borrow-extend_from_slice.new ≡ old.text ++ part = grind (auto, with_exact_clones, known.extend_from_slice.ensures.value) in
       let short : text ≡ take (length old.text) known.borrow-extend_from_slice.new = grind (auto, known.truncate.ensures) in
       let text-is : text ≡ old.text = short ∙ ap (take (length old.text)) longer ∙ take-front (length old.text) old.text part refl in
       let end-is : known.end.result ≡ length old.text + length part = grind auto in
       let found-is : known.in_ok-found.field-0 ≡ known.args.last = grind only way.if-found-last.is in
-      let rest-is : known.borrow-block-3.new.rest.now ≡ [] = grind (auto, way.if-is_empty.is, way.is_empty.ensures.value) in
+      let rest-is : known.borrow-block-4.new.rest.now ≡ [] = grind (auto, way.if-is_empty.is, way.is_empty.ensures.value) in
       let exact = known.block-found.ensures.exact in
-      let there : chunk_in input (past_now old.history) text 0 old.window known.end.result ≡ some ((known.in_ok-found.field-0, past_now known.borrow-block-4.new, grown), known.borrow-block-3.new.rest.now) = grind (auto, exact, known.in_ok-found.is) in
-      let (more, more-is) = chunk-grows input (past_now old.history) text old.window known.end.result ((known.in_ok-found.field-0, past_now known.borrow-block-4.new, grown), known.borrow-block-3.new.rest.now) there in
+      let there : chunk_in input (past_now old.history) text 0 old.window known.end.result ≡ some ((known.in_ok-found.field-0, past_now known.borrow-block-5.new, grown), known.borrow-block-4.new.rest.now) = grind (auto, exact, known.in_ok-found.is) in
+      let (more, more-is) = chunk-grows input (past_now old.history) text old.window known.end.result ((known.in_ok-found.field-0, past_now known.borrow-block-5.new, grown), known.borrow-block-4.new.rest.now) there in
       let same : way.index.result.now ≡ part = list-same _ (λ x y is. grind (auto, is)) way.index.result.now part (sym way.eq.ensures.value ∙ way.if-eq.is) in
       let cut : drop (length old.text) grown ≡ part = grind (auto, same, way.index.ensures.value, way.deref-then-is_empty.ensures.value) in
       let last-is : more ≡ part = sym (drop-front (length old.text) old.text more refl) ∙ ap (drop (length old.text)) (ap (λ it. it ++ more) (sym text-is) ∙ sym more-is) ∙ cut in
       let whole : grown ≡ old.text ++ part = more-is ∙ (λ i. text-is i ++ last-is i) in
-      let new-text : new.text ≡ grown = grind auto in let new-history : new.history ≡ known.borrow-block-4.new = grind auto in
+      let new-text : new.text ≡ grown = grind auto in let new-history : new.history ≡ known.borrow-block-5.new = grind auto in
       ( new-text ∙ whole
       , (λ i. chunk_in (bytes-is i) (past_now old.history) (sym text-is i) 0 old.window (sym end-is i)) ∙ there
           ∙ (λ i. some ((found-is i, past_now (sym new-history i), whole i), rest-is i)) )

@@ -1,6 +1,6 @@
 # Guide
 
-[Installation](install.md) · [API reference](../API.md) · [Pages under a limit](pages.md) · [Parquet pages](parquet.md) · [Roadmap](../ROADMAP.md)
+[Installation](install.md) · [What each version can do](capabilities.md) · [Coming from another library](migrate.md) · [API reference](../API.md) · [Pages under a limit](pages.md) · [Parquet pages](parquet.md) · [Roadmap](../ROADMAP.md)
 
 ## Choose a format
 
@@ -15,6 +15,8 @@
 
 A higher level takes longer and usually gives a smaller file. Reading takes about as long at
 every level. Zstandard at level 3 is a good first choice when both ends are yours.
+For something that is written once and read often, there are
+[levels above 9](../API.md#zstandard-above-level-9-unreleased-on-main).
 
 ## Set a limit
 

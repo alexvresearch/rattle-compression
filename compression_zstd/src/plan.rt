@@ -1,0 +1,511 @@
+//! Which matches make a block smallest, by what each symbol costs. A plan is
+//! only advice: the search looks again at each match before it takes it.
+
+use crate::bits::{log2, power};
+use crate::encode::{literal_code, match_code, more};
+use crate::fit::{at, put, small, weight};
+use crate::search::{Places, Recent, number, same};
+use crate::sequences::offsets;
+
+ghost { from Prim.Native.Nat use ℕ, log2, max, min, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌≤◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.Bool use ltb };
+ghost { from native.List use get_or, length, replicate, set };
+ghost { from std.Bool use cond };
+ghost { from std.List use [] };
+ghost { from std.Path use ◌≡◌ };
+
+/// A match this long is taken whole.
+const ENOUGH: usize = 1000;
+
+/// The slots for places by their next three or eight bytes.
+const SLOTS: usize = 65536;
+
+/// The size of the match at each place of the block, or zero, and how far
+/// back it starts. Both are empty without a plan.
+#[derive(Drop)]
+pub(crate) struct Plan {
+    pub(crate) sizes: Vec<u32>,
+    pub(crate) distances: Vec<u32>,
+    ghost even: { length sizes ≡ length distances },
+}
+
+/// How often each symbol occurs.
+#[derive(Drop)]
+struct Counts {
+    literals: Vec<u32>,
+    runs: Vec<u32>,
+    sizes: Vec<u32>,
+    offsets: Vec<u32>,
+    ghost long: { (length literals ≡ 256) × (length runs ≡ 36) × (length sizes ≡ 53) × (length offsets ≡ 32) },
+}
+
+/// Matches for each place. `first` says where those of a place start.
+#[derive(Drop)]
+struct Finds {
+    first: Vec<u32>,
+    sizes: Vec<u32>,
+    distances: Vec<u32>,
+    ghost even: { length sizes ≡ length distances },
+}
+
+/// The cheapest way to a place: the last match, the literals after it, and
+/// the recent distances.
+#[derive(Clone, Copy)]
+struct Way {
+    cost: u32,
+    size: u32,
+    distance: u32,
+    run: u32,
+    a: u32,
+    b: u32,
+    c: u32,
+}
+
+/// The limits of the search, and what it knows from the blocks before.
+#[derive(Drop)]
+pub(crate) struct Planner {
+    /// The last place of each three bytes, from one on. Zero is none.
+    three: Vec<u32>,
+    /// The same for eight bytes, which finds long copies from far away.
+    eight: Vec<u32>,
+    /// All places below this one are in the list.
+    next: usize,
+    counts: Counts,
+    /// Whether there were no blocks yet.
+    fresh: bool,
+    tries: usize,
+    passes: usize,
+    /// The most matches to keep for a block.
+    most: usize,
+    ghost slots: { (length three ≤ 65536) × (length eight ≤ 65536) },
+}
+
+// ---- Prices
+
+/// All of the counts and one more for each.
+fn tally(counts: &[u32]) -> u32
+    ensures { result ≡ specs.tally counts.now 0 }
+{
+    let mut total = 0u32;
+    let mut rest = counts;
+    while !rest.is_empty() {
+        total = total.saturating_add(rest[0]).saturating_add(1);
+        rest = &rest[1..];
+    }
+    total
+}
+
+/// What each symbol costs, in parts of a bit.
+fn price(counts: &[u32]) -> Vec<u32>
+    ensures { result ≡ specs.prices (specs.tally counts.now 0) counts.now }
+{
+    let whole = weight(tally(counts));
+    let mut out = Vec::new();
+    let mut rest = counts;
+    while !rest.is_empty() {
+        out.push(small(whole.saturating_sub(weight(rest[0].saturating_add(1)))));
+        rest = &rest[1..];
+    }
+    out
+}
+
+/// These counts, and half of the older ones.
+fn mixed(now: &[u32], old: &[u32]) -> Vec<u32>
+    ensures { length result ≡ length now.now }
+    ensures each { (i : ℕ) → i < length now.now → get_or result i 0 ≡ specs.capped (get_or now.now i 0 + get_or old.now i 0 / 2) }
+{
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < now.len() {
+        out.push(at(now, i).saturating_add(at(old, i) / 2));
+        i += 1;
+    }
+    out
+}
+
+/// What symbols take that occur so often, by prices that fit them.
+fn taken(counts: &[u32]) -> u32
+    ensures { result ≡ specs.all_taken counts.now }
+{
+    let whole = weight(tally(counts));
+    let mut bits = 0u32;
+    let mut rest = counts;
+    while !rest.is_empty() {
+        bits = bits.saturating_add(small(whole.saturating_sub(weight(rest[0]))).saturating_mul(rest[0]));
+        rest = &rest[1..];
+    }
+    bits
+}
+
+impl Counts {
+    /// What to expect of a block before its literals are known.
+    fn new() -> Counts
+        ensures { result.literals ≡ replicate 256 0 }
+    {
+        let mut runs = vec![2; 36];
+        put(&mut runs, 0, 8);
+        put(&mut runs, 1, 4);
+        let mut offsets = vec![4; 32];
+        put(&mut offsets, 0, 12);
+        put(&mut offsets, 5, 6);
+        put(&mut offsets, 6, 8);
+        put(&mut offsets, 7, 8);
+        put(&mut offsets, 8, 8);
+        put(&mut offsets, 9, 6);
+        Counts { literals: vec![0; 256], runs, sizes: vec![2; 53], offsets }
+    }
+
+    fn none() -> Counts
+        ensures { (result.literals ≡ replicate 256 0) × (result.runs ≡ replicate 36 0) × (result.sizes ≡ replicate 53 0) × (result.offsets ≡ replicate 32 0) }
+    { Counts { literals: vec![0; 256], runs: vec![0; 36], sizes: vec![0; 53], offsets: vec![0; 32] } }
+
+    fn priced(&self) -> Counts
+        ensures literals { result.literals ≡ specs.prices (specs.tally self.now.literals 0) self.now.literals }
+        ensures runs { result.runs ≡ specs.prices (specs.tally self.now.runs 0) self.now.runs }
+        ensures sizes { result.sizes ≡ specs.prices (specs.tally self.now.sizes 0) self.now.sizes }
+        ensures offsets { result.offsets ≡ specs.prices (specs.tally self.now.offsets 0) self.now.offsets }
+    { Counts { literals: price(&self.literals), runs: price(&self.runs), sizes: price(&self.sizes), offsets: price(&self.offsets) } }
+
+    /// These counts, and half of the older ones.
+    fn with(&self, old: &Counts) -> Counts
+        ensures literals { (i : ℕ) → i < 256 → get_or result.literals i 0 ≡ specs.capped (get_or self.now.literals i 0 + get_or old.now.literals i 0 / 2) }
+        ensures runs { (i : ℕ) → i < 36 → get_or result.runs i 0 ≡ specs.capped (get_or self.now.runs i 0 + get_or old.now.runs i 0 / 2) }
+        ensures sizes { (i : ℕ) → i < 53 → get_or result.sizes i 0 ≡ specs.capped (get_or self.now.sizes i 0 + get_or old.now.sizes i 0 / 2) }
+        ensures offsets { (i : ℕ) → i < 32 → get_or result.offsets i 0 ≡ specs.capped (get_or self.now.offsets i 0 + get_or old.now.offsets i 0 / 2) }
+    {
+        Counts {
+            literals: mixed(&self.literals, &old.literals),
+            runs: mixed(&self.runs, &old.runs),
+            sizes: mixed(&self.sizes, &old.sizes),
+            offsets: mixed(&self.offsets, &old.offsets),
+        }
+    }
+
+    /// The price of a number of literals.
+    #[inline(always)]
+    fn run(&self, n: u32) -> u32
+        ensures {
+            (code : ℕ) × (result ≡ specs.capped (get_or self.now.runs code 0 + specs.literal_width code * 256))
+              × (min n 131071 ≡ specs.literal_base code + min n 131071 % 2 ^ specs.literal_width code)
+        }
+    {
+        let (code, bits) = literal_code(n.min(131071));
+        at(&self.runs, code).saturating_add(bits * 256)
+    }
+
+    /// The price of a match of this size.
+    #[inline(always)]
+    fn size(&self, n: usize) -> u32
+        ensures {
+            (code : ℕ) × (result ≡ specs.capped (get_or self.now.sizes code 0 + specs.match_width code * 256))
+              × (min (n - 3) 131071 ≡ specs.match_base code + min (n - 3) 131071 % 2 ^ specs.match_width code)
+        }
+    {
+        let (code, bits) = match_code(small(n.saturating_sub(3).min(131071)));
+        at(&self.sizes, code).saturating_add(bits * 256)
+    }
+
+    #[inline(always)]
+    fn offset(&self, value: usize) -> u32
+        ensures { result ≡ specs.capped (get_or self.now.offsets (log2 (max value 1)) 0 + log2 (max value 1) * 256) }
+    {
+        let code = log2(value.max(1));
+        at(&self.offsets, code).saturating_add(small(code) * 256)
+    }
+}
+
+// ---- The matches of a block
+
+/// The next byte, or zero after the end.
+#[inline(always)]
+fn byte(input: &[u8], pos: usize) -> usize
+    ensures { result ≡ get_or input.now pos 0 }
+{ if pos < input.len() { input[pos] as usize } else { 0 } }
+
+/// The slot for the next three bytes.
+#[inline(always)]
+fn slot(input: &[u8], pos: usize) -> usize
+    ensures { result < 65536 }
+{
+    if pos >= input.len() || input.len() - pos < 3 { return 0; }
+    let word = u32::from_le_bytes([input[pos], input[pos + 1], input[pos + 2], 0]);
+    (word.wrapping_mul(0x9e37_79b1) >> 16) as usize
+}
+
+/// The slot for the next eight bytes.
+#[inline(always)]
+fn long_slot(input: &[u8], pos: usize) -> usize
+    ensures { result < 65536 }
+{
+    if pos >= input.len() || input.len() - pos < 8 { return 0; }
+    let word = u64::from_le_bytes([
+        input[pos], input[pos + 1], input[pos + 2], input[pos + 3],
+        input[pos + 4], input[pos + 5], input[pos + 6], input[pos + 7],
+    ]);
+    (word.wrapping_mul(0x9e37_79b1_85eb_ca87) >> 48) as usize
+}
+
+impl Planner {
+    /// For levels that take the first good match.
+    pub(crate) fn none() -> Planner
+        ensures { result.passes ≡ 0 }
+    { Planner { three: Vec::new(), eight: Vec::new(), next: 0, counts: Counts::none(), fresh: true, tries: 0, passes: 0, most: 0 } }
+
+    pub(crate) fn new(tries: usize, passes: usize, most: usize) -> Planner
+        ensures { (result.passes ≡ passes) × (result.tries ≡ tries) × (result.most ≡ most) }
+    { Planner { three: vec![0; SLOTS], eight: vec![0; SLOTS], next: 0, counts: Counts::none(), fresh: true, tries, passes, most } }
+
+    /// The last places with the same three and the same eight bytes, from one
+    /// on. It remembers all places before this one.
+    #[inline(always)]
+    fn latest(&mut self, input: &[u8], pos: usize) -> (usize, usize)
+        ensures kept { (self.new.passes ≡ self.old.passes) × (self.new.tries ≡ self.old.tries) × (self.new.most ≡ self.old.most) }
+    {
+        while self.next < pos {
+            put(&mut self.three, slot(input, self.next), small(self.next + 1));
+            put(&mut self.eight, long_slot(input, self.next), small(self.next + 1));
+            self.next += 1;
+        }
+        (at(&self.three, slot(input, pos)) as usize, at(&self.eight, long_slot(input, pos)) as usize)
+    }
+
+    /// The matches for each place of a block.
+    fn finds(&mut self, places: &mut Places, input: &[u8], start: usize, end: usize) -> Finds
+        ensures first { length result.first ≡ end - start + 1 }
+        ensures most { length result.sizes ≤ self.old.most }
+        ensures kept { (self.new.passes ≡ self.old.passes) × (self.new.tries ≡ self.old.tries) × (self.new.most ≡ self.old.most) }
+        ensures recent { places.new.recent ≡ places.old.recent }
+    {
+        let mut first = Vec::new();
+        let mut sizes = Vec::new();
+        let mut distances = Vec::new();
+        let mut skip = start;
+        let window = power(places.window);
+        let mut pos = start;
+        while pos < end {
+            first.push(small(sizes.len()));
+            if pos >= skip {
+                let mut long = 2usize;
+                let (near, far) = self.latest(input, pos);
+                if near != 0 && near <= pos && pos - near < (window - 1).min(0x4_0000) && sizes.len() < self.most {
+                    let size = same(input, near - 1, pos, end);
+                    if size > long {
+                        long = size;
+                        sizes.push(small(size));
+                        distances.push(small(pos - (near - 1)));
+                    }
+                }
+                long = places.longer(input, pos, end, long, (self.tries, self.most), &mut sizes, &mut distances);
+                if far != 0 && far <= pos && pos - far < window - 1 && sizes.len() < self.most {
+                    let size = same(input, far - 1, pos, end);
+                    if size > long {
+                        long = size;
+                        sizes.push(small(size));
+                        distances.push(small(pos - (far - 1)));
+                    }
+                }
+                if long >= ENOUGH { skip = pos.saturating_add(long); }
+            }
+            pos += 1;
+        }
+        first.push(small(sizes.len()));
+        Finds { first, sizes, distances }
+    }
+
+    /// The plan that costs least among some passes. Each pass takes its prices
+    /// from the one before.
+    pub(crate) fn plan(&mut self, places: &mut Places, input: &[u8], start: usize, end: usize) -> Plan
+        requires { end ≤ start + 131072 }
+        ensures size { length result.sizes ≤ end - start }
+        ensures recent { places.new.recent ≡ places.old.recent }
+    {
+        let mut best = Plan { sizes: Vec::new(), distances: Vec::new() };
+        if self.passes == 0 || end <= start { return best; }
+        let finds = self.finds(places, input, start, end);
+        let mut usual = Counts::new();
+        let mut pos = start;
+        while pos < end { more(&mut usual.literals, byte(input, pos)); pos += 1; }
+        let mut prices = if self.fresh { usual.priced() } else { self.counts.priced() };
+        let mut chosen = Counts::none();
+        let mut least = u32::MAX;
+        let mut left = self.passes;
+        while left > 0 {
+            let ways = ways(&finds, &prices, input, start, end, places.recent);
+            let plan = back(&ways, end - start);
+            let (counts, cost) = learn(&plan, input, start, end, places.recent);
+            let counts = counts.with(&self.counts);
+            // The second pass starts anew, and later ones go on from the best.
+            if cost < least {
+                least = cost;
+                best = plan;
+                chosen = counts;
+            }
+            prices = if left == self.passes && !self.fresh { usual.priced() } else { chosen.priced() };
+            left -= 1;
+        }
+        self.fresh = false;
+        self.counts = chosen;
+        best
+    }
+}
+
+// ---- The cheapest way
+
+#[inline(always)]
+fn way(ways: &[Way], i: usize) -> Way
+    ensures { result ≡ specs.way ways.now i }
+{ if i < ways.len() { ways[i] } else { Way { cost: u32::MAX, size: 0, distance: 0, run: 0, a: 0, b: 0, c: 0 } } }
+
+/// Take this way to a place if it costs less.
+#[inline(always)]
+fn cheaper(ways: &mut Vec<Way>, i: usize, it: Way)
+    ensures { ways.new ≡ cond (ltb it.cost (specs.way ways.old i).cost) (set ways.old i it) ways.old }
+{
+    if it.cost < way(ways, i).cost { put_way(ways, i, it); }
+}
+
+/// Matches of all sizes above `short` and up to `long` that go on from a place.
+#[inline(always)]
+fn reach(ways: &mut Vec<Way>, i: usize, short: usize, long: usize, sizes: &[u32], prices: &Counts, it: Way)
+    ensures { length ways.new ≡ length ways.old }
+{
+    if long >= ENOUGH {
+        let cost = it.cost.saturating_add(prices.size(long));
+        cheaper(ways, i.saturating_add(long), Way { cost, size: small(long), ..it });
+        return;
+    }
+    let mut size = short;
+    while size < long {
+        size += 1;
+        let cost = it.cost.saturating_add(at(sizes, size));
+        cheaper(ways, i.saturating_add(size), Way { cost, size: small(size), ..it });
+    }
+}
+
+/// The recent distances after a match, with this one first.
+#[inline(always)]
+fn after(it: Way, distance: u32, fresh: bool) -> (u32, u32, u32)
+    ensures { result ≡ specs.after it distance fresh }
+{
+    if distance == it.a && !fresh { return (it.a, it.b, it.c); }
+    if distance == it.b { return (it.b, it.a, it.c); }
+    (distance, it.a, it.b)
+}
+
+/// The cheapest way to each place of the block.
+fn ways(finds: &Finds, prices: &Counts, input: &[u8], start: usize, end: usize, recent: Recent) -> Vec<Way>
+    requires { end ≤ start + 131072 }
+    ensures { length result ≡ end - start + 1 }
+{
+    let n = end.saturating_sub(start);
+    let far = Way { cost: u32::MAX, size: 0, distance: 0, run: 0, a: 0, b: 0, c: 0 };
+    let mut ways = vec![far; n + 1];
+    put_way(&mut ways, 0, Way { cost: 0, a: small(recent.0), b: small(recent.1), c: small(recent.2), ..far });
+    let mut sizes = Vec::new();
+    while sizes.len() < ENOUGH { sizes.push(prices.size(sizes.len())); }
+    let mut i = 0usize;
+    while i < n {
+        let here = way(&ways, i);
+        let pos = start + i;
+        let run = here.run.saturating_add(1);
+        let cost = here.cost.saturating_add(at(&prices.literals, byte(input, pos))).saturating_add(prices.run(run)).saturating_sub(prices.run(here.run));
+        cheaper(&mut ways, i + 1, Way { cost, size: 0, distance: 0, run, ..here });
+        let fresh = here.run == 0;
+        let base = here.cost.saturating_add(prices.run(0));
+        let (d, e, f) = if fresh { (here.b, here.c, here.a.saturating_sub(1)) } else { (here.a, here.b, here.c) };
+        let mut long = 2usize;
+        let mut next = i + 1;
+        let mut k = 1usize;
+        while k <= 3 {
+            let distance = if k == 1 { d } else if k == 2 { e } else { f };
+            if distance != 0 && distance as usize <= pos {
+                let size = same(input, pos - distance as usize, pos, end);
+                if size > long {
+                    let (a, b, c) = after(here, distance, fresh);
+                    let cost = base.saturating_add(prices.offset(k));
+                    reach(&mut ways, i, long, size, &sizes, prices, Way { cost, size: 0, distance, run: 0, a, b, c });
+                    long = size;
+                    // Nothing is better than to take all of it.
+                    if size >= ENOUGH { next = i.saturating_add(size); }
+                }
+            }
+            k += 1;
+        }
+        long = 2;
+        let mut j = at(&finds.first, i) as usize;
+        let stop = at(&finds.first, i + 1) as usize;
+        while j < stop {
+            let size = at(&finds.sizes, j) as usize;
+            let distance = at(&finds.distances, j);
+            let cost = base.saturating_add(prices.offset((distance as usize).saturating_add(3)));
+            reach(&mut ways, i, long, size, &sizes, prices, Way { cost, size: 0, distance, run: 0, a: distance, b: here.a, c: here.b });
+            long = size;
+            if size >= ENOUGH { next = i.saturating_add(size); }
+            j += 1;
+        }
+        i = next;
+    }
+    ways
+}
+
+#[inline(always)]
+fn put_way(ways: &mut Vec<Way>, i: usize, it: Way)
+    ensures { ways.new ≡ set ways.old i it }
+{ if i < ways.len() { ways[i] = it; } }
+
+/// The matches on the cheapest way to the end.
+fn back(ways: &[Way], n: usize) -> Plan
+    ensures { length result.sizes ≡ n }
+{
+    let mut sizes = vec![0u32; n];
+    let mut distances = vec![0u32; n];
+    let mut i = n;
+    while i > 0 {
+        let it = way(ways, i);
+        i = i.saturating_sub((it.size as usize).max(1));
+        if it.size != 0 {
+            put(&mut sizes, i, it.size);
+            put(&mut distances, i, it.distance);
+        }
+    }
+    Plan { sizes, distances }
+}
+
+/// What occurs in a plan, and what it takes.
+fn learn(plan: &Plan, input: &[u8], start: usize, end: usize, recent: Recent) -> (Counts, u32)
+    ensures {
+        (extra : ℕ) × (result.1 ≡ specs.capped (specs.capped (specs.capped (specs.capped (specs.capped (extra * 256)
+          + specs.all_taken result.0.literals) + specs.all_taken result.0.runs) + specs.all_taken result.0.sizes) + specs.all_taken result.0.offsets))
+    }
+{
+    let mut counts = Counts::none();
+    let mut recent = recent;
+    let mut extra = 0u32;
+    let mut run = 0usize;
+    let mut pos = start;
+    while pos < end {
+        let size = at(&plan.sizes, pos - start) as usize;
+        if size < 3 {
+            more(&mut counts.literals, byte(input, pos));
+            run = run.saturating_add(1);
+            pos += 1;
+        } else {
+            let value = number(recent, at(&plan.distances, pos - start) as usize, run == 0);
+            let (code, bits) = literal_code(small(run.min(131071)));
+            more(&mut counts.runs, code);
+            extra = extra.saturating_add(bits);
+            let (code, bits) = match_code(small((size - 3).min(131071)));
+            more(&mut counts.sizes, code);
+            extra = extra.saturating_add(bits);
+            let code = log2(value.max(1));
+            more(&mut counts.offsets, code);
+            extra = extra.saturating_add(small(code));
+            if let Some(next) = offsets(recent, value, run) { recent = next; }
+            run = 0;
+            pos = pos.saturating_add(size);
+        }
+    }
+    let cost = extra.saturating_mul(256).saturating_add(taken(&counts.literals)).saturating_add(taken(&counts.runs)).saturating_add(taken(&counts.sizes)).saturating_add(taken(&counts.offsets));
+    (counts, cost)
+}

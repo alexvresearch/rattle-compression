@@ -41,11 +41,8 @@ fn same(input: &[u8], at: usize, pos: usize) -> usize
     ensures bytes { specs.SameRun input.now at pos result }
     ensures room { (result ≡ 0) ⊎ (pos + result + 5 ≤ length input.now) }
 {
-    if at > pos || input.len() < 5 { return 0; }
-    let end = input.len() - 5;
-    let mut n = 0usize;
-    while pos.saturating_add(n) < end && input[at + n] == input[pos + n] { n += 1; }
-    n
+    if at >= pos || input.len() < 5 || pos > input.len() - 5 { return 0; }
+    compression_codecs::same(input, at, pos, input.len() - 5)
 }
 
 impl Places {
@@ -94,9 +91,8 @@ impl Places {
         let mut left = self.tries;
         while left > 0 && next != 0 && next <= pos && pos - (next - 1) < 65536 {
             let from_here = next - 1;
-            if pos.saturating_add(size) >= input.len() { break; }
             // Only a longer copy is of use.
-            if input[from_here + size] == input[pos + size] {
+            if compression_codecs::alike(input, from_here + (size - 3), pos + (size - 3)) {
                 let found = same(input, from_here, pos);
                 if found > size { size = found; from = from_here; }
             }

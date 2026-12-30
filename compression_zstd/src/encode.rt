@@ -10,6 +10,7 @@ use crate::fit::{fitted, weight, Codes, Coder};
 use crate::fse::Fse;
 use crate::huffman::Huffman;
 use crate::out::Bits;
+use crate::plan::Planner;
 use crate::search::{Places, Step};
 use crate::sequences::{LL, ML, OF};
 
@@ -38,7 +39,7 @@ fn number(out: &mut Vec<u8>, n: usize, count: usize)
 
 /// One more of this symbol.
 #[inline(always)]
-fn more(counts: &mut Vec<u32>, symbol: usize)
+pub(crate) fn more(counts: &mut Vec<u32>, symbol: usize)
     ensures value { counts.new ≡ specs.bump counts.old symbol }
     ensures size { length counts.new ≡ length counts.old }
 {
@@ -184,7 +185,7 @@ fn write_literals(out: &mut Vec<u8>, literals: &[u8], given: Option<&Given>)
 // ---- Sequences, section 3.1.1.3.2
 
 // The low bits of each length are its delta from the respective code base.
-fn literal_code(n: u32) -> (usize, u32)
+pub(crate) fn literal_code(n: u32) -> (usize, u32)
     requires small { n < 131072 }
     ensures code { result.0 < 36 }
     ensures width { (result.1 ≤ 17) × (result.1 ≡ specs.literal_width result.0) }
@@ -199,7 +200,7 @@ fn literal_code(n: u32) -> (usize, u32)
     (19 + width as usize, width)
 }
 
-fn match_code(n: u32) -> (usize, u32)
+pub(crate) fn match_code(n: u32) -> (usize, u32)
     requires small { n < 131072 }
     ensures code { result.0 < 53 }
     ensures width { (result.1 ≤ 17) × (result.1 ≡ specs.match_width result.0) }
@@ -409,7 +410,7 @@ fn uniform(data: &[u8]) -> bool
 }
 
 /// Write a block in the shortest of its three forms.
-pub(crate) fn block(out: &mut Vec<u8>, places: &mut Places, input: &[u8], start: usize, end: usize, last: bool, given: Option<&Given>) -> Option<()>
+pub(crate) fn block(out: &mut Vec<u8>, places: &mut Places, planner: &mut Planner, input: &[u8], start: usize, end: usize, last: bool, given: Option<&Given>) -> Option<()>
     requires { end ≤ start + 131072 }
     ensures { result ≡ Some tt → specs.Follows 3 out.old out.new }
 {
@@ -422,7 +423,8 @@ pub(crate) fn block(out: &mut Vec<u8>, places: &mut Places, input: &[u8], start:
         return Some(());
     }
     let before = places.recent;
-    let (literals, steps) = places.steps(input, start, end)?;
+    let plan = planner.plan(places, input, start, end);
+    let (literals, steps) = if plan.sizes.is_empty() { places.steps(input, start, end, &plan, false)? } else { places.steps(input, start, end, &plan, true)? };
     let mut packed = Vec::new();
     write_literals(&mut packed, &literals, given);
     write_sequences(&mut packed, &steps, given)?;
@@ -469,20 +471,23 @@ fn finish(out: &mut Vec<u8>, input: &[u8], summed: bool)
 fn frame(out: &mut Vec<u8>, input: &[u8], level: u32, summed: bool) -> Option<()>
     ensures { result ≡ Some tt → specs.Follows 9 out.old out.new }
 {
-    framed(out, Places::new(input.len(), level), input, 0, 0, None, summed)
+    framed(out, Places::new(input.len(), level), Planner::none(), input, 0, 0, None, summed)
 }
 
 /// One frame for the input from `from` on. Copies can start before that.
-fn framed(out: &mut Vec<u8>, places: Places, input: &[u8], from: usize, id: usize, given: Option<&Given>, summed: bool) -> Option<()>
+pub(crate) fn framed(out: &mut Vec<u8>, places: Places, planner: Planner, input: &[u8], from: usize, id: usize, given: Option<&Given>, summed: bool) -> Option<()>
     ensures { result ≡ Some tt → specs.Follows 9 out.old out.new }
 {
     let mut places = places;
+    let mut planner = planner;
     let size = input.len().saturating_sub(from);
     header(out, size, places.window, id, summed);
+    // No block is larger than the window.
+    let most = MAX_BLOCK.min(power(places.window));
     let mut start = from;
     loop {
-        let end = start.saturating_add(MAX_BLOCK).min(input.len());
-        block(out, &mut places, input, start, end, end == input.len(), if start == from { given } else { None })?;
+        let end = start.saturating_add(most).min(input.len());
+        block(out, &mut places, &mut planner, input, start, end, end == input.len(), if start == from { given } else { None })?;
         if end == input.len() {
             finish(out, input.get(from..)?, summed);
             return Some(());
@@ -514,7 +519,7 @@ pub(crate) fn after(dictionary: &[u8], recent: (usize, usize, usize), id: usize,
     let mut places = Places::new(all.len(), level);
     places.recent = recent;
     let mut out = Vec::new();
-    framed(&mut out, places, &all, dictionary.len(), id, given, summed)?;
+    framed(&mut out, places, Planner::none(), &all, dictionary.len(), id, given, summed)?;
     Some(out)
 }
 

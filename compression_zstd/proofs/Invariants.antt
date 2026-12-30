@@ -408,12 +408,6 @@ fit-write_counts = record {
   loop-run-measure = λ now. now.run;
 }
 
-abbrev pub search-same : goal.search-same-given {0}
-search-same = record {
-  loop-pos = λ now. specs.SameRun now.input.now now.at now.pos now.n × ((now.n ≡ 0) ⊎ (now.pos + now.n ≤ now.end));
-  loop-pos-measure = λ now. now.end - now.n;
-}
-
 abbrev pub search-impl-Places-fill : goal.search-impl-Places-fill-given {0}
 search-impl-Places-fill = record {
   loop-self = λ now. record {
@@ -429,6 +423,12 @@ abbrev pub search-impl-Places-best : goal.search-impl-Places-best-given {0}
 search-impl-Places-best = record {
   loop-left = λ now. ((now.best.size ≡ 0) × (now.best.worth ≡ 0)) ⊎ specs.Found now.input.now (now.args.self.old.recent.0, now.args.self.old.recent.1, now.args.self.old.recent.2) (cond now.fresh 0 1) now.pos now.end now.best;
   loop-left-measure = λ now. now.left;
+}
+
+abbrev pub search-same : goal.search-same-given {0}
+search-same = record {
+  loop-n = λ now. (now.n ≤ 8) × (now.pos + now.n ≤ now.end) × specs.SameRun now.input.now now.at now.pos now.n;
+  loop-n-measure = λ now. 8 - now.n;
 }
 
 abbrev pub search-impl-Places-steps : goal.search-impl-Places-steps-given {0}
@@ -473,4 +473,102 @@ pour-impl-Writer-write = record {
   loop-rest = λ now. (done : List ℕ) × (now.input.now ≡ done ++ now.rest.now) × (now.self.old.head ≡ [])
     × specs.Fills_on now.args.self.old now.self.old done now.args.output.old now.output.old;
   loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub plan-tally : goal.plan-tally-given {0}
+plan-tally = record {
+  loop-rest = λ now. specs.tally now.args.counts.now 0 ≡ specs.tally now.rest.now now.total;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub plan-price : goal.plan-price-given {0}
+plan-price = record {
+  loop-rest = λ now. (now.whole ≡ specs.weight (specs.tally now.counts.now 0))
+    × (now.out ++ specs.prices (specs.tally now.counts.now 0) now.rest.now ≡ specs.prices (specs.tally now.counts.now 0) now.counts.now);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub plan-mixed : goal.plan-mixed-given {0}
+plan-mixed = record {
+  loop-i = λ now. (length now.out ≡ now.i) × (now.i ≤ length now.args.now.now)
+    × ((i : ℕ) → i < now.i → get_or now.out i 0 ≡ specs.capped (get_or now.args.now.now i 0 + get_or now.args.old.now i 0 / 2));
+  loop-i-measure = λ now. length now.args.now - now.i;
+}
+
+abbrev pub plan-taken : goal.plan-taken-given {0}
+plan-taken = record {
+  loop-rest = λ now. (now.whole ≡ specs.weight (specs.tally now.counts.now 0))
+    × (specs.all_taken now.counts.now ≡ specs.bits_taken (specs.tally now.counts.now 0) now.rest.now now.bits);
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub plan-impl-Planner-latest : goal.plan-impl-Planner-latest-given {0}
+plan-impl-Planner-latest = record {
+  loop-self = λ now. (now.self.old.passes ≡ now.args.self.old.passes) × (now.self.old.tries ≡ now.args.self.old.tries) × (now.self.old.most ≡ now.args.self.old.most)
+    × (length now.self.old.three ≤ 65536) × (length now.self.old.eight ≤ 65536);
+  loop-self-measure = λ now. now.pos - now.self.next;
+}
+
+abbrev pub plan-impl-Planner-finds : goal.plan-impl-Planner-finds-given {0}
+plan-impl-Planner-finds = record {
+  loop-pos = λ now. record {
+    place : (now.start ≤ now.pos) × (now.pos ≤ max now.start now.end) × (length now.first ≡ now.pos - now.start);
+    even : length now.sizes ≡ length now.distances;
+    most : length now.sizes ≤ now.args.self.old.most;
+    kept : (now.self.old.passes ≡ now.args.self.old.passes) × (now.self.old.tries ≡ now.args.self.old.tries) × (now.self.old.most ≡ now.args.self.old.most);
+    recent : now.places.old.recent ≡ now.args.places.old.recent;
+  };
+  loop-pos-measure = λ now. now.end - now.pos;
+}
+
+abbrev pub plan-impl-Planner-plan : goal.plan-impl-Planner-plan-given {0}
+plan-impl-Planner-plan = record {
+  loop-pos = λ now. length now.usual.literals ≡ 256;
+  loop-pos-measure = λ now. now.end - now.pos;
+  loop-left = λ now. (length now.best.sizes ≤ now.end - now.start) × (now.places.old.recent ≡ now.args.places.old.recent);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub plan-reach : goal.plan-reach-given {0}
+plan-reach = record {
+  loop-size = λ now. length now.ways.old ≡ length now.args.ways.old;
+  loop-size-measure = λ now. now.long - now.size;
+}
+
+abbrev pub plan-ways : goal.plan-ways-given {0}
+plan-ways = record {
+  loop-sizes = λ now. ⊤;
+  loop-sizes-measure = λ now. 1000 - length now.sizes;
+  loop-i = λ now. (now.n ≡ now.end - now.start) × (length now.ways ≡ now.n + 1);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-k = λ now. (length now.ways ≡ now.n + 1) × (now.i < now.next);
+  loop-k-measure = λ now. 4 - now.k;
+  loop-j = λ now. (length now.ways ≡ now.n + 1) × (now.i < now.next);
+  loop-j-measure = λ now. now.stop - now.j;
+}
+
+abbrev pub plan-back : goal.plan-back-given {0}
+plan-back = record {
+  loop-i = λ now. (now.i ≤ now.n) × (length now.sizes ≡ now.n) × (length now.distances ≡ now.n);
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub plan-learn : goal.plan-learn-given {0}
+plan-learn = record {
+  loop-pos = λ now. (now.start ≤ now.pos) × (length now.counts.literals ≡ 256) × (length now.counts.runs ≡ 36) × (length now.counts.sizes ≡ 53) × (length now.counts.offsets ≡ 32);
+  loop-pos-measure = λ now. now.end - now.pos;
+}
+
+abbrev pub search-impl-Places-longer : goal.search-impl-Places-longer-given {0}
+search-impl-Places-longer = record {
+  loop-left = λ now. (now.self.old.recent ≡ now.args.self.old.recent)
+    × (length now.args.sizes.old ≡ length now.args.distances.old → length now.sizes.old ≡ length now.distances.old)
+    × (length now.args.sizes.old ≤ now.args.limits.1 → length now.sizes.old ≤ now.args.limits.1);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub profile-packed : goal.profile-packed-given {0}
+profile-packed = record {
+  loop-after = λ now. ⊤;
+  loop-after-measure = λ now. length now.rest;
 }

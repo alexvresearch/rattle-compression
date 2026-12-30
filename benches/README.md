@@ -1,5 +1,9 @@
 # Benchmarks
 
+[Writing with LZ4, zlib and Zstandard before and after eight bytes at a time](writing.md)
+
+[Zstandard levels above 9: size, time and memory](profiles.md)
+
 [Dictionaries from samples, on held-out records](trained_dictionary.md)
 
 [Latest comparison · Sixteen bytes at a time in CRC32](workload-crc.md)

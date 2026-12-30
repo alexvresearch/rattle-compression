@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Copies {𝓁} ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌<◌, ◌≤◌
-from Rattle.compression_codecs.crate.needs use copies-word-returns-goal, copies-earlier-returns-clause-found-goal, copies-run-loop-pos-preserved-goal, copies-copy-loop-remaining-init-goal, copies-copy-loop-remaining-preserved-goal, copies-copy-returns-goal
+from Rattle.compression_codecs.crate.needs use copies-earlier-returns-clause-found-goal, copies-run-loop-pos-preserved-goal, copies-copy-loop-remaining-init-goal, copies-copy-loop-remaining-preserved-goal, copies-copy-returns-goal
 from Rattle.compression_codecs.crate.proofs.Lists {𝓁} use cut, got, got-drop, got-take, joined, long-drop, long-take, no-more, opens, take-next, take-on
 from Rattle.compression_codecs.crate.proofs.Older {𝓁} use older-at
 from Rattle.compression_codecs.specs use SameRun, copied
@@ -17,19 +17,6 @@ from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, transport, ◌∙◌, ◌≡◌
 
 -- ---- Words
-
-four : (list : List ℕ) (i : ℕ) {a b c d : ℕ} → get_elem? list i ≡ some a → get_elem? list (i + 1) ≡ some b → get_elem? list (i + 2) ≡ some c → get_elem? list (i + 3) ≡ some d
-  → take 4 (drop i list) ≡ a ∷ (b ∷ (c ∷ (d ∷ [])))
-four list i {a} {b} {c} {d} one two three last =
-  let two' : get_elem? list (suc i) ≡ some b = subst (λ n. get_elem? list n ≡ some b) (let it : i + 1 ≡ suc i = omega in it) two in
-  let three' : get_elem? list (suc (suc i)) ≡ some c = subst (λ n. get_elem? list n ≡ some c) (let it : i + 2 ≡ suc (suc i) = omega in it) three in
-  let last' : get_elem? list (suc (suc (suc i))) ≡ some d = subst (λ n. get_elem? list n ≡ some d) (let it : i + 3 ≡ suc (suc (suc i)) = omega in it) last in
-  ap (take 4) (opens list i one) ∙ ap (λ it. a ∷ take 3 it) (opens list (suc i) two') ∙ ap (λ it. a ∷ (b ∷ take 2 it)) (opens list (suc (suc i)) three')
-    ∙ ap (λ it. a ∷ (b ∷ (c ∷ take 1 it))) (opens list (suc (suc (suc i))) last')
-
-pub copies-word-returns : copies-word-returns-goal {𝓁}
-copies-word-returns known =
-  known.from_le_bytes.ensures.value.1 ∙ sym (four known.args.bytes.now known.args.start known.element-bytes.is known.element-bytes-2.is known.element-bytes-3.is known.element-bytes-4.is)
 
 pub copies-earlier-returns-clause-found : copies-earlier-returns-clause-found-goal {𝓁}
 copies-earlier-returns-clause-found known at is = elim known.after-if-seen-eq0.branch [

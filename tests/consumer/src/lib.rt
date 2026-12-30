@@ -1,0 +1,59 @@
+//! A project that uses the library as a dependency. Its own contracts follow
+//! from the ones of the library, so a changed contract fails here.
+
+use compression::{brotli, gzip, lz4, raw, snappy_frames, zlib, zstd};
+use compression::checked::{self, Fault, Limits};
+use compression::dictionary::{self, Budget, Unfit};
+use compression::zstd::Profile;
+
+ghost { use Rattle.compression_zstd.specs as zstd_specs };
+ghost { use Rattle.compression_checked.specs as checked_specs };
+ghost { from Prim.Native.Nat use ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+/// What a file is stored as.
+#[derive(Clone, Copy)]
+pub enum Kind { Brotli, Gzip, Lz4, Plain, Snappy, Zlib, Zstd }
+
+/// Pack and read back. No kind loses a byte.
+pub fn copy(kind: Kind, input: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ Some input.now }
+{
+    let size = input.len();
+    match kind {
+        Kind::Brotli => brotli::decode_within(&brotli::encode(input), size),
+        Kind::Gzip => gzip::decode_within(&gzip::encode_at(input, 9), size),
+        Kind::Lz4 => lz4::decode_frame(&lz4::encode_frame(input), size),
+        Kind::Plain => raw::decode_within(&raw::encode(input), size),
+        Kind::Snappy => snappy_frames::decode_within(&snappy_frames::encode(input), size),
+        Kind::Zlib => zlib::decode_within(&zlib::encode(input), size),
+        Kind::Zstd => zstd::decode(&zstd::encode(input), size),
+    }
+}
+
+/// An archive takes its time. Any reader gets the input back.
+pub fn archive(input: &[u8]) -> Vec<u8>
+    ensures { zstd_specs.decoded result (length input.now) ≡ Some input.now }
+{
+    if let Some(profile) = Profile::at(12) {
+        if let Ok(frame) = zstd::encode_with(input, &profile) { return frame; }
+    }
+    zstd::encode_at(input, 9)
+}
+
+/// Why an upload is refused, or nothing if it is fine.
+pub fn problem(upload: &[u8], limits: &Limits) -> Option<Fault>
+    ensures fine { result ≡ None → (out : _) × checked_specs.GzipRead limits.now upload.now (Ok out) }
+    ensures not { (fault : _) → result ≡ Some fault → checked_specs.GzipRead limits.now upload.now (Err fault) }
+{
+    match checked::gzip(upload, limits) { Ok(_) => None, Err(fault) => Some(fault) }
+}
+
+/// A dictionary of at most 4 KiB from messages.
+pub fn shared(messages: &[u8], sizes: &[usize]) -> Result<Vec<u8>, Unfit>
+    ensures { (out : _) → result ≡ Ok out → (0 < length out) × (length out ≤ 4096) }
+{
+    dictionary::train(messages, sizes, &Budget { samples: 1 << 20, dictionary: 4096 })
+}
