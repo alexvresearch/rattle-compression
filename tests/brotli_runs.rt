@@ -1,0 +1,40 @@
+use compression::brotli::{runs::encode, simple::decode};
+
+fn exact(byte: u8, count: usize, expected: &[u8]) {
+    let packet = encode(byte, count).unwrap();
+    assert_eq!(&packet[..], expected);
+    assert_eq!(decode(&packet, count), Some(vec![byte; count]));
+    assert!(decode(&packet, count - 1).is_none());
+}
+
+fn main() {
+    assert!(encode(0, 0).is_none());
+    assert!(encode(1, 65537).is_none());
+    assert!(encode(2, usize::MAX).is_none());
+
+    // Short compressed blocks checked with the standard Brotli decoder.
+    exact(0, 1, &[27, 0, 0, 0, 36, 0, 2, 129, 0, 0]);
+    exact(255, 2, &[27, 1, 0, 0, 36, 254, 3, 130, 0, 0]);
+    exact(42, 3, &[27, 2, 0, 0, 36, 84, 2, 145, 64, 0]);
+    // Reference encoder, Brotli 1.2.1 -q 4 -w 22.
+    exact(b'x', 10, &[27, 9, 0, 0, 36, 240, 226, 145, 64, 0]);
+    exact(b'x', 64, &[27, 63, 0, 0, 36, 240, 226, 153, 64, 18]);
+    exact(0, 326, &[27, 69, 1, 0, 36, 0, 98, 177, 64, 254]);
+    exact(255, 327, &[27, 70, 1, 0, 36, 254, 131, 177, 64, 0, 0]);
+    exact(128, 2118, &[27, 69, 8, 0, 36, 0, 195, 177, 64, 254, 7]);
+    exact(128, 2119, &[27, 70, 8, 0, 36, 0, 227, 177, 64, 0, 0, 0, 0]);
+    exact(255, 65536, &[27, 255, 255, 0, 36, 254, 227, 177, 64, 114, 239, 1, 0]);
+
+    for first in [2usize, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 19, 23, 31,
+                  39, 55, 71, 103, 135, 199, 327, 583, 1095, 2119, 65536] {
+        for n in [first - 1, first] {
+            for b in [0u8, 1, 127, 128, 254, 255] {
+                let stream = encode(b, n).unwrap();
+                let size = if n <= 326 { 10 } else if n <= 2118 { 11 } else { 13 };
+                assert_eq!(stream.len(), size);
+                assert_eq!(decode(&stream, n), Some(vec![b; n]));
+            }
+        }
+    }
+    println!("Brotli literal and distance-one run packets ok");
+}

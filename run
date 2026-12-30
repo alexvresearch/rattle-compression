@@ -59,7 +59,15 @@ case "${1-example}" in
     test) for file in tests/*.rt; do compile "$file"; done ;;
     interop) exec python3 tests/interop.py ;;
     prove) prove ;;
-    check) ./run test; for file in examples/*.rt; do ./run "$file"; done; exec ./run prove ;;
+    check)
+        ./run test
+        for file in examples/*.rt; do
+            case "$file" in
+                examples/brotli_plane.rt) ./run "$file" > /dev/null ;;
+                *) ./run "$file" ;;
+            esac
+        done
+        exec ./run prove ;;
     *.rt) compile "$1" ;;
     *) echo "usage: ./run [example|test|interop|prove|check|build-workload|path/to/program.rt]" >&2; exit 2 ;;
 esac

@@ -1,0 +1,11 @@
+//! Write a fully opaque 256 × 256 alpha plane as a standard Brotli stream.
+//! ./run examples/brotli_plane.rt > opaque.a8.br
+//! brotli -d -c opaque.a8.br > opaque.a8
+use compression::brotli::runs;
+use std::io::{self, Write};
+
+fn main() {
+    let plane = runs::encode(255, 256 * 256).unwrap();
+    assert_eq!(plane.len(), 13);
+    io::stdout().write_all(&plane).unwrap();
+}

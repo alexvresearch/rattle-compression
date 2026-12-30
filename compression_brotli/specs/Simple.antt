@@ -1,0 +1,75 @@
+-- RFC 7932, sections 3.4, 4, 5 and 9. A field reads low bits first.
+mod Simple where
+
+from Prim.Native.Nat use min, max, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length, replicate, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub word : List ℕ → ℕ → ℕ
+word input i = get_or input i 0 + 256 * get_or input (i + 1) 0
+    + 65536 * get_or input (i + 2) 0 + 16777216 * get_or input (i + 3) 0
+
+abbrev pub field : List ℕ → ℕ → ℕ → ℕ
+field input pos width = word input (pos / 8) / 2 ^ (pos % 8) % 2 ^ width
+
+-- The upper seven lookahead bits include exactly the remaining fill bits
+-- followed by zero extension. A missing byte or any trailing byte fails.
+abbrev pub finished : List ℕ → ℕ → Bool
+finished input end = eqb (length input) ((end + 7) / 8) && eqb (field input end 7) 0
+
+-- One inserted literal. The command selects one of three rows in §5.
+abbrev pub copy_code : ℕ → ℕ × ℕ
+copy_code command =
+  cond (ltb 135 command && ltb command 144) (command - 136 + 2, 0)
+    (cond (eqb command 200) (10, 1)
+    (cond (eqb command 201) (12, 1)
+    (cond (eqb command 202) (14, 2)
+    (cond (eqb command 203) (18, 2)
+    (cond (eqb command 204) (22, 3)
+    (cond (eqb command 205) (30, 3)
+    (cond (eqb command 206) (38, 4)
+    (cond (eqb command 207) (54, 4)
+    (cond (eqb command 392) (70, 5)
+    (cond (eqb command 393) (102, 5)
+    (cond (eqb command 394) (134, 6)
+    (cond (eqb command 395) (198, 7)
+    (cond (eqb command 396) (326, 8)
+    (cond (eqb command 397) (582, 9)
+    (cond (eqb command 398) (1094, 10)
+    (cond (eqb command 399) (2118, 24)
+      (0, 0)))))))))))))))))
+
+abbrev pub single : List ℕ → ℕ → Option (List ℕ)
+single input size =
+  let command = field input 53 10 in
+  let distance = field input 67 6 in
+  let copy = copy_code command in
+  let output = some (replicate size (field input 41 8 % 256)) in
+  cond (not (eqb (field input 49 4) 1) || not (eqb (field input 63 4) 1)) none
+    (cond (leb size 5 && eqb command (size * 8) && eqb distance 0 && finished input 73) output
+      (cond (not (eqb distance 8) || eqb copy.0 0 || ltb (size - 1) copy.0) none
+        (cond (not (eqb (field input 73 copy.1) (size - 1 - copy.0)) || not (finished input (73 + copy.1))) none output)))
+
+abbrev pub symbol : List ℕ → ℕ → ℕ → ℕ → ℕ
+symbol input pos a b = cond (eqb (field input pos 1) 0) (min a b) (max a b)
+
+abbrev pub pair : List ℕ → ℕ → Option (List ℕ)
+pair input size =
+  let a = field input 41 8 % 256 in
+  let b = field input 49 8 % 256 in
+  cond (ltb 5 size || not (eqb (field input 57 4) 1) || not (eqb (field input 61 10) (size * 8))) none
+    (cond (not (eqb (field input 71 10) 1) || not (finished input (81 + size))) none
+      (cond (eqb a b) none
+        (some (take size [ symbol input 81 a b, symbol input 82 a b, symbol input 83 a b,
+                           symbol input 84 a b, symbol input 85 a b ]))))
+
+abbrev pub decoded : List ℕ → ℕ → Option (List ℕ)
+decoded input size =
+  cond (eqb size 0 || ltb 65536 size) none
+    (cond (not (eqb (field input 0 8) 27) || not (eqb (field input 8 16) (size - 1))) none
+      (cond (not (eqb (field input 24 9) 0) || not (eqb (field input 35 2) 0)) none
+        (cond (eqb (field input 37 4) 1) (single input size)
+          (cond (eqb (field input 37 4) 5) (pair input size) none))))

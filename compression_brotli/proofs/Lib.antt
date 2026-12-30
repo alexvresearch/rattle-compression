@@ -1,5 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Simple
+pub mod Runs
 use Rattle.compression_brotli.crate.needs {𝓁} as needs
 from Rattle.compression_brotli.specs use Prefix, decoded, ending, header, read, size, step
 from Rattle.compression_brotli.types use Phase

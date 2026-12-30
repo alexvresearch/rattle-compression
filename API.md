@@ -62,6 +62,45 @@ truncation, nonzero padding, trailing bytes and an exceeded limit. Even
 at quality zero, a general Brotli encoder can emit unsupported streams.
 There is no checksum to detect a changed literal.
 
+### Reading a small compressed block
+
+If an enclosing record supplies the exact byte count, use
+`brotli::simple::decode(input, expected)` for a single final compressed
+block with window 22 and simple prefix codes. It returns
+`Option<Vec<u8>>`. It accepts a final insertion of one to five bytes
+from a one- or two-symbol alphabet, or one seed byte followed by a
+distance-one copy for a total of 3 to 65,536 bytes. See the
+[reference streams](tests/brotli_simple.rt) for supported codes.
+For a literal-only insertion the command symbol must equal
+`8 × expected` and the unused distance tree must contain only symbol
+zero. Other valid encodings of the same bytes can return `None`.
+
+The decoder checks the length before constructing the result. A missing
+byte, unsupported encoding, mismatched size or extra data yields `None`.
+The exact length is required even when more space is available. Use
+`decode_within` for streams from the stored writer above. Neither entry
+point accepts arbitrary compressed assets from a web server.
+
+### Write a repeated byte
+
+An opaque 256 × 256 alpha plane contains 65,536 identical bytes. Use
+`brotli::runs::encode(255, 256 * 256)` to produce the 13-byte compressed
+block directly. The call takes a byte and a count. It returns `None` for
+zero or more than 65,536 copies. For an empty input use the stored writer.
+
+Read the result with `brotli::simple::decode(&packet, count)`.
+The [alpha plane example](examples/brotli_plane.rt) writes only the
+compressed bytes to standard output. Try it with the reference decoder.
+
+```sh
+./run examples/brotli_plane.rt > opaque.a8.br
+brotli -d -c opaque.a8.br | wc -c
+```
+
+Expect 65,536 bytes. For short runs, framing can cost more than storing
+the input directly. This writer assumes a known fill value and length.
+It does not scan a general buffer for runs.
+
 ## Reading in pieces (unreleased on main)
 
 `raw::Reader`, `zlib::Reader` and `gzip::Reader` take the input in pieces of any

@@ -1,0 +1,56 @@
+mod Runs where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌≤◌, ◌<◌
+from Rattle.compression_brotli.specs.Simple use copy_code, field, finished
+from native.Bool use eqb, leb, ltb
+from std.Bool use cond, true, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub command : ℕ → ℕ × ℕ
+command n = cond (leb n 2) (n * 8, 0)
+  (cond (leb n 10) (133 + n, 0)
+  (cond (leb n 12) (200, n - 11)
+  (cond (leb n 14) (201, n - 13)
+  (cond (leb n 18) (202, n - 15)
+  (cond (leb n 22) (203, n - 19)
+  (cond (leb n 30) (204, n - 23)
+  (cond (leb n 38) (205, n - 31)
+  (cond (leb n 54) (206, n - 39)
+  (cond (leb n 70) (207, n - 55)
+  (cond (leb n 102) (392, n - 71)
+  (cond (leb n 134) (393, n - 103)
+  (cond (leb n 198) (394, n - 135)
+  (cond (leb n 326) (395, n - 199)
+  (cond (leb n 582) (396, n - 327)
+  (cond (leb n 1094) (397, n - 583)
+  (cond (leb n 2118) (398, n - 1095)
+    (399, n - 2119)))))))))))))))))
+
+abbrev pub size : ℕ → ℕ
+size n = cond (leb n 326) 10 (cond (leb n 2118) 11 13)
+
+abbrev pub packet : ℕ → ℕ → ℕ → ℕ → List ℕ
+packet b n c x =
+  ([ 27, (n - 1) % 256, (n - 1) / 256, 0, 36,
+     2 * (b % 128), b / 128 + 2 + 32 * (c % 8), 128 + c / 8,
+     cond (leb n 2) 0 64, 2 * (x % 128) ] ++
+     cond (ltb 326 n) [ x / 128 % 256 ] []) ++
+     cond (ltb 2118 n) [ x / 32768, 0 ] []
+
+-- Tie the selected code to the reader's copy table and the emitted payload.
+-- A one- or two-byte terminal insertion has no distance or copy extra bits.
+abbrev pub Valid : ℕ → ℕ × ℕ → Type 0
+Valid n choice =
+  let copy = copy_code choice.0 in
+  ((b : ℕ) → b < 256 → n ≤ 2 →
+    (choice.0 ≡ n * 8) × (finished (packet b n choice.0 choice.1) 73 ≡ true)) ×
+  ((b : ℕ) → b < 256 → 2 < n →
+    (0 < copy.0) × (copy.0 ≤ n - 1) ×
+    (field (packet b n choice.0 choice.1) 73 copy.1 ≡ n - 1 - copy.0) ×
+    (finished (packet b n choice.0 choice.1) (73 + copy.1) ≡ true))
+
+abbrev pub encoded : ℕ → ℕ → Option (List ℕ)
+encoded b n = cond (eqb n 0 || ltb 65536 n) none
+    (some (packet b n (command n).0 (command n).1))

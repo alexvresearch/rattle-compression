@@ -1,0 +1,55 @@
+use compression::brotli::simple::decode;
+
+fn accepted(stream: &[u8], plain: &[u8]) {
+    let size = plain.len();
+    assert_eq!(decode(stream, size).as_deref(), Some(plain));
+    for end in 0..stream.len() {
+        assert!(decode(&stream[..end], size).is_none());
+    }
+    assert!(decode(stream, size - 1).is_none());
+    assert!(decode(stream, size + 1).is_none());
+    assert!(decode(stream, usize::MAX).is_none());
+    let mut extra = stream.to_vec();
+    extra.push(0);
+    assert!(decode(&extra, size).is_none());
+}
+
+fn main() {
+    // Simple literal trees, including a reversed alphabet and both byte limits.
+    let binary = [27u8, 4, 0, 0, 160, 132, 130, 2, 133, 0, 36];
+    accepted(&binary, b"ABAAB");
+    accepted(&[27, 4, 0, 0, 160, 194, 196, 2, 133, 0, 22], b"bbaba");
+    accepted(&[27, 1, 0, 0, 160, 254, 1, 2, 130, 0, 4], &[0, 255]);
+    accepted(&[27, 0, 0, 0, 32, 166, 2, 129, 0, 0], b"S");
+    // The reference reader also accepts command 9 for this final literal.
+    // This subset requires command 8 when the expected length is one.
+    assert_eq!(decode(&[27, 0, 0, 0, 32, 166, 34, 129, 0, 0], 1), None);
+    accepted(&[27, 4, 0, 0, 32, 194, 2, 133, 0, 0], b"aaaaa");
+
+    // Brotli 1.2.1 -q 4 -w 22. One inserted byte, then a distance-one copy.
+    let run = [27u8, 63, 0, 0, 36, 240, 226, 153, 64, 18];
+    accepted(&run, &[b'x'; 64]);
+    accepted(&[27, 9, 0, 0, 36, 240, 226, 145, 64, 0], &[b'x'; 10]);
+    accepted(&[27, 10, 0, 0, 36, 240, 2, 153, 64, 0], &[b'x'; 11]);
+    accepted(&[27, 255, 0, 0, 36, 240, 98, 177, 64, 114], &[b'x'; 256]);
+    accepted(&[27, 255, 15, 0, 36, 240, 226, 177, 64, 114, 15, 0, 0], &vec![b'x'; 4096]);
+    accepted(&[27, 255, 255, 0, 36, 240, 226, 177, 64, 114, 239, 1, 0], &vec![b'x'; 65536]);
+
+    // Duplicate symbols, illegal command, nonzero fill, wrong distance,
+    // inconsistent copy length and unsupported header parameters.
+    let mut duplicate = binary;
+    duplicate[6] = duplicate[5];
+    assert!(decode(&duplicate, 5).is_none());
+    for (at, mask) in [(0usize, 16u8), (3, 1), (3, 8), (4, 8), (4, 32),
+                       (6, 2), (7, 64), (7, 128), (8, 8), (9, 2), (9, 128)] {
+        let mut bad = run;
+        bad[at] ^= mask;
+        assert!(decode(&bad, 64).is_none());
+    }
+    let mut padding = binary;
+    padding[10] |= 128;
+    assert!(decode(&padding, 5).is_none());
+    assert!(decode(&[], 0).is_none());
+    assert!(decode(&[11, 1, 128, 120, 121, 122, 3], 3).is_none());
+    println!("Brotli simple literal trees and distance-one runs ok");
+}

@@ -1,0 +1,56 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Runs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌+◌, ◌*◌, ◌-◌, ◌≤◌, ◌<◌
+from Rattle.compression_brotli.crate.needs use runs-encode-returns-clause-repeated-goal
+from Rattle.compression_brotli.specs.Runs use packet, Valid
+from Rattle.compression_brotli.specs.Simple use decoded, field, single
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Bool use leb
+from native.List use replicate
+from std.Bool use cond
+from std.Option use some
+from std.Path use sym, subst, ◌≡◌, ◌∙◌
+
+-- Read back the final meta-block flags, both bytes of MLEN-1, the
+-- block counts, context tree counts and simple literal tree descriptor.
+header : (b n c x : ℕ) → b < 256 → 1 ≤ n → n ≤ 65536 → c < 400 → x < 65536 →
+    decoded (packet b n c x) n ≡ single (packet b n c x) n
+header b n c x byte positive fits code extra =
+    let text = packet b n c x in
+    let flags : field text 0 8 ≡ 27 = grind only (positive, fits) in
+    let mlen : field text 8 16 ≡ n - 1 = grind only (positive, fits) in
+    let types : field text 24 9 ≡ 0 = grind only (byte, code) in
+    let trees : field text 35 2 ≡ 0 = grind only (byte, code) in
+    let simple : field text 37 4 ≡ 1 = grind only (byte, code) in
+    grind only (positive, fits, flags, mlen, types, trees, simple)
+
+-- Application of the two distinct end rules. A terminal insertion
+-- consumes no copy bits. A reference consumes exactly the width specified
+-- by the decoded command. Valid includes the end position and fill check.
+body : (b n c x : ℕ) → b < 256 → 1 ≤ n → n ≤ 65536 → c < 400 → x < 65536 →
+    Valid n (c, x) → single (packet b n c x) n ≡ some (replicate n b)
+body b n c x byte positive fits code extra valid =
+    let text = packet b n c x in
+    let literal : field text 41 8 % 256 ≡ b = grind only (byte, code) in
+    let one : field text 49 4 ≡ 1 = grind only (byte, code) in
+    let command : field text 53 10 ≡ c = grind only (byte, code) in
+    let distance : field text 63 4 ≡ 1 = grind only (byte, code) in
+    let symbol : field text 67 6 ≡ cond (leb n 2) 0 8 = grind only extra in
+    let short = valid.0 b byte in
+    let copied = valid.1 b byte in
+    grind only (literal, one, command, distance, symbol, short, copied, positive, fits)
+
+pub runs-encode-returns-clause-repeated : runs-encode-returns-clause-repeated-goal {𝓁}
+runs-encode-returns-clause-repeated known bytes accepted =
+    let b = known.args.value in
+    let n = known.args.count in
+    let choice = known.command-choice.result in
+    let (code, extra) = known.command-choice.ensures.small in
+    let byte : b < 256 = grind auto in
+    let positive : 1 ≤ n = grind auto in
+    let fits : n ≤ 65536 = grind auto in
+    let same : bytes ≡ packet b n choice.0 choice.1 = grind (auto, accepted) in
+    subst (λ it. decoded it n ≡ some (replicate n b)) (sym same)
+      (header b n choice.0 choice.1 byte positive fits code extra
+        ∙ body b n choice.0 choice.1 byte positive fits code extra known.command-choice.ensures.valid)

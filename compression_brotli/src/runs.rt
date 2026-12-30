@@ -1,0 +1,76 @@
+//! Encode a uniform byte plane directly, without building the source buffer.
+//! RFC 7932 sections 3.4, 4, 5 and 9.
+
+ghost { use Rattle.compression_brotli.specs.Runs as runs };
+ghost { use Rattle.compression_brotli.specs.Simple as simple };
+ghost { from Prim.Native.Nat use ◌≤◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from native.List use length, replicate };
+ghost { from std.Path use ◌≡◌ };
+
+/// Command symbol and copy extra bits. A copy needs at least two
+/// bytes, so lengths one and two use a terminal literal insertion.
+fn command(count: usize) -> (usize, usize)
+    requires size { (1 ≤ count) × (count ≤ 65536) }
+    ensures exact { result ≡ runs.command count }
+    ensures small { (result.0 < 400) × (result.1 < 65536) }
+    ensures valid { runs.Valid count result }
+{
+    if count <= 2 { return (count * 8, 0); }
+    if count <= 10 { return (133 + count, 0); }
+    if count <= 12 { return (200, count - 11); }
+    if count <= 14 { return (201, count - 13); }
+    if count <= 18 { return (202, count - 15); }
+    if count <= 22 { return (203, count - 19); }
+    if count <= 30 { return (204, count - 23); }
+    if count <= 38 { return (205, count - 31); }
+    if count <= 54 { return (206, count - 39); }
+    if count <= 70 { return (207, count - 55); }
+    if count <= 102 { return (392, count - 71); }
+    if count <= 134 { return (393, count - 103); }
+    if count <= 198 { return (394, count - 135); }
+    if count <= 326 { return (395, count - 199); }
+    if count <= 582 { return (396, count - 327); }
+    if count <= 1094 { return (397, count - 583); }
+    if count <= 2118 { return (398, count - 1095); }
+    (399, count - 2119)
+}
+
+/// WBITS=22, final compressed block, one literal tree, one command and
+/// one distance tree. The last distance starts at four, so code eight
+/// (last minus three) repeats the preceding byte, including overlap.
+fn packet(value: u8, count: usize, code: usize, extra: usize) -> Vec<u8>
+    requires room { (1 ≤ count) × (count ≤ 65536) × (code < 400) × (extra < 65536) }
+    ensures exact { result ≡ runs.packet value count code extra }
+    ensures size { length result ≡ runs.size count }
+{
+    let n = count - 1;
+    let b = value as usize;
+    let mut out = vec![
+        27, (n % 256) as u8, (n / 256) as u8, 0, 36,
+        (2 * (b % 128)) as u8, (b / 128 + 2 + 32 * (code % 8)) as u8,
+        (128 + code / 8) as u8, if count <= 2 { 0 } else { 64 },
+        (2 * (extra % 128)) as u8,
+    ];
+    // The first seven extra bits fit in byte nine. The final length
+    // class carries a full 24-bit field, even when high bits are zero.
+    if count > 326 { out.push((extra / 128 % 256) as u8); }
+    if count > 2118 {
+        out.push((extra / 32768) as u8);
+        out.push(0);
+    }
+    out
+}
+
+/// Encode exactly `count` copies of `value` in one compressed Brotli block.
+/// Returns None outside 1..=65536. The stream takes 10 bytes through 326
+/// copies, 11 through 2118, and 13 thereafter. Use `simple::decode` to read it.
+pub fn encode(value: u8, count: usize) -> Option<Vec<u8>>
+    ensures exact { result ≡ runs.encoded value count }
+    ensures size { (bytes : _) → result ≡ Some bytes → (length bytes ≡ runs.size count) × (length bytes ≤ 13) }
+    ensures repeated { (bytes : _) → result ≡ Some bytes → simple.decoded bytes count ≡ Some (replicate count value) }
+{
+    if count == 0 || count > 65536 { return None; }
+    let choice = command(count);
+    Some(packet(value, count, choice.0, choice.1))
+}

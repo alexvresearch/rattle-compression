@@ -11,6 +11,7 @@ into it. To use your own build of the compiler instead, set
 | --- | --- |
 | `./run test` | Every format in both directions, at every level, with damaged input and limits |
 | `./run interop` | Files from and for Python's `gzip` and `zlib` and the `lz4` and `zstd` tools, which must be installed |
+| `python3 tests/brotli_runs_interop.py` | Optional reference decoding at the copy-length boundaries with the `brotli` 1.2.1 CLI |
 | `python3 tests/brotli_interop.py` | Optional comparison of stored streams with the `brotli` 1.2.1 CLI on PATH and the usual runner |
 | `./run prove` | The proofs of the whole library |
 | `./run check` | Tests, examples and proofs |
@@ -27,7 +28,7 @@ it runs. If it ends with `No space left on device`, that is the reason.
 | Crate | What it holds |
 | --- | --- |
 | [src](src/lib.rt) | `compression`, which passes on the rest |
-| [compression_brotli](compression_brotli/src/lib.rt) | Stored Brotli streams and a writer that accepts input in pieces |
+| [compression_brotli](compression_brotli/src/lib.rt) | Stored streams, a writer that accepts input in pieces, simple compressed blocks and byte runs |
 | [compression_codecs](compression_codecs/src/lib.rt) | GZIP, zlib, DEFLATE, Snappy, checksums, and Parquet's run-length encoding |
 | [compression_lz4](compression_lz4/src/lib.rt), [compression_zstd](compression_zstd/src/lib.rt) | One format each. Their readers in pieces take `Progress` from compression_codecs |
 | [compression_pages](compression_pages/src/lib.rt) | Pages, limits and Parquet |
@@ -51,6 +52,7 @@ bad indices, integer overflow, endless loops and panics.
 | Readers of [DEFLATE](compression_codecs/specs/Deflate.antt), [GZIP](compression_codecs/specs/Gzip.antt), [zlib](compression_codecs/specs/Zlib.antt), [Snappy](compression_codecs/specs/Snappy.antt), [LZ4](compression_lz4/specs/Lib.antt) and [Zstandard](compression_zstd/specs) | The result is what the format's rules give, and `None` exactly if they give nothing, the size is wrong or a limit is passed |
 | Reading [DEFLATE](compression_codecs/specs/Flow.antt), [zlib and GZIP](compression_codecs/specs/Sealed.antt), [Zstandard](compression_zstd/specs/Pieces.antt) and [LZ4](compression_lz4/specs/Lib.antt) in pieces, and writing [DEFLATE](compression_codecs/specs/Pour.antt), [zlib and GZIP](compression_codecs/specs/Wrap.antt) and [Zstandard](compression_zstd/specs/Pour.antt) in pieces | Any way of cutting the input and the output gives what the whole stream gives. The reader asks for input only if it has none to go on with |
 | Writers | Decoding the result by those same rules gives the input back, for every input and level. A Snappy block needs less than 4 GiB |
+| [Brotli byte runs](compression_brotli/specs/Runs.antt) | Accepted counts produce up to 13 bytes and decode under the [simple block rules](compression_brotli/specs/Simple.antt) to exactly the requested repetitions |
 | [Stored Brotli streams](compression_brotli/specs/Lib.antt) | Each push reads back with any following bytes, preserving the prior output and respecting the budget. Finishing a stream makes the reader return the original input |
 | [Zstandard dictionaries](compression_zstd/specs/Dictionary.antt) | Opening one gives the content and tables that its bytes describe. Reading a frame with it, whole or in pieces, gives what the format gives from there. A written frame reads back to the input |
 | [Matches and tables](compression_zstd/specs/Writing.antt) | A match names bytes that really are the same. Tables fit their format. Writing only adds bytes |

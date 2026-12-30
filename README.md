@@ -78,6 +78,7 @@ zstd     7202 bytes
 
 | Program | What it shows |
 | --- | --- |
+| [brotli_plane.rt](examples/brotli_plane.rt) | Encode a constant alpha plane as 13 bytes (unreleased on main) |
 | [brotli.rt](examples/brotli.rt) | Send a stylesheet as stored Brotli meta-blocks in two pieces (unreleased on main) |
 | [pipeline.rt](examples/pipeline.rt) | Split a table into pages, each in another format, and read it back under a limit |
 | [pages.rt](examples/pages.rt) | Try again after a page with a wrong size |

@@ -1,0 +1,36 @@
+from RattleGenerated.Prelude use ThisTarget, Some
+mod Simple {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use zero, suc, ℕ, ◌%◌, ◌*◌, ◌^◌, ◌<◌
+from Rattle.compression_brotli.crate.needs use simple-byte-returns-goal, simple-power-returns-goal
+from native.Bits use two-pow-lt-two-pow, two-pow-pos
+from native.List use get_elem?, get_or, get_or-eq_default
+from native.Nat use mod-eq_of_lt
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use sym, subst, ◌≡◌, ◌∙◌
+
+present : (input : List ℕ) (i : ℕ) {x : ℕ} → get_elem? input i ≡ Some x → get_or input i 0 ≡ x
+present [] _ found = absurd (grind only found)
+present (_ ∷ _) zero found = grind only found
+present (_ ∷ rest) (suc i) found = present rest i found
+
+pub simple-byte-returns : simple-byte-returns-goal {𝓁}
+simple-byte-returns known = elim known.if-i-len.branch [
+    inl way ↦ way.value-is ∙ sym (present known.args.input.now known.args.i way.element-input.is)
+  | inr way ↦ way.value-is ∙ sym (get_or-eq_default known.args.input.now 0 (omega (way.if-i-len.is, known.len.ensures.value)))
+  ]
+
+-- Widths are checked before shifting. No high bit of the power is lost.
+shift-exact : (n : ℕ) → n < 64 → 1 * 2 ^ n % 2 ^ 64 ≡ 2 ^ n
+shift-exact n fits =
+    let one : 1 * 2 ^ n ≡ 2 ^ n = omega in
+    let below : 1 * 2 ^ n < 2 ^ 64 = rw one (two-pow-lt-two-pow n 64 fits) in
+    mod-eq_of_lt below ∙ one
+
+pub simple-power-returns : simple-power-returns-goal {𝓁}
+simple-power-returns known =
+    let n = known.args.n in
+    let exact = shift-exact n known.requires.fits in
+    rw known.wide_words.address_space
+      (exact, subst (λ value. 0 < value) (sym exact) (two-pow-pos n))

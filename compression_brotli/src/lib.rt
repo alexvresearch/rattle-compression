@@ -5,6 +5,9 @@
 #![never_panics]
 #![total]
 
+pub mod simple;
+pub mod runs;
+
 ghost { from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌ };
 ghost { from native.List use length };
 ghost { from RattleGenerated.Prelude use Some, None };

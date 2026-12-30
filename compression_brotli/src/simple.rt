@@ -1,0 +1,143 @@
+//! A single compressed RFC 7932 meta-block with simple prefix codes.
+//! This decoder is intentionally separate from the stored-block reader.
+
+ghost { use Rattle.compression_brotli.specs.Simple as simple };
+ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from native.List use get_or, length };
+ghost { from std.Path use ◌≡◌ };
+
+#[inline(always)]
+fn byte(input: &[u8], i: usize) -> usize
+    ensures { result ≡ get_or input.now i 0 }
+    ensures small { result < 256 }
+{
+    if i < input.len() { input[i] as usize } else { 0 }
+}
+
+#[inline(always)]
+fn power(n: usize) -> usize
+    requires fits { n < 64 }
+    ensures { (result ≡ 2 ^ n) × (0 < result) }
+{
+    1 << n
+}
+
+/// Little-endian lookahead. Missing high bytes are zero. The caller checks
+/// the exact consumed length with finished before accepting any lookahead.
+pub(crate) fn bits(input: &[u8], pos: usize, width: usize) -> usize
+    requires short { width ≤ 24 }
+    ensures { result ≡ simple.field input.now pos width }
+{
+    let i = pos / 8;
+    let word = byte(input, i) + 256 * byte(input, i + 1)
+        + 65536 * byte(input, i + 2) + 16777216 * byte(input, i + 3);
+    (word >> (pos % 8)) % power(width)
+}
+
+fn finished(input: &[u8], end: usize) -> bool
+    requires short { end ≤ 128 }
+    ensures { result ≡ simple.finished input.now end }
+{
+    input.len() == (end + 7) / 8 && bits(input, end, 7) == 0
+}
+
+/// RFC 7932 §5. For an explicit distance and one inserted literal,
+/// return the minimum copy length and extra-bit width. Zero refuses
+/// other insert lengths and the implicit distance commands.
+fn copy_code(command: usize) -> (usize, usize)
+    ensures { result ≡ simple.copy_code command }
+    ensures short { result.1 ≤ 24 }
+{
+    if command >= 136 && command <= 143 { return (command - 136 + 2, 0); }
+    if command == 200 { return (10, 1); }
+    if command == 201 { return (12, 1); }
+    if command == 202 { return (14, 2); }
+    if command == 203 { return (18, 2); }
+    if command == 204 { return (22, 3); }
+    if command == 205 { return (30, 3); }
+    if command == 206 { return (38, 4); }
+    if command == 207 { return (54, 4); }
+    if command == 392 { return (70, 5); }
+    if command == 393 { return (102, 5); }
+    if command == 394 { return (134, 6); }
+    if command == 395 { return (198, 7); }
+    if command == 396 { return (326, 8); }
+    if command == 397 { return (582, 9); }
+    if command == 398 { return (1094, 10); }
+    if command == 399 { return (2118, 24); }
+    (0, 0)
+}
+
+/// A single zero-bit literal tree can emit either the whole insertion
+/// or one seed byte. Distance code 8 means initial distance 4 minus 3.
+fn single(input: &[u8], size: usize) -> Option<Vec<u8>>
+    requires bounded { (1 ≤ size) × (size ≤ 65536) }
+    ensures exact { result ≡ simple.single input.now size }
+    ensures count { (out : _) → result ≡ Some out → length out ≡ size }
+{
+    if bits(input, 49, 4) != 1 || bits(input, 63, 4) != 1 { return None; }
+    let command = bits(input, 53, 10);
+    let distance = bits(input, 67, 6);
+    let literal = bits(input, 41, 8) as u8;
+    if size <= 5 && command == size * 8 && distance == 0 && finished(input, 73) {
+        return Some(vec![literal; size]);
+    }
+    let (base, width) = copy_code(command);
+    if distance != 8 || base == 0 || size - 1 < base { return None; }
+    if bits(input, 73, width) != size - 1 - base || !finished(input, 73 + width) {
+        return None;
+    }
+    Some(vec![literal; size])
+}
+
+/// Equal-length prefix codes are ordered by symbol, not by header order.
+fn symbol(input: &[u8], pos: usize, a: u8, b: u8) -> u8
+    ensures { result ≡ simple.symbol input.now pos a b }
+{
+    if bits(input, pos, 1) == 0 { a.min(b) } else { a.max(b) }
+}
+
+/// One final literal-only command. The nominal copy is absent when the
+/// insertion itself reaches MLEN. There is no distance payload.
+fn pair(input: &[u8], size: usize) -> Option<Vec<u8>>
+    requires bounded { (1 ≤ size) × (size ≤ 65536) }
+    ensures exact { result ≡ simple.pair input.now size }
+    ensures count { (out : _) → result ≡ Some out → length out ≡ size }
+{
+    if size > 5 || bits(input, 57, 4) != 1 || bits(input, 61, 10) != size * 8 {
+        return None;
+    }
+    if bits(input, 71, 10) != 1 || !finished(input, 81 + size) { return None; }
+    let a = bits(input, 41, 8) as u8;
+    let b = bits(input, 49, 8) as u8;
+    if a == b { return None; }
+    let mut out = vec![
+        symbol(input, 81, a, b), symbol(input, 82, a, b), symbol(input, 83, a, b),
+        symbol(input, 84, a, b), symbol(input, 85, a, b),
+    ];
+    out.truncate(size);
+    Some(out)
+}
+
+/// Decode one last, compressed WBITS=22 block of exactly `expected` bytes.
+/// Accept one or two literal symbols with a final insertion of 1..=5
+/// bytes, or a singleton seed followed by one distance-one copy. Only
+/// simple singleton command and distance trees, one block type per
+/// category, no direct or postfix distances and one tree per context map
+/// are supported. Missing bytes, nonzero padding, trailing data, unsupported
+/// forms and output lengths outside 1..=65536 return None.
+pub fn decode(input: &[u8], expected: usize) -> Option<Vec<u8>>
+    ensures exact { result ≡ simple.decoded input.now expected }
+    ensures count { (out : _) → result ≡ Some out → (length out ≡ expected) × (1 ≤ expected) × (expected ≤ 65536) }
+{
+    if expected == 0 || expected > 65536 { return None; }
+    // WBITS=22, ISLAST, not empty, MNIBBLES=4. No ISUNCOMPRESSED bit.
+    if bits(input, 0, 8) != 27 || bits(input, 8, 16) != expected - 1 { return None; }
+    // The context mode at bits 33..35 is immaterial with one literal tree.
+    if bits(input, 24, 9) != 0 || bits(input, 35, 2) != 0 { return None; }
+    let tree = bits(input, 37, 4);
+    if tree == 1 { return single(input, expected); }
+    if tree == 5 { return pair(input, expected); }
+    None
+}
