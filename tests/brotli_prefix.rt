@@ -1,0 +1,71 @@
+//! RFC 7932 §3.4 and §3.5. The full-stream vectors are checked by
+//! brotli_prefix_interop.py. Offsets and ends count bits, starting at zero.
+use compression::brotli::prefix::read;
+
+fn main() {
+    let stream = [27, 3, 0, 0, 32, 135, 132, 130, 2, 132, 0, 52];
+    let (lit, end) = read(&stream, 37, 65, 256).unwrap();
+    assert_eq!(end, 65);
+    // The header lists C B A. Equal-width leaves are assigned A then B.
+    assert_eq!(lit.symbol(&stream, 89, 95), Some((67, 90)));
+    assert_eq!(lit.symbol(&stream, 90, 95), Some((65, 92)));
+    assert_eq!(lit.symbol(&stream, 92, 95), Some((66, 94)));
+    assert_eq!(lit.symbol(&stream, 94, 95), Some((67, 95)));
+    assert_eq!(lit.symbol(&stream, 90, 91), None);
+    assert!(read(&stream, 37, 64, 256).is_none());
+
+    let (one, next) = read(&[0x31], 0, 6, 4).unwrap();
+    assert_eq!(next, 6);
+    assert_eq!(one.symbol(&[0x31], 6, 6), Some((3, 6)));
+    assert_eq!(one.symbol(&[], 0, 0), Some((3, 0)));
+    assert_eq!(one.symbol(&[], 1, 0), None);
+    assert_eq!(one.symbol(&[0], 8, 9), None);
+    assert!(read(&[37, 1], 0, 10, 5).is_none()); // duplicate symbol 2
+    assert!(read(&[113], 0, 7, 5).is_none()); // symbol 7
+    assert!(read(&[1], 0, 8, 1).is_none());
+    assert!(read(&[1, 0], 0, 16, 705).is_none());
+    assert!(read(&[1, 0], 1, 0, 256).is_none());
+    assert!(read(&[1, 0], 0, 17, 256).is_none());
+    assert!(read(&[1, 0], usize::MAX, usize::MAX, 256).is_none());
+
+    // Chained 17s skip 65 symbols. No trailing zero lengths are read.
+    let sparse = [27, 3, 0, 0, 128, 3, 224, 186, 9, 16, 2, 104];
+    let (two, stop) = read(&sparse, 37, 95, 256).unwrap();
+    assert_eq!(stop, 67);
+    assert_eq!(two.symbol(&sparse, 91, 95), Some((66, 92)));
+    assert_eq!(two.symbol(&sparse, 92, 95), Some((65, 93)));
+    assert!(read(&sparse, 37, 95, 66).is_none());
+
+    // A singleton code-length tree repeats the implicit width eight
+    // using 16 several times. Its extra bits are the only bits consumed.
+    let flat = [27, 3, 0, 0, 96, 0, 14, 0, 0, 181, 0, 33, 128, 127, 128, 128, 127];
+    let (all, last) = read(&flat, 37, 135, 256).unwrap();
+    assert_eq!(last, 79);
+    assert_eq!(all.symbol(&flat, 103, 135), Some((255, 111)));
+    assert_eq!(all.symbol(&flat, 111, 135), Some((0, 119)));
+    assert_eq!(all.symbol(&flat, 119, 135), Some((128, 127)));
+    assert!(read(&flat, 37, 135, 255).is_none());
+    for end in 37..79 { assert!(read(&flat, 37, end, 256).is_none()); }
+
+    // All 15 depths, starting in the middle of a byte.
+    let deep = [27, 3, 0, 0, 128, 170, 34, 170, 170, 66, 98, 81, 243,
+                200, 234, 217, 251, 15, 16, 2, 248, 255, 251, 247, 255, 7];
+    let (tree, pos) = read(&deep, 37, 203, 256).unwrap();
+    assert_eq!(pos, 139);
+    assert_eq!(tree.symbol(&deep, 163, 178), Some((15, 178)));
+    assert_eq!(tree.symbol(&deep, 163, 177), None);
+    assert_eq!(tree.symbol(&deep, 178, 179), Some((0, 179)));
+    assert_eq!(tree.symbol(&deep, 179, 188), Some((8, 188)));
+    assert_eq!(tree.symbol(&deep, 188, 203), Some((15, 203)));
+
+    // Overfull, incomplete and empty code-length trees.
+    assert!(read(&[220, 14], 0, 13, 256).is_none());
+    assert!(read(&[108, 0, 0, 0, 0], 0, 40, 256).is_none());
+    assert!(read(&[0; 5], 0, 38, 256).is_none());
+    // Overfull and incomplete symbol trees and both repeat overruns.
+    assert!(read(&[220, 5], 0, 13, 256).is_none());
+    assert!(read(&[112, 0, 0, 0, 0], 0, 40, 3).is_none());
+    assert!(read(&[112, 0, 112, 10], 0, 28, 4).is_none());
+    assert!(read(&[0, 192, 1, 0, 0, 7], 0, 43, 9).is_none());
+    println!("ok Brotli prefix codes, canonical ranks, repeats, truncation and invalid trees");
+}

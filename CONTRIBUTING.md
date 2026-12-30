@@ -14,6 +14,7 @@ into it. To use your own build of the compiler instead, set
 | `python3 tests/brotli_dictionary_interop.py` | Optional comparison of all 121 static dictionary transforms with the `brotli` CLI |
 | `python3 tests/brotli_distance_interop.py` | Optional history-copy decoding of streams from the `brotli` 1.2.1 CLI |
 | `python3 tests/brotli_runs_interop.py` | Optional reference decoding at the copy-length boundaries with the `brotli` 1.2.1 CLI |
+| `python3 tests/brotli_prefix_interop.py` | Compare literal, command and distance symbols from 13 streams against the `brotli` CLI and their expected bit positions |
 | `python3 tests/brotli_interop.py` | Optional comparison of stored streams with the `brotli` 1.2.1 CLI on PATH and the usual runner |
 | `./run prove` | The proofs of the whole library |
 | `./run check` | Tests, examples and proofs |

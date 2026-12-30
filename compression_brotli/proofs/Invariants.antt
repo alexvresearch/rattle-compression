@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.compression_brotli.crate.given {𝓁} as goal
 use Rattle.compression_brotli.specs as specs
+use Rattle.compression_brotli.specs.PrefixCodes as pc
 from Rattle.compression_brotli.specs.Distance use copied
 from Rattle.compression_brotli.specs.Dictionary use emit
 from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
@@ -36,4 +37,31 @@ dictionary-ferment = record {
   loop-byte = λ now. (emit now.mode now.word.now now.args.out.old
     ≡ emit now.state now.byte-iterator now.out.old)
     × (length now.out.old + length now.byte-iterator ≡ length now.args.out.old + length now.word.now);
+}
+
+abbrev pub prefix-level : goal.prefix-level-given {0}
+prefix-level = record {
+  loop-width = λ now. pc.level now.depth now.width-iterator now.state
+    ≡ pc.level now.depth now.widths.now (0, now.rank, 704);
+}
+
+abbrev pub prefix-seek : goal.prefix-seek-given {0}
+prefix-seek = record {
+  loop-left-measure = λ now. now.left;
+  loop-left = λ now. pc.seek now.input.now now.end now.widths.now now.left now.state
+    ≡ pc.seek now.input.now now.end now.widths.now 15 (now.start, 0, 704);
+}
+
+abbrev pub prefix-meta_code : goal.prefix-meta_code-given {0}
+prefix-meta_code = record {
+  loop-left-measure = λ now. now.left;
+  loop-left = λ now. pc.meta_from now.input.now now.end now.skip now.left now.state
+    ≡ pc.meta_code now.input.now now.start now.end now.skip;
+}
+
+abbrev pub prefix-long_code : goal.prefix-long_code-given {0}
+prefix-long_code = record {
+  loop-left-measure = λ now. now.left;
+  loop-left = λ now. pc.build_from now.input.now now.end now.alphabet now.meta.now now.left now.state
+    ≡ pc.long_code now.input.now now.start now.end now.alphabet now.meta.now;
 }

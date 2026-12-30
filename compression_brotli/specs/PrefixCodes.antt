@@ -1,0 +1,187 @@
+-- RFC 7932 §§3.2–3.5. All positions point to the next unread bit.
+mod PrefixCodes where
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌
+from Rattle.compression_brotli.types use prefix-Code, prefix-Build, prefix-Meta
+from native.Bool use eqb, leb, ltb
+from native.List use length, get_elem?, get_or, replicate, set
+from std.Bool use cond, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+
+abbrev bind : {A B : Type 0} → Option A → (A → Option B) → Option B
+bind none _ = none
+bind (some a) f = f a
+
+abbrev Pair : Type 0
+Pair = ℕ × ℕ
+
+abbrev Triple : Type 0
+Triple = ℕ × ℕ × ℕ
+
+abbrev Tree : Type 0
+Tree = prefix-Code × ℕ
+
+abbrev pub field : List ℕ → ℕ → ℕ → ℕ → Option Pair
+field input pos end width =
+  let i = pos / 8 in
+  let word = get_or input i 0 + 256 * get_or input (i + 1) 0 + 65536 * get_or input (i + 2) 0 in
+  cond (ltb 0 end && leb (length input) ((end - 1) / 8)) none
+    (cond (ltb 10 width || ltb end pos || ltb (end - pos) width) none
+      (some (word / 2 ^ (pos % 8) % 2 ^ width, pos + width)))
+
+-- A rank at depth d is relative to the first code of width d. Visit
+-- symbols in numerical order, skipping widths at other depths.
+abbrev pub visit : Triple → ℕ → ℕ → Triple
+visit (i, rank, hit) depth width =
+  cond (leb 704 i || ltb hit 704) (i, rank, hit)
+    (cond (eqb width depth)
+      (cond (eqb rank 0) (i, 0, i) (i + 1, rank - 1, hit))
+      (i + 1, rank, hit))
+
+unfoldable pub level : ℕ → List ℕ → Triple → Triple
+level depth [] state = state
+level depth (width ∷ rest) state = level depth rest (visit state depth width)
+
+abbrev pub digit : List ℕ → ℕ → List ℕ → ℕ → Triple → Option Triple
+digit input end widths left (pos, rank, hit) =
+  cond (ltb hit 704) (some (pos, rank, hit))
+    (bind (field input pos end 1) (λ bit.
+      let found = level (16 - left) widths (0, rank * 2 + bit.0, 704) in
+      cond (ltb 15 left || leb 32768 rank || ltb 1 bit.0) none (some (bit.1, found.1, found.2))))
+
+unfoldable pub seek : List ℕ → ℕ → List ℕ → ℕ → Triple → Option Pair
+seek input end widths zero state =
+  cond (eqb state.2 704) none (some (state.2, state.0))
+seek input end widths (suc left) state =
+  bind (digit input end widths (suc left) state) (seek input end widths left)
+
+abbrev pub symbol : prefix-Code → List ℕ → ℕ → ℕ → Option Pair
+symbol code input start end =
+  cond (ltb code.lone 704)
+    (bind (field input start end 0) (λ _. some (code.lone, start)))
+    (seek input end code.widths 15 (start, 0, 704))
+
+abbrev pub symbol_bits : ℕ → ℕ
+symbol_bits n =
+  cond (leb n 2) 1 (cond (leb n 4) 2 (cond (leb n 8) 3
+    (cond (leb n 16) 4 (cond (leb n 32) 5 (cond (leb n 64) 6
+      (cond (leb n 128) 7 (cond (leb n 256) 8 (cond (leb n 512) 9 10))))))))
+
+abbrev pub assign : List ℕ → ℕ → ℕ → Option (List ℕ)
+assign widths i width =
+  cond (leb (length widths) i) none
+    (bind (get_elem? widths i) (λ old. cond (eqb old 0) (some (set widths i width)) none))
+
+abbrev leaves : List ℕ → ℕ → Option Tree
+leaves widths next = some (record { widths = widths; lone = 704; }, next)
+
+abbrev simple_leaves : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Option Tree
+simple_leaves alphabet extra a b c d flag next =
+  let first = cond (eqb extra 3 && eqb flag 0) 2 1 in
+  let second = cond (eqb extra 1) 1 2 in
+  let last = cond (eqb flag 0) 2 3 in
+  bind (assign (replicate alphabet 0) a first) (λ one.
+    bind (assign one b second) (λ two.
+      cond (eqb extra 1) (leaves two next)
+        (bind (assign two c last) (λ three.
+          cond (eqb extra 2) (leaves three next)
+            (bind (assign three d last) (λ four. leaves four next))))))
+
+abbrev pub short_code : List ℕ → ℕ → ℕ → ℕ → Option Tree
+short_code input start end alphabet =
+  let width = symbol_bits alphabet in
+  bind (field input start end 2) (λ extra.
+    bind (field input extra.1 end width) (λ a.
+      cond (leb alphabet a.0) none
+        (cond (eqb extra.0 0) (some (record { widths = []; lone = a.0; }, a.1))
+          (bind (field input a.1 end width) (λ b.
+            bind (field input b.1 end (cond (ltb 1 extra.0) width 0)) (λ c.
+              bind (field input c.1 end (cond (eqb extra.0 3) width 0)) (λ d.
+                bind (field input d.1 end (cond (eqb extra.0 3) 1 0)) (λ flag.
+                  simple_leaves alphabet extra.0 a.0 b.0 c.0 d.0 flag.0 flag.1))))))))
+
+abbrev pub fixed_width : List ℕ → ℕ → ℕ → Option Pair
+fixed_width input pos end =
+  bind (field input pos end 2) (λ pair.
+    cond (eqb pair.0 0) (some (0, pair.1))
+      (cond (eqb pair.0 1) (some (4, pair.1))
+        (cond (eqb pair.0 2) (some (3, pair.1))
+          (bind (field input pair.1 end 1) (λ third.
+            cond (eqb third.0 0) (some (2, third.1))
+              (bind (field input third.1 end 1) (λ last.
+                some (cond (eqb last.0 0) 1 5, last.1))))))))
+
+abbrev pub order : ℕ → ℕ
+order i =
+  cond (ltb i 4) (i + 1) (cond (eqb i 4) 0 (cond (eqb i 5) 5
+    (cond (eqb i 6) 17 (cond (eqb i 7) 6 (cond (eqb i 8) 16 (i - 2))))))
+
+abbrev pub cost : ℕ → ℕ → ℕ
+cost width count = cond (eqb width 0) 0
+  (cond (ltb 15 width || ltb 704 count) 32769 (32768 * count / 2 ^ width))
+
+abbrev pub meta_step : List ℕ → ℕ → ℕ → ℕ → prefix-Meta → Option prefix-Meta
+meta_step input end skip left state =
+  cond (leb 32768 state.used || ltb 18 left || ltb (18 - left) skip) (some state)
+    (bind (fixed_width input state.pos end) (λ pair.
+      let used = state.used + cost pair.0 1 in
+      let id = order (18 - left) in
+      let lone = cond (eqb pair.0 0) state.code.lone (cond (eqb state.used 0) id 704) in
+      cond (ltb 32768 used) none
+        (bind (assign state.code.widths id pair.0) (λ widths.
+          some (record { code = record { widths = widths; lone = lone; }; pos = pair.1; used = used; })))))
+
+unfoldable pub meta_from : List ℕ → ℕ → ℕ → ℕ → prefix-Meta → Option Tree
+meta_from input end skip zero state =
+  cond (eqb state.used 32768 || ltb state.code.lone 704) (some (state.code, state.pos)) none
+meta_from input end skip (suc left) state =
+  bind (meta_step input end skip (suc left) state) (meta_from input end skip left)
+
+abbrev pub meta_code : List ℕ → ℕ → ℕ → ℕ → Option Tree
+meta_code input start end skip =
+  meta_from input end skip 18
+    (record { code = record { widths = replicate 18 0; lone = 704; }; pos = start; used = 0; })
+
+-- Repeated repeat symbols extend the prior count. Only the difference
+-- contributes new widths to the code and to its Kraft sum.
+abbrev pub copies : ℕ → ℕ → ℕ → Option Pair
+copies token old extra =
+  let base = cond (leb 2 old) (old - 2) 0 in
+  let total = cond (eqb token 16) (base * 4) (base * 8) + 3 + extra in
+  cond (ltb token 16) (some (1, 0))
+    (cond (ltb 704 old || ltb 7 extra || leb total old) none (some (total - old, total)))
+
+abbrev pub build_step : List ℕ → ℕ → ℕ → prefix-Code → prefix-Build → Option prefix-Build
+build_step input end alphabet meta state =
+  cond (leb 32768 state.used) (some state)
+    (bind (symbol meta input state.pos end) (λ token.
+      let bits = cond (eqb token.0 16) 2 (cond (eqb token.0 17) 3 0) in
+      bind (field input token.1 end bits) (λ extra.
+        let old = cond (eqb token.0 state.token) state.repeated 0 in
+        bind (copies token.0 old extra.0) (λ repeat.
+          let width = cond (eqb token.0 16) state.previous (cond (eqb token.0 17) 0 token.0) in
+          let used = state.used + cost width repeat.0 in
+          let previous = cond (eqb width 0) state.previous width in
+          cond (ltb 704 alphabet || ltb alphabet repeat.0 || ltb (alphabet - repeat.0) (length state.widths) || ltb 32768 used)
+            none (some (record { widths = state.widths ++ replicate repeat.0 width;
+              pos = extra.1; used = used; previous = previous; token = token.0; repeated = repeat.1; }))))))
+
+unfoldable pub build_from : List ℕ → ℕ → ℕ → prefix-Code → ℕ → prefix-Build → Option Tree
+build_from input end alphabet meta zero state =
+  cond (eqb state.used 32768) (leaves state.widths state.pos) none
+build_from input end alphabet meta (suc left) state =
+  bind (build_step input end alphabet meta state) (build_from input end alphabet meta left)
+
+abbrev pub long_code : List ℕ → ℕ → ℕ → ℕ → prefix-Code → Option Tree
+long_code input start end alphabet meta =
+  build_from input end alphabet meta alphabet
+    (record { widths = []; pos = start; used = 0; previous = 8; token = 0; repeated = 0; })
+
+abbrev pub read : List ℕ → ℕ → ℕ → ℕ → Option Tree
+read input start end alphabet =
+  cond (ltb alphabet 2 || ltb 704 alphabet) none
+    (bind (field input start end 2) (λ skip.
+      cond (eqb skip.0 1) (short_code input skip.1 end alphabet)
+        (bind (meta_code input skip.1 end skip.0) (λ meta.
+          long_code input meta.1 end alphabet meta.0))))

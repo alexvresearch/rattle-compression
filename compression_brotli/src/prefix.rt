@@ -1,0 +1,302 @@
+//! One prefix code from a Brotli bitstream, RFC 7932 §§3.2–3.5.
+//! Positions are absolute bit offsets, with bit zero the low bit of byte zero.
+//! The reader accepts alphabets of 2 through 704 symbols.
+
+ghost { use Rattle.compression_brotli.specs.PrefixCodes as pc };
+ghost { from Prim.Native.Nat use ◌<◌, ◌≤◌, ◌^◌, ◌+◌ };
+ghost { from native.List use length, get_or, replicate };
+ghost { from std.List use ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// Widths in symbol order. A lone symbol needs no bits. The value 704
+/// marks the absence of a lone symbol in a multi-symbol code.
+#[derive(Drop)]
+pub struct Code {
+    widths: Vec<usize>,
+    lone: usize,
+}
+
+fn octet(input: &[u8], i: usize) -> usize
+    ensures { result ≡ get_or input.now i 0 }
+    ensures small { result < 256 }
+{
+    if i < input.len() { input[i] as usize } else { 0 }
+}
+
+fn scale(n: usize) -> usize
+    requires fits { n < 64 }
+    ensures { (result ≡ 2 ^ n) × (0 < result) }
+{
+    1 << n
+}
+
+// A fixed-width integer uses low bits first. Only the requested field
+// must fit, so zero extension of the lookahead cannot mask truncation.
+fn field(input: &[u8], pos: usize, end: usize, width: usize) -> Option<(usize, usize)>
+    ensures { result ≡ pc.field input.now pos end width }
+{
+    if end > 0 && (end - 1) / 8 >= input.len() { return None; }
+    if width > 10 || pos > end || width > end - pos { return None; }
+    let i = pos / 8;
+    let word = octet(input, i) + 256 * octet(input, i + 1) + 65536 * octet(input, i + 2);
+    Some(((word >> (pos % 8)) % scale(width), pos + width))
+}
+
+// Remove the leaves at this depth from the remaining canonical rank.
+// A match records its symbol index. Shorter codes come before longer ones.
+fn visit(state: (usize, usize, usize), depth: usize, width: usize) -> (usize, usize, usize)
+    ensures { result ≡ pc.visit state depth width }
+{
+    let (i, rank, hit) = state;
+    if i >= 704 || hit < 704 { return state; }
+    if width != depth { return (i + 1, rank, hit); }
+    if rank == 0 { return (i, 0, i); }
+    (i + 1, rank - 1, hit)
+}
+
+fn level(widths: &[usize], depth: usize, rank: usize) -> (usize, usize, usize)
+    ensures { result ≡ pc.level depth widths.now (0, rank, 704) }
+{
+    let mut state = (0usize, rank, 704usize);
+    for width in widths {
+        state = visit(state, depth, *width);
+    }
+    state
+}
+
+// Canonical codes arrive high bit first. Double only the rank remaining
+// after the leaves of the previous depth have been removed.
+fn digit(input: &[u8], end: usize, widths: &[usize], left: usize,
+         state: (usize, usize, usize)) -> Option<(usize, usize, usize)>
+    ensures { result ≡ pc.digit input.now end widths.now left state }
+{
+    let (pos, rank, hit) = state;
+    if hit < 704 { return Some(state); }
+    let (bit, next) = field(input, pos, end, 1)?;
+    if left > 15 || rank >= 32768 || bit > 1 { return None; }
+    let (_, rest, found) = level(widths, 16 - left, rank * 2 + bit);
+    Some((next, rest, found))
+}
+
+fn seek(input: &[u8], start: usize, end: usize, widths: &[usize]) -> Option<(usize, usize)>
+    ensures { result ≡ pc.seek input.now end widths.now 15 (start, 0, 704) }
+{
+    let mut left = 15usize;
+    let mut state = (start, 0usize, 704usize);
+    while left > 0 {
+        state = digit(input, end, widths, left, state)?;
+        left -= 1;
+    }
+    if state.2 == 704 { None } else { Some((state.2, state.0)) }
+}
+
+impl Code {
+    /// Decode one symbol before the exclusive end. The pair gives its
+    /// value and the first unread bit, unchanged for a singleton.
+    pub fn symbol(&self, input: &[u8], start: usize, end: usize) -> Option<(usize, usize)>
+        ensures { result ≡ pc.symbol self.now input.now start end }
+    {
+        if self.lone < 704 {
+            field(input, start, end, 0)?;
+            return Some((self.lone, start));
+        }
+        seek(input, start, end, &self.widths)
+    }
+}
+
+fn symbol_bits(alphabet: usize) -> usize
+    ensures { result ≡ pc.symbol_bits alphabet }
+{
+    if alphabet <= 2 { return 1; }
+    if alphabet <= 4 { return 2; }
+    if alphabet <= 8 { return 3; }
+    if alphabet <= 16 { return 4; }
+    if alphabet <= 32 { return 5; }
+    if alphabet <= 64 { return 6; }
+    if alphabet <= 128 { return 7; }
+    if alphabet <= 256 { return 8; }
+    if alphabet <= 512 { return 9; }
+    10
+}
+
+fn assign(widths: Vec<usize>, i: usize, width: usize) -> Option<Vec<usize>>
+    ensures { result ≡ pc.assign widths i width }
+{
+    let mut table = widths;
+    if i >= table.len() { return None; }
+    if table[i] != 0 { return None; }
+    table[i] = width;
+    Some(table)
+}
+
+fn short_code(input: &[u8], start: usize, end: usize, alphabet: usize) -> Option<(Code, usize)>
+    requires { alphabet ≤ 704 }
+    ensures { result ≡ pc.short_code input.now start end alphabet }
+{
+    let width = symbol_bits(alphabet);
+    let (extra, p) = field(input, start, end, 2)?;
+    let (a, q) = field(input, p, end, width)?;
+    if a >= alphabet { return None; }
+    if extra == 0 { return Some((Code { widths: Vec::new(), lone: a }, q)); }
+    let (b, r) = field(input, q, end, width)?;
+    let (c, s) = field(input, r, end, if extra > 1 { width } else { 0 })?;
+    let (d, t) = field(input, s, end, if extra == 3 { width } else { 0 })?;
+    let (flag, next) = field(input, t, end, if extra == 3 { 1 } else { 0 })?;
+    let first = if extra == 3 && flag == 0 { 2 } else { 1 };
+    let second = if extra == 1 { 1 } else { 2 };
+    let last = if flag == 0 { 2 } else { 3 };
+    let one = assign(vec![0usize; alphabet], a, first)?;
+    let two = assign(one, b, second)?;
+    if extra == 1 { return Some((Code { widths: two, lone: 704 }, next)); }
+    let three = assign(two, c, last)?;
+    if extra == 2 { return Some((Code { widths: three, lone: 704 }, next)); }
+    let four = assign(three, d, last)?;
+    Some((Code { widths: four, lone: 704 }, next))
+}
+
+// RFC 7932 §3.5 fixed code, decoded only as far as the leaf.
+fn fixed_width(input: &[u8], pos: usize, end: usize) -> Option<(usize, usize)>
+    ensures { result ≡ pc.fixed_width input.now pos end }
+{
+    let (pair, p) = field(input, pos, end, 2)?;
+    if pair == 0 { return Some((0, p)); }
+    if pair == 1 { return Some((4, p)); }
+    if pair == 2 { return Some((3, p)); }
+    let (third, q) = field(input, p, end, 1)?;
+    if third == 0 { return Some((2, q)); }
+    let (last, r) = field(input, q, end, 1)?;
+    Some((if last == 0 { 1 } else { 5 }, r))
+}
+
+fn order(i: usize) -> usize
+    ensures { result ≡ pc.order i }
+{
+    if i < 4 { return i + 1; }
+    if i == 4 { return 0; }
+    if i == 5 { return 5; }
+    if i == 6 { return 17; }
+    if i == 7 { return 6; }
+    if i == 8 { return 16; }
+    i - 2
+}
+
+// Kraft sum in units of 1/32768 for both alphabets. An impossible
+// length or count costs more than an entire code.
+fn cost(width: usize, count: usize) -> usize
+    ensures { result ≡ pc.cost width count }
+    ensures bounded { result ≤ 23068672 }
+{
+    if width == 0 { return 0; }
+    if width > 15 || count > 704 { return 32769; }
+    (32768 * count) / scale(width)
+}
+
+#[derive(Drop)]
+struct Meta {
+    code: Code,
+    pos: usize,
+    used: usize,
+}
+
+fn meta_step(input: &[u8], end: usize, skip: usize, left: usize, state: Meta) -> Option<Meta>
+    ensures { result ≡ pc.meta_step input.now end skip left state }
+{
+    if state.used >= 32768 || left > 18 || 18 - left < skip { return Some(state); }
+    let (width, next) = fixed_width(input, state.pos, end)?;
+    let used = state.used + cost(width, 1);
+    if used > 32768 { return None; }
+    let id = order(18 - left);
+    let lone = if width == 0 { state.code.lone } else if state.used == 0 { id } else { 704 };
+    let widths = assign(state.code.widths, id, width)?;
+    Some(Meta { code: Code { widths, lone }, pos: next, used })
+}
+
+fn meta_code(input: &[u8], start: usize, end: usize, skip: usize) -> Option<(Code, usize)>
+    ensures { result ≡ pc.meta_code input.now start end skip }
+{
+    let mut left = 18usize;
+    let mut state = Meta { code: Code { widths: vec![0usize; 18], lone: 704 }, pos: start, used: 0 };
+    while left > 0 {
+        state = meta_step(input, end, skip, left, state)?;
+        left -= 1;
+    }
+    if state.used == 32768 || state.code.lone < 704 { Some((state.code, state.pos)) } else { None }
+}
+
+#[derive(Drop)]
+struct Build {
+    widths: Vec<usize>,
+    pos: usize,
+    used: usize,
+    previous: usize,
+    token: usize,
+    repeated: usize,
+}
+
+// Each continuation replaces the previous repeat count. Return the
+// additional copies and the new cumulative count for this token.
+fn copies(token: usize, old: usize, extra: usize) -> Option<(usize, usize)>
+    ensures { result ≡ pc.copies token old extra }
+{
+    if token < 16 { return Some((1, 0)); }
+    if old > 704 || extra > 7 { return None; }
+    let base = if old >= 2 { old - 2 } else { 0 };
+    let span = if token == 16 { base * 4 } else { base * 8 };
+    let total = span + 3 + extra;
+    if total <= old { return None; }
+    Some((total - old, total))
+}
+
+fn append_width(widths: &mut Vec<usize>, count: usize, width: usize)
+    requires { length widths.old + count ≤ 704 }
+    ensures { widths.new ≡ widths.old ++ replicate count width }
+{
+    let len = widths.len() + count;
+    widths.resize(len, width);
+}
+
+fn build_step(input: &[u8], end: usize, alphabet: usize, meta: &Code, state: Build) -> Option<Build>
+    ensures { result ≡ pc.build_step input.now end alphabet meta.now state }
+{
+    if state.used >= 32768 { return Some(state); }
+    let (token, p) = meta.symbol(input, state.pos, end)?;
+    let bits = if token == 16 { 2 } else if token == 17 { 3 } else { 0 };
+    let (extra, next) = field(input, p, end, bits)?;
+    let old = if token == state.token { state.repeated } else { 0 };
+    let (count, repeated) = copies(token, old, extra)?;
+    if alphabet > 704 || count > alphabet || state.widths.len() > alphabet - count { return None; }
+    let width = if token == 16 { state.previous } else if token == 17 { 0 } else { token };
+    let previous = if width == 0 { state.previous } else { width };
+    let used = state.used + cost(width, count);
+    if used > 32768 { return None; }
+    let mut widths = state.widths;
+    append_width(&mut widths, count, width);
+    Some(Build { widths, pos: next, used, previous, token, repeated })
+}
+
+fn long_code(input: &[u8], start: usize, end: usize, alphabet: usize, meta: &Code) -> Option<(Code, usize)>
+    ensures { result ≡ pc.long_code input.now start end alphabet meta.now }
+{
+    // Each token adds at least one width even when the length alphabet
+    // is a singleton and consumes no bits.
+    let mut left = alphabet;
+    let mut state = Build { widths: Vec::new(), pos: start, used: 0, previous: 8, token: 0, repeated: 0 };
+    while left > 0 {
+        state = build_step(input, end, alphabet, meta, state)?;
+        left -= 1;
+    }
+    if state.used == 32768 { Some((Code { widths: state.widths, lone: 704 }, state.pos)) } else { None }
+}
+
+/// Read one simple or complex prefix code and return the first unread
+/// bit. The exclusive end must lie inside the supplied byte slice or at
+/// its end. Reject invalid lengths, incomplete trees and duplicate leaves.
+pub fn read(input: &[u8], start: usize, end: usize, alphabet: usize) -> Option<(Code, usize)>
+    ensures { result ≡ pc.read input.now start end alphabet }
+{
+    if alphabet < 2 || alphabet > 704 { return None; }
+    let (skip, p) = field(input, start, end, 2)?;
+    if skip == 1 { return short_code(input, p, end, alphabet); }
+    let (meta, next) = meta_code(input, p, end, skip)?;
+    long_code(input, next, end, alphabet, &meta)
+}

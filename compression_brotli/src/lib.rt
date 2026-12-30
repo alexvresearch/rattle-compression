@@ -9,6 +9,7 @@ pub mod distance;
 pub mod simple;
 pub mod runs;
 pub mod dictionary;
+pub mod prefix;
 
 ghost { from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌ };
 ghost { from native.List use length };

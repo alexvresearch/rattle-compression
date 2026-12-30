@@ -2,6 +2,8 @@
 
 ## Unreleased on main
 
+- [Read simple and complex Brotli prefix codes](API.md#reading-a-brotli-prefix-code)
+  and decode individual symbols with a bit limit.
 - [Read one Brotli static dictionary reference](API.md#reading-a-static-dictionary-reference)
   with a caller-supplied dictionary and all 121 word transforms.
 - [Read simple compressed blocks](API.md#reading-a-small-compressed-block) and

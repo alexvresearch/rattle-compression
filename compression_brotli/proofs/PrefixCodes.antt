@@ -1,0 +1,111 @@
+from RattleGenerated.Prelude use ThisTarget, Some
+mod PrefixCodes {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_brotli.crate.needs {𝓁} as needs
+from Rattle.compression_brotli.specs.PrefixCodes use level, seek, meta_from, build_from
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from Prim.Native.Nat use zero, suc, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌*◌, ◌^◌, ◌<◌, ◌≤◌
+from native.Bits use two-pow-lt-two-pow, two-pow-pos
+from native.List use get_elem?, get_or, get_or-eq_default, length, replicate, take
+from native.Nat use mod-eq_of_lt
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, subst, ◌≡◌, ◌∙◌
+
+-- A zero-filled lookahead beyond the input is used only after checking
+-- that the requested bits are present.
+present : (input : List ℕ) (i : ℕ) {x : ℕ} → get_elem? input i ≡ Some x → get_or input i 0 ≡ x
+present [] _ found = absurd (grind only found)
+present (_ ∷ _) zero found = grind only found
+present (_ ∷ rest) (suc i) found = present rest i found
+
+pub prefix-octet-returns : needs.prefix-octet-returns-goal
+prefix-octet-returns known = elim known.if-i-len.branch [
+    inl way ↦ way.value-is ∙ sym (present known.args.input.now known.args.i way.element-input.is)
+  | inr way ↦ way.value-is ∙ sym (get_or-eq_default known.args.input.now 0 (omega (way.if-i-len.is, known.len.ensures.value)))
+  ]
+
+pub prefix-scale-returns : needs.prefix-scale-returns-goal
+prefix-scale-returns known =
+  let n = known.args.n in
+  let one : 1 * 2 ^ n ≡ 2 ^ n = omega in
+  let below : 1 * 2 ^ n < 2 ^ 64 = rw one (two-pow-lt-two-pow n 64 known.requires.fits) in
+  let exact = mod-eq_of_lt below ∙ one in
+  rw known.wide_words.address_space
+    (exact, subst (λ value. 0 < value) (sym exact) (two-pow-pos n))
+
+-- Growing the dense table keeps each existing symbol in place.
+keep : (a : List ℕ) (n : ℕ) → length a ≤ n → take n a ≡ a
+keep [] zero _ = refl
+keep [] (suc _) _ = refl
+keep (_ ∷ _) zero room = absurd (omega room)
+keep (x ∷ a) (suc n) room = ap (λ it. x ∷ it) (keep a n (omega room))
+
+pub prefix-append_width-returns : needs.prefix-append_width-returns-goal
+prefix-append_width-returns known =
+  let old = known.args.widths.old in let len-is = known.len-2.is in let long = known.len.ensures.value in
+  let whole = keep old known.len-2.result (omega (len-is, long)) in
+  let count : known.len-2.result - length old ≡ known.args.count = omega (len-is, long) in
+  let made : known.args.widths.new ≡ take known.len-2.result old ++ replicate (known.len-2.result - length old) known.args.width = grind with_exact_clones in
+  made ∙ (λ i. whole i ++ replicate (count i) known.args.width)
+
+pub prefix-level-loop-width-preserved : needs.prefix-level-loop-width-preserved-goal
+unfolding level
+prefix-level-loop-width-preserved known =
+  grind auto
+
+pub prefix-level-returns : needs.prefix-level-returns-goal
+unfolding level
+prefix-level-returns known =
+  grind auto
+
+pub prefix-seek-returns-in_err-state : needs.prefix-seek-returns-in_err-state-goal
+unfolding seek
+prefix-seek-returns-in_err-state known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub prefix-seek-loop-left-preserved : needs.prefix-seek-loop-left-preserved-goal
+unfolding seek
+prefix-seek-loop-left-preserved known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub prefix-seek-returns : needs.prefix-seek-returns-goal
+unfolding seek
+prefix-seek-returns known =
+  grind auto
+
+pub prefix-meta_code-returns-in_err-state : needs.prefix-meta_code-returns-in_err-state-goal
+unfolding meta_from
+prefix-meta_code-returns-in_err-state known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub prefix-meta_code-loop-left-preserved : needs.prefix-meta_code-loop-left-preserved-goal
+unfolding meta_from
+prefix-meta_code-loop-left-preserved known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub prefix-meta_code-returns : needs.prefix-meta_code-returns-goal
+unfolding meta_from
+prefix-meta_code-returns known =
+  grind auto
+
+pub prefix-long_code-returns-in_err-state : needs.prefix-long_code-returns-in_err-state-goal
+unfolding build_from
+prefix-long_code-returns-in_err-state known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub prefix-long_code-loop-left-preserved : needs.prefix-long_code-loop-left-preserved-goal
+unfolding build_from
+prefix-long_code-loop-left-preserved known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub prefix-long_code-returns : needs.prefix-long_code-returns-goal
+unfolding build_from
+prefix-long_code-returns known =
+  grind auto

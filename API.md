@@ -62,6 +62,24 @@ truncation, nonzero padding, trailing bytes and an exceeded limit. Even
 at quality zero, a general Brotli encoder can emit unsupported streams.
 There is no checksum to detect a changed literal.
 
+### Reading a Brotli prefix code
+
+Use `compression::brotli::prefix::read(input, start, end, alphabet)`
+when a container parser has located a simple or complex prefix code.
+`start` and `end` are absolute bit positions in the byte slice. The end
+is exclusive. The alphabet size can range from 2 to 704.
+
+The [literal example](tests/brotli_prefix.rt) reads a 256-symbol tree
+at bit 37. Its header ends at bit 65. After the command and distance
+trees, `lit.symbol(&stream, 89, 95)` returns `Some((67, 90))`, the byte
+for C and the position of the next symbol.
+
+Both calls return `None` on invalid bounds or insufficient bits.
+The reader rejects duplicate leaves, invalid repeats and incomplete or
+overfull trees. A single-symbol tree consumes zero bits per symbol.
+Use the declared number of output symbols to bound the loop.
+The caller still handles block framing, tree selection and output limits.
+
 ### Reading a small compressed block
 
 If an enclosing record supplies the exact byte count, use
