@@ -1,0 +1,228 @@
+//! A dictionary from samples: the parts that many of them share.
+//!
+//! The bytes work as a dictionary for zlib, DEFLATE, LZ4 and Zstandard.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+#![total]
+
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.List use length, take };
+ghost { from std.List use List };
+ghost { from std.Path use ◌≡◌ };
+
+/// Why there is no dictionary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum Unfit {
+    /// The sizes don't add up to the samples.
+    Sizes,
+    /// The samples are larger than `Budget::samples`.
+    Samples,
+    /// There are fewer than two samples.
+    Few,
+    /// `Budget::dictionary` is less than eight bytes.
+    Small,
+    /// No two samples have eight bytes in a row in common.
+    Unlike,
+}
+
+/// The most bytes to look at and to return.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub struct Budget {
+    pub samples: usize,
+    pub dictionary: usize,
+}
+
+const SLOTS: usize = 65536;
+
+/// How many bytes a part has at most.
+const PART: usize = 64;
+
+/// A number for the eight bytes from this place on.
+fn slot(input: &[u8], at: usize) -> usize
+    requires { at + 8 ≤ length input.now }
+    ensures value { result ≡ specs.slot_of input.now at }
+    ensures small { result < 65536 }
+{
+    let word = u64::from_le_bytes([
+        input[at], input[at + 1], input[at + 2], input[at + 3], input[at + 4], input[at + 5], input[at + 6], input[at + 7],
+    ]);
+    (word.wrapping_mul(0x9e37_79b1_85eb_ca87) >> 48) as usize
+}
+
+/// Whether these sizes add up to `whole`.
+fn adds_up(sizes: &[usize], whole: usize) -> bool
+    ensures { specs.Adds sizes.now whole result }
+{
+    let mut left = whole;
+    let mut i = 0usize;
+    while i < sizes.len() {
+        if sizes[i] > left { return false; }
+        left -= sizes[i];
+        i += 1;
+    }
+    left == 0
+}
+
+/// How many samples have the eight bytes of each slot, and where one of them
+/// first was in a second sample.
+#[derive(Drop)]
+struct Shared { counts: Vec<u32>, twice: Option<usize> }
+
+fn shared(samples: &[u8], sizes: &[usize]) -> Shared
+    requires { specs.total sizes.now ≡ length samples.now }
+    ensures slots { length result.counts ≡ 65536 }
+    ensures twice { specs.Twice samples.now sizes.now result.twice }
+{
+    let mut counts = vec![0u32; SLOTS];
+    let mut seen = vec![0usize; SLOTS];
+    let mut twice = None;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < sizes.len() {
+        let end = start + sizes[i];
+        let mut at = start;
+        while end - at >= 8 {
+            let slot = slot(samples, at);
+            if seen[slot] != i + 1 {
+                seen[slot] = i + 1;
+                let count = counts[slot].saturating_add(1);
+                counts[slot] = count;
+                if count == 2 && twice.is_none() { twice = Some(at); }
+            }
+            at += 1;
+        }
+        start = end;
+        i += 1;
+    }
+    Shared { counts, twice }
+}
+
+/// What a slot is worth. One sample alone has no use for it.
+fn worth(count: u32) -> u64
+    ensures { result ≡ specs.worth_of count }
+{
+    if count < 2 { 0 } else { count as u64 }
+}
+
+/// The first `wide` places or fewer between two that are worth most, by the
+/// different slots in them. `inside` is all zeros before and after.
+fn best(samples: &[u8], counts: &[u32], inside: &mut Vec<u8>, from: usize, to: usize, wide: usize) -> (usize, usize)
+    requires slots { (length counts.now ≡ 65536) × (length inside.old ≡ 65536) }
+    requires order { (from < to) × (to + 7 ≤ length samples.now) × (0 < wide) }
+    ensures slots { length inside.new ≡ 65536 }
+    ensures inside { (from ≤ result.0) × (result.0 < result.1) × (result.1 ≤ to) × (result.1 - result.0 ≤ wide) }
+{
+    let mut score = 0u64;
+    let mut most = 0u64;
+    let mut chosen = from;
+    let mut end = from + 1;
+    let mut at = from;
+    while at < to {
+        let comes = slot(samples, at);
+        if inside[comes] == 0 { score = score.wrapping_add(worth(counts[comes])); }
+        inside[comes] = inside[comes].wrapping_add(1);
+        if at - from >= wide {
+            let goes = slot(samples, at - wide);
+            inside[goes] = inside[goes].wrapping_sub(1);
+            if inside[goes] == 0 { score = score.wrapping_sub(worth(counts[goes])); }
+        }
+        if score > most {
+            most = score;
+            chosen = if at - from >= wide { at - wide + 1 } else { from };
+            end = at + 1;
+        }
+        at += 1;
+    }
+    let mut last = if to - from > wide { to - wide } else { from };
+    while last < to {
+        inside[slot(samples, last)] = 0;
+        last += 1;
+    }
+    (chosen, end)
+}
+
+/// Take a part of at most `long` bytes between two places, without the ends
+/// that only one sample has. Its slots are worth nothing after that.
+fn part(samples: &[u8], counts: &mut Vec<u32>, inside: &mut Vec<u8>, from: usize, to: usize, long: usize) -> Option<(usize, usize)>
+    requires slots { (length counts.old ≡ 65536) × (length inside.old ≡ 65536) }
+    requires order { (from < to) × (to + 7 ≤ length samples.now) × (8 ≤ long) }
+    ensures slots { (length counts.new ≡ 65536) × (length inside.new ≡ 65536) }
+    ensures part { (it : _) → result ≡ Some it → (8 ≤ it.1) × (it.1 ≤ long) × (it.0 + it.1 ≤ length samples.now) }
+{
+    let (start, stop) = best(samples, counts, inside, from, to, long - 7);
+    let mut first = start;
+    let mut end = stop;
+    while first < end && worth(counts[slot(samples, first)]) == 0 { first += 1; }
+    while end > first && worth(counts[slot(samples, end - 1)]) == 0 { end -= 1; }
+    if first >= end { return None; }
+    let mut at = first;
+    while at < end {
+        counts[slot(samples, at)] = 0;
+        at += 1;
+    }
+    Some((first, end - first + 7))
+}
+
+/// Parts of the samples, with those that are worth most first.
+fn choose(samples: &[u8], counts: Vec<u32>, twice: usize, budget: usize) -> Vec<(usize, usize)>
+    requires slots { length counts ≡ 65536 }
+    requires twice { twice + 8 ≤ length samples.now }
+    requires room { 8 ≤ budget }
+    ensures { (specs.Fits (length samples.now) result) × (0 < length result) × (specs.sizes_of result ≤ budget) }
+{
+    let mut counts = counts;
+    let mut inside = vec![0u8; SLOTS];
+    let mut parts: Vec<(usize, usize)> = Vec::new();
+    let mut room = budget;
+    let places = samples.len() - 7;
+    // Each round takes a part from every stretch of the samples, so that they
+    // don't all come from the same place.
+    let step = (places / (budget / PART + 1)).max(PART);
+    loop {
+        let before = room;
+        let mut from = 0usize;
+        while from < places && room >= 8 {
+            let to = if places - from > step { from + step } else { places };
+            if let Some((at, size)) = part(samples, &mut counts, &mut inside, from, to, room.min(PART)) {
+                parts.push((at, size));
+                room -= size;
+            }
+            from = to;
+        }
+        if room == before || room < 8 { break; }
+    }
+    if parts.is_empty() { parts.push((twice, 8)); }
+    parts
+}
+
+/// The parts, from the last to the first. Copies from the end are the
+/// cheapest.
+fn join(samples: &[u8], parts: &[(usize, usize)]) -> Vec<u8>
+    requires { specs.Fits (length samples.now) parts.now }
+    ensures { result ≡ specs.joined samples.now parts.now }
+{
+    let mut out = Vec::new();
+    let mut i = parts.len();
+    while i > 0 {
+        i -= 1;
+        let (from, size) = parts[i];
+        out.extend_from_slice(&samples[from..from + size]);
+    }
+    out
+}
+
+/// A dictionary from samples that lie one after another. It is the same for
+/// the same samples and budget.
+pub fn train(samples: &[u8], sizes: &[usize], budget: &Budget) -> Result<Vec<u8>, Unfit>
+    ensures { specs.Trained samples.now sizes.now budget.now result }
+{
+    if !adds_up(sizes, samples.len()) { return Err(Unfit::Sizes); }
+    if samples.len() > budget.samples { return Err(Unfit::Samples); }
+    if sizes.len() < 2 { return Err(Unfit::Few); }
+    if budget.dictionary < 8 { return Err(Unfit::Small); }
+    let found = shared(samples, sizes);
+    let Some(twice) = found.twice else { return Err(Unfit::Unlike); };
+    Ok(join(samples, &choose(samples, found.counts, twice, budget.dictionary)))
+}

@@ -1,0 +1,175 @@
+from RattleGenerated.Prelude use ThisTarget
+-- How many samples have the same eight bytes.
+mod Counting {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.compression_dictionary.specs use Counted, Inside, Unlike, eight, little, slot_of, start_of, total
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, replicate, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub get-set : (list : List ℕ) (i j it : ℕ) → i < length list → get_or (set list i it) j 0 ≡ cond (eqb i j) it (get_or list j 0)
+get-set [] i j it less = absurd (omega only less)
+get-set (_ ∷ _) zero zero it _ = refl
+get-set (_ ∷ rest) zero (suc j) it _ = grind only
+get-set (_ ∷ rest) (suc i) zero it _ = grind only
+get-set (_ ∷ rest) (suc i) (suc j) it less = get-set rest i j it (omega only less) ∙ ap (λ same. cond same it (get_or rest j 0)) (let same : eqb i j ≡ eqb (suc i) (suc j) = grind only in same)
+
+pub long-set : (list : List ℕ) (i it : ℕ) → length (set list i it) ≡ length list
+long-set [] _ _ = refl
+long-set (_ ∷ _) zero _ = refl
+long-set (_ ∷ rest) (suc i) it = ap suc (long-set rest i it)
+
+abbrev pub zeros : (count : ℕ) → List ℕ
+zeros count = replicate count 0
+
+pub got-zero : (count i : ℕ) → get_or (zeros count) i 0 ≡ 0
+unfolding replicate
+got-zero zero i = refl
+got-zero (suc _) zero = refl
+got-zero (suc count) (suc i) = got-zero count i
+
+pub start-less : (sizes : List ℕ) (i j : ℕ) → i ≤ j → start_of sizes i ≤ start_of sizes j
+start-less sizes zero j _ = omega
+start-less sizes (suc i) zero less = absurd (omega only less)
+start-less [] (suc i) (suc j) _ = omega
+start-less (size ∷ sizes) (suc i) (suc j) less = let it = start-less sizes i j (omega only less) in omega only it
+
+pub start-next : (sizes : List ℕ) (i : ℕ) {size : ℕ} → get_elem? sizes i ≡ some size → start_of sizes (suc i) ≡ start_of sizes i + size
+start-next [] i is = absurd (grind only is)
+start-next (first ∷ rest) zero {size} is = let one : first ≡ size = grind only is in omega only one
+start-next (first ∷ rest) (suc i) {size} is = let it = start-next rest i is in omega only it
+
+pub start-all : (sizes : List ℕ) (i : ℕ) → length sizes ≤ i → start_of sizes i ≡ total sizes
+start-all [] zero _ = refl
+start-all [] (suc _) _ = refl
+start-all (_ ∷ _) zero less = absurd (omega only less)
+start-all (size ∷ sizes) (suc i) less = ap (λ n. size + n) (start-all sizes i (omega only less))
+
+-- Samples lie in order.
+inside-order : (sizes : List ℕ) (i j from to : ℕ) → i < j → Inside sizes i from → Inside sizes j to → from < to
+inside-order sizes i j from to less (_, _, one) (_, two, _) = let it = start-less sizes (suc i) j (omega only less) in omega only (it, one, two)
+
+inside-late : (sizes : List ℕ) (i j from to : ℕ) → Inside sizes i from → Inside sizes j to → from ≤ to → i ≤ j
+inside-late sizes i j from to one two less = by (leb i j) refl
+  where
+    by : (it : Bool) → leb i j ≡ it → i ≤ j
+    by true is = grind only is
+    by false is = absurd (let far = inside-order sizes j i to from (let it : j < i = grind only is in it) two one in omega only (far, less))
+
+long : (n : ℕ) → length (zeros n) ≡ n
+unfolding replicate
+long zero = refl
+long (suc n) = ap suc (long n)
+
+pub counted-none : (samples sizes : List ℕ) → Counted samples sizes 0 (zeros 65536) (zeros 65536) none
+counted-none samples sizes = (long 65536, long 65536, (λ slot i is. absurd (let it = sym is ∙ got-zero 65536 slot in omega only it)), (λ i to _ less. absurd (omega only less)), (λ i j from to _ _ _ less _. absurd (omega only less)),
+    (λ slot. let it = got-zero 65536 slot in omega only it))
+
+-- The sample was seen with this slot before.
+pub counted-same : (samples sizes : List ℕ) (i at : ℕ) (counts seen : List ℕ) (twice : Option ℕ) → Counted samples sizes at counts seen twice → Inside sizes i at → get_or seen (slot_of samples at) 0 ≡ suc i
+  → Counted samples sizes (suc at) counts seen twice
+counted-same samples sizes i at counts seen twice (long, long-seen, last, once, two, none-yet) here is =
+  let (first, first-in, before, same) = last (slot_of samples at) i is in
+  ( long, long-seen
+  , (λ slot k known. let (to, to-in, less, slot-is) = last slot k known in (to, to-in, omega only less, slot-is))
+  , (λ k to to-in less. by-once k to to-in (eqb to at) refl less first first-in before same)
+  , (λ k j from to less from-in to-in near slots. by-two k j from to less from-in to-in slots (eqb to at) refl near first first-in before same)
+  , none-yet )
+  where
+    by-once : (k to : ℕ) → Inside sizes k to → (it : Bool) → eqb to at ≡ it → to < suc at → (first : ℕ) → Inside sizes i first → first < at → slot_of samples first ≡ slot_of samples at → 1 ≤ get_or counts (slot_of samples to) 0
+    by-once k to to-in true at-it _ first first-in before same = subst (λ slot. 1 ≤ get_or counts slot 0) (same ∙ ap (slot_of samples) (let it : at ≡ to = grind only at-it in it)) (once i first first-in before)
+    by-once k to to-in false at-it less _ _ _ _ = once k to to-in (let it : ¬ (to ≡ at) = grind only at-it in omega only (it, less))
+    by-two : (k j from to : ℕ) → k < j → Inside sizes k from → Inside sizes j to → slot_of samples from ≡ slot_of samples to → (it : Bool) → eqb to at ≡ it → to < suc at → (first : ℕ) → Inside sizes i first → first < at → slot_of samples first ≡ slot_of samples at → 2 ≤ get_or counts (slot_of samples to) 0
+    by-two k j from to less from-in to-in slots true at-it _ first first-in before same =
+      let to-is : to ≡ at = grind only at-it in
+      let k-near = inside-late sizes j i to at to-in here (omega only to-is) in
+      subst (λ slot. 2 ≤ get_or counts slot 0) (same ∙ ap (slot_of samples) (sym to-is)) (two k i from first (omega only (less, k-near)) from-in first-in before (slots ∙ ap (slot_of samples) to-is ∙ sym same))
+    by-two k j from to less from-in to-in slots false at-it near _ _ _ _ = two k j from to less from-in to-in (let it : ¬ (to ≡ at) = grind only at-it in omega only (it, near)) slots
+
+abbrev pub raised : (count : ℕ) → ℕ
+raised count = min (count + 1) 4294967295
+
+abbrev pub noted : (count at : ℕ) → Option ℕ → Option ℕ
+noted count at none = cond (eqb count 2) (some at) none
+noted count at (some before) = some before
+
+abbrev Known : List ℕ → List ℕ → Option ℕ → Type 0
+Known samples counts twice = elim twice as (λ _. Type 0) [ none ↦ ((slot : ℕ) → get_or counts slot 0 ≤ 1) | some at ↦ at + 8 ≤ length samples ]
+
+-- It was last seen with another sample, or never.
+pub counted-new : (samples sizes : List ℕ) (i at : ℕ) (counts seen : List ℕ) (twice : Option ℕ) → Counted samples sizes at counts seen twice → Inside sizes i at → slot_of samples at < 65536 → at + 8 ≤ length samples
+  → Counted samples sizes (suc at) (set counts (slot_of samples at) (raised (get_or counts (slot_of samples at) 0))) (set seen (slot_of samples at) (suc i)) (noted (raised (get_or counts (slot_of samples at) 0)) at twice)
+counted-new samples sizes i at counts seen twice (long, long-seen, last, once, two, none-yet) here small fits =
+  ( long-set counts here-slot more ∙ long, long-set seen here-slot (suc i) ∙ long-seen
+  , (λ slot k is. by-last slot k (eqb here-slot slot) refl (sym (get-set seen here-slot slot (suc i) (omega only (small, long-seen))) ∙ is))
+  , (λ k to to-in less. subst (λ n. 1 ≤ n) (sym (now (slot_of samples to))) (by-once k to to-in less (eqb here-slot (slot_of samples to)) refl))
+  , (λ k j from to less from-in to-in near slots. subst (λ n. 2 ≤ n) (sym (now (slot_of samples to))) (by-two k j from to less from-in to-in near slots (eqb here-slot (slot_of samples to)) refl))
+  , by-none twice none-yet )
+  where
+    here-slot : ℕ
+    here-slot = slot_of samples at
+    more : ℕ
+    more = raised (get_or counts here-slot 0)
+    now : (slot : ℕ) → get_or (set counts here-slot more) slot 0 ≡ cond (eqb here-slot slot) more (get_or counts slot 0)
+    now slot = get-set counts here-slot slot more (omega only (small, long))
+    by-last : (slot k : ℕ) (it : Bool) → eqb here-slot slot ≡ it → cond it (suc i) (get_or seen slot 0) ≡ suc k → (to : ℕ) × Inside sizes k to × (to < suc at) × (slot_of samples to ≡ slot)
+    by-last slot k true same is = (at, subst (λ k. Inside sizes k at) (let it : i ≡ k = omega only is in it) here, omega, (let it : here-slot ≡ slot = grind only same in it))
+    by-last slot k false _ is = let (to, to-in, less, slot-is) = last slot k is in (to, to-in, omega only less, slot-is)
+    by-once : (k to : ℕ) → Inside sizes k to → to < suc at → (it : Bool) → eqb here-slot (slot_of samples to) ≡ it → 1 ≤ cond it more (get_or counts (slot_of samples to) 0)
+    by-once k to to-in _ true _ = omega
+    by-once k to to-in less false apart = once k to to-in (by (eqb to at) refl)
+      where
+        by : (it : Bool) → eqb to at ≡ it → to < at
+        by true at-it = absurd (let one : to ≡ at = grind only at-it in let two = ap (slot_of samples) one in let other : ¬ (here-slot ≡ slot_of samples to) = grind only apart in other (sym two))
+        by false at-it = let it : ¬ (to ≡ at) = grind only at-it in omega only (it, less)
+    by-two : (k j from to : ℕ) → k < j → Inside sizes k from → Inside sizes j to → to < suc at → slot_of samples from ≡ slot_of samples to → (it : Bool) → eqb here-slot (slot_of samples to) ≡ it → 2 ≤ cond it more (get_or counts (slot_of samples to) 0)
+    by-two k j from to less from-in to-in near slots true same =
+      let before = inside-order sizes k j from to less from-in to-in in
+      let one = once k from from-in (omega only (before, near)) in
+      let here-is : slot_of samples from ≡ here-slot = slots ∙ (let it : slot_of samples to ≡ here-slot = grind only same in it) in
+      let had = subst (λ slot. 1 ≤ get_or counts slot 0) here-is one in omega only had
+    by-two k j from to less from-in to-in near slots false apart = two k j from to less from-in to-in (by (eqb to at) refl) slots
+      where
+        by : (it : Bool) → eqb to at ≡ it → to < at
+        by true at-it = absurd (let one : to ≡ at = grind only at-it in let two = ap (slot_of samples) one in let other : ¬ (here-slot ≡ slot_of samples to) = grind only apart in other (sym two))
+        by false at-it = let it : ¬ (to ≡ at) = grind only at-it in omega only (it, near)
+    by-none : (twice : Option ℕ) → Known samples counts twice → Known samples (set counts here-slot more) (noted more at twice)
+    by-none (some _) is = is
+    by-none none is = by (eqb more 2) refl
+      where
+        by : (it : Bool) → eqb more 2 ≡ it → Known samples (set counts here-slot more) (cond it (some at) none)
+        by true _ = fits
+        by false apart = λ slot. subst (λ n. n ≤ 1) (sym (now slot)) (each slot (eqb here-slot slot) refl)
+          where
+            each : (slot : ℕ) (it : Bool) → eqb here-slot slot ≡ it → cond it more (get_or counts slot 0) ≤ 1
+            each slot true _ = let had = is here-slot in let other : ¬ (more ≡ 2) = grind only apart in omega only (had, other)
+            each slot false _ = is slot
+
+-- The last seven places of a sample have no eight bytes left.
+pub counted-on : (samples sizes : List ℕ) (i at : ℕ) (counts seen : List ℕ) (twice : Option ℕ) → Counted samples sizes at counts seen twice → start_of sizes i ≤ at → at ≤ start_of sizes (suc i) → start_of sizes (suc i) - at < 8
+  → Counted samples sizes (start_of sizes (suc i)) counts seen twice
+counted-on samples sizes i at counts seen twice (long, long-seen, last, once, two, none-yet) from end few =
+  ( long, long-seen, (λ slot k is. let (to, to-in, less, slot-is) = last slot k is in (to, to-in, omega only (less, end), slot-is))
+  , (λ k to to-in less. once k to to-in (near k to to-in less)), (λ k j from to less from-in to-in close slots. two k j from to less from-in to-in (near j to to-in close) slots), none-yet )
+  where
+    near : (k to : ℕ) → Inside sizes k to → to < start_of sizes (suc i) → to < at
+    near k to (_, start, stop) less = by (ltb to at) refl
+      where
+        by : (it : Bool) → ltb to at ≡ it → to < at
+        by true is = grind only is
+        by false is = absurd (let after : at ≤ to = grind only is in order (leb k i) refl after)
+          where
+            order : (it : Bool) → leb k i ≡ it → at ≤ to → ⊥
+            order true is after = let it = start-less sizes (suc k) (suc i) (let it : k ≤ i = grind only is in omega only it) in omega only (it, stop, after, few)
+            order false is _ = let it = start-less sizes (suc i) k (let it : i < k = grind only is in omega only it) in omega only (it, start, less)
+
+pub unlike : (samples sizes : List ℕ) (counts seen : List ℕ) (at : ℕ) → Counted samples sizes at counts seen none → at ≡ total sizes → Unlike samples sizes
+unfolding slot_of
+unlike samples sizes counts seen at (_, _, _, _, two, few) at-is i j from to less from-in to-in same =
+  let (_, _, stop) = to-in in let end = subst (λ n. start_of sizes (suc j) ≤ n) (start-all sizes (suc j + length sizes) omega) (start-less sizes (suc j) (suc j + length sizes) omega) in
+  let slots : slot_of samples from ≡ slot_of samples to = ap (λ bytes. little bytes * 11400714785074694791 % 18446744073709551616 / 281474976710656) same in
+  let one = two i j from to less from-in to-in (omega only (stop, end, at-is)) slots in let most = few (slot_of samples to) in absurd (omega only (one, most))

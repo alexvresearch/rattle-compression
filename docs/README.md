@@ -55,7 +55,8 @@ let back = zlib::decode_with(common, &packed, 4096).unwrap();
 Put the most common parts last. `zlib` and `raw` write and read with a dictionary.
 On main, [`lz4::decode_frame_with`](../API.md#lz4-frames-with-a-dictionary-unreleased-on-main)
 reads files from `lz4 -D`, and a [`zstd::Dictionary`](../API.md#zstandard-dictionaries-unreleased-on-main)
-writes and reads frames like `zstd -D`.
+writes and reads frames like `zstd -D`. To make one from old messages, use
+[`dictionary::train`](../API.md#dictionaries-from-samples-unreleased-on-main).
 
 ## Open files from other tools
 

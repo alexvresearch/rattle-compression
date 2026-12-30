@@ -7,6 +7,7 @@ rattle_library(
         "//compression_brotli:compression_brotli",
         "//compression_checked:compression_checked",
         "//compression_codecs:compression_codecs",
+        "//compression_dictionary:compression_dictionary",
         "//compression_lz4:compression_lz4",
         "//compression_pages:compression_pages",
         "//compression_zstd:compression_zstd",

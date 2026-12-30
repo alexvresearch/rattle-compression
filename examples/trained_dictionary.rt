@@ -1,0 +1,34 @@
+//! Many small messages that look alike, with a dictionary made from old ones.
+use compression::dictionary::{train, Budget};
+use compression::zstd;
+
+fn message(i: usize) -> Vec<u8> {
+    let city = ["Oslo", "Lima", "Pune", "Kyiv"][i * i % 4];
+    format!("{{\"station\":\"{city}\",\"celsius\":{},\"humidity\":{},\"status\":\"ok\"}}", i * 7 % 40, i * 13 % 100).into_bytes()
+}
+
+fn main() {
+    let mut samples = Vec::new();
+    let mut sizes = Vec::new();
+    for i in 0..200 {
+        let one = message(i);
+        sizes.push(one.len());
+        samples.extend_from_slice(&one);
+    }
+    let made = train(&samples, &sizes, &Budget { samples: 1 << 20, dictionary: 512 }).unwrap();
+    let shared = zstd::Dictionary::new(&made).unwrap();
+
+    // Messages that weren't samples.
+    let (mut size, mut alone, mut packed) = (0, 0, 0);
+    for i in 200..1200 {
+        let one = message(i);
+        let small = shared.encode_at(&one, 3);
+        assert_eq!(shared.decode(&small, 1000), Some(one.clone()));
+        size += one.len();
+        alone += zstd::encode(&one).len();
+        packed += small.len();
+    }
+    println!("1000 messages    {size} bytes");
+    println!("each alone       {alone} bytes");
+    println!("with dictionary  {} bytes and {} for the dictionary", packed, made.len());
+}

@@ -1,0 +1,53 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.compression_dictionary.crate.given {𝓁} as goal
+use Rattle.compression_dictionary.specs as specs
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use drop, length
+from std.Path use ◌≡◌
+
+abbrev pub adds_up : goal.adds_up-given {0}
+adds_up = record {
+  loop-i = λ now. (specs.total (drop now.i now.args.sizes.now) + now.args.whole ≡ specs.total now.args.sizes.now + now.left) × (now.i ≤ length now.args.sizes.now);
+  loop-i-measure = λ now. length now.args.sizes - now.i;
+}
+
+abbrev pub shared : goal.shared-given {0}
+shared = record {
+  loop-i = λ now. specs.Counted now.args.samples.now now.args.sizes.now now.start now.counts now.seen now.twice × (now.start ≡ specs.start_of now.args.sizes.now now.i) × (now.i ≤ length now.args.sizes.now);
+  loop-i-measure = λ now. length now.args.sizes - now.i;
+  loop-end = λ now. specs.Counted now.args.samples.now now.args.sizes.now now.at now.counts now.seen now.twice × (now.start ≤ now.at) × (now.at ≤ now.end);
+  loop-end-measure = λ now. now.end - now.at;
+}
+
+abbrev pub best : goal.best-given {0}
+best = record {
+  loop-at = λ now. (length now.inside.old ≡ 65536) × (now.args.from ≤ now.at) × (now.at ≤ now.args.to) × (now.args.from ≤ now.chosen) × (now.chosen < now.end) × (now.end ≤ now.args.to) × (now.end - now.chosen ≤ now.args.wide);
+  loop-at-measure = λ now. now.args.to - now.at;
+  loop-last = λ now. (length now.inside.old ≡ 65536) × (now.last ≤ now.args.to);
+  loop-last-measure = λ now. now.args.to - now.last;
+}
+
+abbrev pub part : goal.part-given {0}
+part = record {
+  loop-first = λ now. (now.start ≤ now.first);
+  loop-first-measure = λ now. now.end - now.first;
+  loop-end = λ now. (now.end ≤ now.args.to) × (now.end - now.first + 7 ≤ now.args.long);
+  loop-end-measure = λ now. now.end;
+  loop-at = λ now. (length now.counts.old ≡ 65536) × (now.at ≤ now.end);
+  loop-at-measure = λ now. now.end - now.at;
+}
+
+abbrev pub choose : goal.choose-given {0}
+choose = record {
+  loop-room = λ now. (length now.counts ≡ 65536) × (length now.inside ≡ 65536) × specs.Fits (length now.args.samples.now) now.parts × (specs.sizes_of now.parts + now.room ≡ now.args.budget);
+  loop-room-measure = λ now. now.room;
+  loop-from = λ now. (length now.counts ≡ 65536) × (length now.inside ≡ 65536) × specs.Fits (length now.args.samples.now) now.parts × (specs.sizes_of now.parts + now.room ≡ now.args.budget) × (now.from ≤ now.places) × (now.room ≤ now.before);
+  loop-from-measure = λ now. now.places - now.from;
+}
+
+abbrev pub join : goal.join-given {0}
+join = record {
+  loop-i = λ now. (now.out ≡ specs.joined now.args.samples.now (drop now.i now.args.parts.now)) × (now.i ≤ length now.args.parts.now);
+  loop-i-measure = λ now. now.i;
+}

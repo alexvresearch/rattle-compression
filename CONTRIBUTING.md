@@ -36,6 +36,7 @@ it runs. If it ends with `No space left on device`, that is the reason.
 | [compression_codecs](compression_codecs/src/lib.rt) | GZIP, zlib, DEFLATE, Snappy, checksums, and Parquet's run-length encoding |
 | [compression_lz4](compression_lz4/src/lib.rt), [compression_zstd](compression_zstd/src/lib.rt) | One format each. Their readers in pieces take `Progress` from compression_codecs |
 | [compression_checked](compression_checked/src/lib.rt) | The readers again, with budgets and errors that say what is wrong |
+| [compression_dictionary](compression_dictionary/src/lib.rt) | Dictionaries from samples |
 | [compression_pages](compression_pages/src/lib.rt) | Pages, limits and Parquet |
 
 ## Change or add something
@@ -64,6 +65,7 @@ bad indices, integer overflow, endless loops and panics.
 | [Stored Brotli streams](compression_brotli/specs/Lib.antt) | [finish-pushes](compression_brotli/proofs/Lib.antt) composes any finite sequence of pushes from a fresh writer, including no pushes and empty chunks. Append the single finish byte in order. The stored reader recovers the concatenated input whenever the total output budget covers it, including exact fits. |
 | [Zstandard dictionaries](compression_zstd/specs/Dictionary.antt) | Opening one gives the content and tables that its bytes describe. Reading a frame with it, whole or in pieces, gives what the format gives from there. A written frame reads back to the input |
 | [Matches and tables](compression_zstd/specs/Writing.antt) | A match names bytes that really are the same. Tables fit their format. Writing only adds bytes |
+| [Dictionaries from samples](compression_dictionary/specs/Lib.antt) | The result is made of parts of the samples and fits the budget. Each error has its exact reason, such as that no two samples share eight bytes |
 | [Checksums](compression_codecs/specs) | The value, by its definition bit by bit or byte by byte |
 | [Pages and Parquet](compression_pages/specs) | Each result, each error and its order, and that an error changes nothing |
 
@@ -75,7 +77,7 @@ is proved by itself too: played back, the steps spell the input.
 
 - How small a result gets. The writers may choose any match, table or block, as long as the
   bytes come back. The [tests](tests) and [benchmarks](benches/README.md) measure the sizes.
-- That a higher level is smaller.
+- That a higher level is smaller, or how much a dictionary saves.
 - That `Incomplete` input can be completed. The proof says that it doesn't read, and the
   [test](tests/checked.rt) that every cut of a good stream is called `Incomplete`.
 - That the rules in `specs` are the ones in the format documents. People have to read them,

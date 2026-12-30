@@ -5,6 +5,8 @@
 - [Readers that say what is wrong](API.md#errors-that-say-what-is-wrong-unreleased-on-main) for GZIP, zlib, DEFLATE,
   Snappy, LZ4 and Zstandard: cut off, damaged, over a budget or in need of a dictionary. The meaning of each
   error is proved. Output, window, GZIP header fields and the number of frames have budgets of their own.
+- [Make a dictionary from samples](API.md#dictionaries-from-samples-unreleased-on-main) for Zstandard, zlib, DEFLATE and LZ4.
+  On [held-out records](benches/trained_dictionary.md) it saves about as much as one from `zstd --train`.
 - `lz4::decode_next` reads one LZ4 frame and gives the rest of the input.
 - [Decode multiple Brotli commands](API.md#reading-multiple-brotli-commands)
   in one compressed data block with context maps and overlapping copies.

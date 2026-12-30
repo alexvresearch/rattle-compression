@@ -1,0 +1,217 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Parts {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_dictionary.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.compression_dictionary.crate.proofs.Counting {𝓁} use counted-new, counted-none, counted-on, counted-same, noted, raised, start-all, start-less, start-next, unlike
+from Rattle.compression_dictionary.specs use Adds, Counted, Fits, Inside, Twice, eight, joined, little, sizes_of, slot_of, start_of, total
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or, length, length-append, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub fits-on : (long : ℕ) (parts : List (ℕ × ℕ)) (part : ℕ × ℕ) → Fits long parts → Fits long (part ∷ []) → Fits long (parts ++ (part ∷ []))
+fits-on long [] part _ one = one
+fits-on long (first ∷ rest) part (least, most, near, others) one = (least, most, near, fits-on long rest part others one)
+
+pub sizes-on : (parts : List (ℕ × ℕ)) (part : ℕ × ℕ) → sizes_of (parts ++ (part ∷ [])) ≡ sizes_of parts + part.1
+sizes-on [] part = omega
+sizes-on (first ∷ rest) part = let it = sizes-on rest part in omega only it
+
+-- What is joined has all the sizes together.
+pub joined-long : (samples : List ℕ) (parts : List (ℕ × ℕ)) → Fits (length samples) parts → length (joined samples parts) ≡ sizes_of parts
+joined-long samples [] _ = refl
+joined-long samples (part ∷ parts) (_, _, near, others) =
+  let one = length-append (joined samples parts) (take part.1 (drop part.0 samples)) in let two = joined-long samples parts others in let three = piece samples part.0 part.1 near in omega only (one, two, three)
+  where
+    piece : (samples : List ℕ) (from size : ℕ) → from + size ≤ length samples → length (take size (drop from samples)) ≡ size
+    piece _ zero zero _ = refl
+    piece [] zero (suc _) less = absurd (omega only less)
+    piece (_ ∷ rest) zero (suc size) less = ap suc (piece rest zero size (omega only less))
+    piece [] (suc _) _ less = absurd (omega only less)
+    piece (_ ∷ rest) (suc from) size less = piece rest from size (omega only less)
+
+pub fits-some : (long : ℕ) (parts : List (ℕ × ℕ)) → Fits long parts → 0 < length parts → 0 < sizes_of parts
+fits-some long [] _ less = absurd (omega only less)
+fits-some long (part ∷ parts) (least, _, _, _) _ = omega only least
+
+-- ---- Goals
+
+end-near : (samples sizes : List ℕ) (i : ℕ) {size : ℕ} → total sizes ≡ length samples → get_elem? sizes i ≡ some size → start_of sizes i + size ≤ length samples
+end-near samples sizes i all is =
+  let one = start-next sizes i is in let two = start-less sizes (suc i) (suc i + length sizes) omega in let three = start-all sizes (suc i + length sizes) omega in omega only (one, two, three, all)
+
+abbrev missing : Option ℕ → Bool
+missing it = elim it as (λ _. Bool) [ some _ ↦ false | none ↦ true ]
+
+noted-is : (twice : Option ℕ) (at count : ℕ) (now : Option ℕ) → ((count ≡ 2) × (missing twice ≡ true) × (now ≡ some at)) ⊎ ((¬ (count ≡ 2) ⊎ (missing twice ≡ false)) × (now ≡ twice)) → now ≡ noted count at twice
+noted-is none at count now (inl (two, _, is)) = is ∙ ap (λ it. cond it (some at) none) (let it : true ≡ eqb count 2 = grind only two in it)
+noted-is none at count now (inr (inl other, is)) = is ∙ ap (λ it. cond it (some at) none) (let it : false ≡ eqb count 2 = grind only other in it)
+noted-is none at count now (inr (inr wrong, is)) = absurd (grind only wrong)
+noted-is (some _) at count now (inl (_, wrong, _)) = absurd (grind only wrong)
+noted-is (some _) at count now (inr (_, is)) = is
+
+pub opens : {A : Type 0} (list : List A) (i : ℕ) {it : A} → get_elem? list i ≡ some it → drop i list ≡ it ∷ drop (suc i) list
+opens [] _ is = absurd (grind only is)
+opens (_ ∷ rest) zero is = ap (λ it. elim it [ none ↦ [] | some it ↦ it ∷ rest ]) is
+opens (_ ∷ rest) (suc i) is = opens rest i is
+
+pub got : (list : List ℕ) (i : ℕ) {it : ℕ} → get_elem? list i ≡ some it → get_or list i 0 ≡ it
+got [] _ is = absurd (grind only is)
+got (first ∷ _) zero is = grind only is
+got (_ ∷ rest) (suc i) is = got rest i is
+
+drop-more : (list : List (ℕ × ℕ)) (i : ℕ) → length list ≤ i → drop i list ≡ []
+drop-more [] zero _ = refl
+drop-more [] (suc _) _ = refl
+drop-more (_ ∷ _) zero less = absurd (omega only less)
+drop-more (_ ∷ rest) (suc i) less = drop-more rest i (omega only less)
+
+fits-at : (long : ℕ) (parts : List (ℕ × ℕ)) (i : ℕ) {part : ℕ × ℕ} → Fits long parts → get_elem? parts i ≡ some part → part.0 + part.1 ≤ long
+fits-at long [] i _ is = absurd (grind only is)
+fits-at long (first ∷ _) zero {part} (_, _, near, _) is = subst (λ (it : ℕ × ℕ). it.0 + it.1 ≤ long) (let one : first ≡ part = grind only is in one) near
+fits-at long (_ ∷ rest) (suc i) (_, _, _, others) is = fits-at long rest i others is
+
+front-byte : (input : List ℕ) (at n rest : ℕ) {byte : ℕ} {tail : List ℕ} → get_elem? input (at + n) ≡ some byte → take rest (drop (at + suc n) input) ≡ tail → take (suc rest) (drop (at + n) input) ≡ byte ∷ tail
+front-byte input at n rest {byte} {tail} here next =
+  ap (take (suc rest)) (opens input (at + n) here) ∙ ap (λ k. byte ∷ take rest (drop k input)) (let it : suc (at + n) ≡ at + suc n = omega in it) ∙ ap (λ it. byte ∷ it) next
+
+pub slot-returns : needs.slot-returns-goal {𝓁}
+unfolding slot_of
+slot-returns known =
+  let input = known.args.input.now in let at = known.args.at in
+  let start : get_elem? input (at + 0) ≡ some known.element-input.value = ap (get_elem? input) (let it : at + 0 ≡ at = omega in it) ∙ known.element-input.is in
+  let bytes = ap (λ k. take 8 (drop k input)) (let it : at ≡ at + 0 = omega in it)
+    ∙ front-byte input at 0 7 start (front-byte input at 1 6 known.element-input-2.is (front-byte input at 2 5 known.element-input-3.is (front-byte input at 3 4 known.element-input-4.is
+      (front-byte input at 4 3 known.element-input-5.is (front-byte input at 5 2 known.element-input-6.is (front-byte input at 6 1 known.element-input-7.is (front-byte input at 7 0 known.element-input-8.is refl))))))) in
+  ap (λ n. n / 281474976710656) (known.wrapping_mul.ensures.value ∙ ap (λ n. n * 11400714785074694791 % 18446744073709551616) (known.from_le_bytes-word.ensures.value.0 ∙ sym (ap little bytes)))
+
+pub adds_up-returns-then-sizes-left : needs.adds_up-returns-then-sizes-left-goal {𝓁}
+adds_up-returns-then-sizes-left known = λ same.
+  let (adds, _) = known.loop-i.invariant in let here = ap total (opens known.args.sizes.now known.loop-i.i known.element-sizes.is) in let few = known.if-sizes-left.is in omega only (adds, here, few, same)
+
+pub adds_up-loop-i-preserved : needs.adds_up-loop-i-preserved-goal {𝓁}
+adds_up-loop-i-preserved known =
+  let (adds, _) = known.loop-i.invariant in let here = ap total (opens known.args.sizes.now known.loop-i.i known.element-sizes.is) in let few = known.if-sizes-left.is in let left = known.left.is in let next = known.i.is in
+  let more = known.loop-i-test.is in let long = known.len.ensures.value in
+  (ap (λ n. total (drop n known.args.sizes.now) + known.args.whole) (let it : known.i.result ≡ suc known.loop-i.i = omega only next in it) ∙ (let it : total (drop (suc known.loop-i.i) known.args.sizes.now) + known.args.whole ≡ total known.args.sizes.now + known.left.result = omega only (adds, here, few, left) in it)
+  , omega only (next, more, long))
+
+pub shared-loop-i-init : needs.shared-loop-i-init-goal {𝓁}
+shared-loop-i-init known =
+  ( subst (λ (it : List ℕ × List ℕ). Counted known.args.samples.now known.args.sizes.now 0 it.0 it.1 none) (λ i. (sym known.vec!from_zero-counts.ensures.elements i, sym known.vec!from_zero-seen.ensures.elements i)) (counted-none known.args.samples.now known.args.sizes.now)
+  , refl, omega )
+
+pub shared-overflow_add-end : needs.shared-overflow_add-end-goal {𝓁}
+shared-overflow_add-end known = let (_, start, _) = known.loop-i.invariant in let it = end-near known.args.samples.now known.args.sizes.now known.loop-i.i known.requires known.element-sizes.is in let few = known.ranges.samples-length in omega only (start, it, few)
+
+pub shared-slot-slot-requires : needs.shared-slot-slot-requires-goal {𝓁}
+shared-slot-slot-requires known =
+  let (_, start, _) = known.loop-i.invariant in let it = end-near known.args.samples.now known.args.sizes.now known.loop-i.i known.requires known.element-sizes.is in let end = known.end.is in let more = known.loop-end-test.is in omega only (start, it, end, more)
+
+pub shared-loop-end-preserved : needs.shared-loop-end-preserved-goal {𝓁}
+shared-loop-end-preserved known =
+  let samples = known.args.samples.now in let sizes = known.args.sizes.now in let i = known.loop-i.i in let at = known.loop-end.at in let slot = known.slot-slot.result in
+  let (_, start, _) = known.loop-i.invariant in let (counted, from, _) = known.loop-end.invariant in
+  let long = known.len.ensures.value in let test = known.loop-i-test.is in let end = known.end.is in let more = known.loop-end-test.is in let next = known.at.is in
+  let after = start-next sizes i known.element-sizes.is in let near = end-near samples sizes i known.requires known.element-sizes.is in
+  let here : Inside sizes i at = (omega only (test, long), omega only (start, from), omega only (start, end, more, after)) in
+  let slot-is : slot ≡ slot_of samples at = known.slot-slot.ensures.value in
+  let fits : at + 8 ≤ length samples = omega only (start, near, end, more) in
+  let step : Counted samples sizes (suc at) known.if-deref-i.counts known.if-deref-i.seen known.if-deref-i.twice = elim known.if-deref-i.branch [
+      inl way ↦ (
+        let had : get_or known.loop-end.counts (slot_of samples at) 0 ≡ way.element-value-3.value = got known.loop-end.counts (slot_of samples at) (ap (get_elem? known.loop-end.counts) (sym slot-is) ∙ (let it : get_elem? known.loop-end.counts slot ≡ some way.element-value-3.value = grind auto in it)) in
+        let count-is : way.saturating_add-count.result ≡ raised (get_or known.loop-end.counts (slot_of samples at) 0) = way.saturating_add-count.ensures.value ∙ ap raised (sym had) in
+        let counts-is : known.if-deref-i.counts ≡ set known.loop-end.counts (slot_of samples at) (raised (get_or known.loop-end.counts (slot_of samples at) 0)) =
+          (let it : known.if-deref-i.counts ≡ set known.loop-end.counts slot way.saturating_add-count.result = grind auto in it) ∙ (λ j. set known.loop-end.counts (slot-is j) (count-is j)) in
+        let seen-is : known.if-deref-i.seen ≡ set known.loop-end.seen (slot_of samples at) (suc i) =
+          (let it : known.if-deref-i.seen ≡ set known.loop-end.seen slot (i + 1) = grind auto in it) ∙ (λ j. set known.loop-end.seen (slot-is j) ((let one : i + 1 ≡ suc i = omega in one) j)) in
+        let twice-is : known.if-deref-i.twice ≡ noted (raised (get_or known.loop-end.counts (slot_of samples at) 0)) at known.loop-end.twice =
+          way.twice-is ∙ noted-is known.loop-end.twice at way.saturating_add-count.result way.after-if-count-eq2.twice (elim way.after-if-count-eq2.branch [
+              inl it ↦ inl (it.if-count-eq2.is, sym it.is_none.ensures.value ∙ it.if-is_none.is, it.twice-is)
+            | inr it ↦ inr ((elim it.not-then-count-eq2.branch [ inl one ↦ inl one.if-count-eq2.is | inr one ↦ inr (sym one.is_none.ensures.value ∙ one.if-is_none.is) ]), it.twice-is)
+            ]) ∙ ap (λ count. noted count at known.loop-end.twice) count-is in
+        let new = counted-new samples sizes i at known.loop-end.counts known.loop-end.seen known.loop-end.twice counted here (subst (λ n. n < 65536) slot-is known.slot-slot.ensures.small) fits in
+        subst (λ (it : List ℕ × List ℕ × Option ℕ). Counted samples sizes (suc at) it.0 it.1 it.2) (λ j. (sym counts-is j, sym seen-is j, sym twice-is j)) new)
+    | inr way ↦ (
+        let seen-is : get_or known.loop-end.seen (slot_of samples at) 0 ≡ suc i = got known.loop-end.seen (slot_of samples at) (ap (get_elem? known.loop-end.seen) (sym slot-is) ∙ (let it : get_elem? known.loop-end.seen slot ≡ some known.element-value.value = grind auto in it)) ∙ (let one = way.if-deref-i.is in omega only one) in
+        subst (λ (it : List ℕ × List ℕ × Option ℕ). Counted samples sizes (suc at) it.0 it.1 it.2) (λ j. (sym way.counts-is j, sym way.seen-is j, sym way.twice-is j)) (counted-same samples sizes i at known.loop-end.counts known.loop-end.seen known.loop-end.twice counted here seen-is))
+    ] in
+  (subst (λ at. Counted samples sizes at known.if-deref-i.counts known.if-deref-i.seen known.if-deref-i.twice) (let it : suc at ≡ known.at.result = omega only next in it) step, omega only (next, from), omega only (next, more))
+
+pub shared-loop-i-preserved : needs.shared-loop-i-preserved-goal {𝓁}
+shared-loop-i-preserved known =
+  let samples = known.args.samples.now in let sizes = known.args.sizes.now in let i = known.loop-i.i in let at = known.loop-end.at in
+  let (_, start, _) = known.loop-i.invariant in let (counted, from, to) = known.loop-end.invariant in
+  let long = known.len.ensures.value in let test = known.loop-i-test.is in let end = known.end.is in let more = known.loop-end-test.is in let next = known.i.is in
+  let after = start-next sizes i known.element-sizes.is in
+  let end-is : start_of sizes (suc i) ≡ known.end.result = omega only (start, end, after) in
+  let next-is : suc i ≡ known.i.result = omega only next in
+  ( subst (λ at. Counted samples sizes at known.loop-end.counts known.loop-end.seen known.loop-end.twice) end-is (counted-on samples sizes i at known.loop-end.counts known.loop-end.seen known.loop-end.twice counted (omega only (start, from)) (omega only (to, end-is)) (omega only (more, end-is)))
+  , sym end-is ∙ ap (start_of sizes) next-is, omega only (next, test, long) )
+
+pub shared-returns-clause-twice : needs.shared-returns-clause-twice-goal {𝓁}
+shared-returns-clause-twice known =
+  let sizes = known.args.sizes.now in let (counted, start, _) = known.loop-i.invariant in let test = known.loop-i-test.is in let long = known.len.ensures.value in
+  by known.loop-i.twice (counted, start ∙ start-all sizes known.loop-i.i (omega only (test, long)))
+  where
+    by : (twice : Option ℕ) → Counted known.args.samples.now known.args.sizes.now known.loop-i.start known.loop-i.counts known.loop-i.seen twice × (known.loop-i.start ≡ total known.args.sizes.now) → Twice known.args.samples.now known.args.sizes.now twice
+    by none (counted, all) = unlike known.args.samples.now known.args.sizes.now known.loop-i.counts known.loop-i.seen known.loop-i.start counted all
+    by (some at) ((_, _, _, _, _, near), _) = near
+
+pub best-loop-at-init : needs.best-loop-at-init-goal {𝓁}
+best-loop-at-init known = let (_, inside) = known.requires.slots in let (less, _, wide) = known.requires.order in let end = known.end.is in (inside, omega, omega only less, omega, omega only end, omega only (end, less), omega only (end, wide))
+
+pub part-loop-at-init : needs.part-loop-at-init-goal {𝓁}
+part-loop-at-init known = let (counts, _) = known.requires.slots in let some-on = known.if-first-end-2.is in (counts, omega only some-on)
+
+pub choose-loop-from-preserved : needs.choose-loop-from-preserved-goal {𝓁}
+choose-loop-from-preserved known =
+  let long = length known.args.samples.now in
+  let (_, _, fits, adds, _, less) = known.loop-from.invariant in let (counts, inside) = known.part.ensures.slots in
+  let near : known.if-places-step.to ≤ known.places.result = elim known.if-places-step.branch [
+      inl way ↦ (let one = way.if-places-step.is in let two = way.to.is in let three = way.to-is in omega only (one, two, three)) | inr way ↦ (let one = way.to-is in omega only one) ] in
+  let ( more, sum, room ) : Fits long known.after-match-part.parts × (sizes_of known.after-match-part.parts + known.after-match-part.room ≡ known.args.budget) × (known.after-match-part.room ≤ known.loop-from.room) = elim known.after-match-part.branch [
+      inl way ↦ (
+        let it = way.in-Some.field-0 in let (least, most, end) = known.part.ensures.part it way.in-Some.is in let min-is = known.min.ensures.value in let room-is = way.room.is in let room-now = way.room-is in
+        let parts-is = way.parts-is ∙ way.push.ensures.value in let sum = ap sizes_of parts-is ∙ sizes-on known.loop-from.parts (it.0, it.1) in
+        ( subst (Fits long) (sym parts-is) (fits-on long known.loop-from.parts (it.0, it.1) fits (least, omega only (most, min-is), end, tt))
+        , omega only (sum, adds, room-is, room-now, most, min-is), omega only (room-is, room-now) ))
+    | inr way ↦ (subst (Fits long) (sym way.parts-is) fits, (λ i. sizes_of (way.parts-is i) + way.room-is i) ∙ adds, (let one = way.room-is in omega only one))
+    ] in
+  (counts, inside, more, sum, near, omega only (room, less))
+
+pub join-overflow_add-from : needs.join-overflow_add-from-goal {𝓁}
+join-overflow_add-from known = let it = fits-at (length known.args.samples.now) known.args.parts.now known.i.result known.requires known.element-parts.is in let few = known.ranges.samples-length in omega only (it, few)
+
+pub join-index-requires : needs.join-index-requires-goal {𝓁}
+join-index-requires known = (omega, fits-at (length known.args.samples.now) known.args.parts.now known.i.result known.requires known.element-parts.is)
+
+cut : (list : List ℕ) (from to : ℕ) → from ≤ to → drop from (take to list) ≡ take (to - from) (drop from list)
+cut list zero to _ = ap (λ n. take n list) (let it : to ≡ to - 0 = omega in it)
+cut [] (suc from) zero less = absurd (omega only less)
+cut [] (suc from) (suc to) _ = grind only
+cut (_ ∷ _) (suc from) zero less = absurd (omega only less)
+cut (_ ∷ rest) (suc from) (suc to) less = cut rest from to (omega only less) ∙ ap (λ n. take n (drop from rest)) (let it : to - from ≡ suc to - suc from = omega in it)
+
+pub join-loop-i-preserved : needs.join-loop-i-preserved-goal {𝓁}
+join-loop-i-preserved known =
+  let samples = known.args.samples.now in let parts = known.args.parts.now in let i = known.i.result in let part = known.element-parts.value in let (out, few) = known.loop-i.invariant in let i-is = known.i.is in let test = known.loop-i-test.is in
+  let piece : known.index.result.now ≡ take part.1 (drop part.0 samples) = known.index.ensures.value ∙ cut samples part.0 (part.0 + part.1) omega ∙ ap (λ n. take n (drop part.0 samples)) omega in
+  let grown : known.borrow-extend_from_slice.new ≡ known.loop-i.out ++ take part.1 (drop part.0 samples) = grind only (with_exact_clones, known.extend_from_slice.ensures.value, piece) in
+  ( grown ∙ ap (λ out. out ++ take part.1 (drop part.0 samples)) (out ∙ ap (λ n. joined samples (drop n parts)) (let it : known.loop-i.i ≡ suc i = omega only (i-is, test) in it)) ∙ sym (ap (joined samples) (opens parts i known.element-parts.is))
+  , omega only (few, i-is) )
+
+pub train-returns : needs.train-returns-goal {𝓁}
+train-returns known =
+  let samples = known.args.samples.now in let (fits, some-on, few) = known.choose.ensures.value in
+  let sizes-are : total known.args.sizes.now ≡ length samples = subst (Adds known.args.sizes.now known.len.result) known.if-not-adds_up.is known.adds_up.ensures.value ∙ known.len.ensures.value in
+  let parts-are : known.deref.result.now ≡ known.choose.result = grind (auto, known.deref.ensures.value) in
+  let out-is : known.join.result ≡ joined samples known.choose.result = known.join.ensures.value ∙ ap (joined samples) parts-are in
+  let long = ap length out-is ∙ joined-long samples known.choose.result fits in let more = fits-some (length samples) known.choose.result fits some-on in
+  let most = known.if-len-samples.is in let all = known.len-2.ensures.value in
+  (sizes-are, omega only (most, all), (let test = known.if-len-lt2.is in let count = known.len-3.ensures.value in omega only (test, count)), omega only (long, more), omega only (long, few), (known.choose.result, fits, out-is))

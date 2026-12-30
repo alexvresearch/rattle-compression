@@ -1,0 +1,88 @@
+//! Dictionaries from samples.
+use compression::dictionary::{train, Budget, Unfit};
+use compression::{lz4, raw, zlib, zstd};
+
+fn next(x: &mut u32) -> u32 {
+    *x = x.wrapping_mul(1103515245).wrapping_add(12345);
+    *x >> 8
+}
+
+fn record(x: &mut u32) -> Vec<u8> {
+    let kinds = ["opened", "closed", "merged"];
+    format!("{{\"action\":\"{}\",\"number\":{},\"sender\":{{\"login\":\"user{}\",\"site_admin\":false}},\"ref\":\"refs/heads/main\"}}",
+        kinds[(next(x) % 3) as usize], next(x) % 90000, next(x) % 500).into_bytes()
+}
+
+/// Whether every run of eight bytes in the parts is in the samples.
+fn from_samples(made: &[u8], samples: &[u8]) -> bool {
+    // A part has eight bytes or more, so each byte is in a run of eight that no seam cuts.
+    let mut covered = vec![false; made.len()];
+    for at in 0..made.len() - 7 {
+        if samples.windows(8).any(|w| *w == made[at..at + 8]) {
+            for i in at..at + 8 { covered[i] = true; }
+        }
+    }
+    covered.iter().all(|c| *c)
+}
+
+fn main() {
+    let mut x = 9u32;
+    let mut samples = Vec::new();
+    let mut sizes = Vec::new();
+    for _ in 0..300 {
+        let one = record(&mut x);
+        sizes.push(one.len());
+        samples.extend_from_slice(&one);
+    }
+    let whole = samples.len();
+    for size in [8, 9, 63, 64, 100, 500, 4096] {
+        let budget = Budget { samples: whole, dictionary: size };
+        let made = train(&samples, &sizes, &budget).unwrap();
+        assert!(!made.is_empty() && made.len() <= size, "{size}: {}", made.len());
+        assert!(from_samples(&made, &samples), "{size}");
+        assert_eq!(train(&samples, &sizes, &budget).unwrap(), made);
+    }
+
+    // Records that weren't samples, with the dictionary in the bill.
+    let made = train(&samples, &sizes, &Budget { samples: whole, dictionary: 1000 }).unwrap();
+    let shared = zstd::Dictionary::new(&made).unwrap();
+    let (mut without, mut with) = (0, made.len());
+    let (mut plain, mut primed) = (0, made.len());
+    for _ in 0..200 {
+        let one = record(&mut x);
+        let packed = shared.encode_at(&one, 3);
+        assert_eq!(shared.decode(&packed, one.len()), Some(one.clone()));
+        without += zstd::encode(&one).len();
+        with += packed.len();
+        let packed = zlib::encode_with(&made, &one, 6);
+        assert_eq!(zlib::decode_with(&made, &packed, one.len()), Some(one.clone()));
+        let packed = raw::encode_with(&made, &one, 6);
+        assert_eq!(raw::decode_with(&made, &packed, one.len()), Some(one.clone()));
+        plain += raw::encode(&one).len();
+        primed += packed.len();
+    }
+    println!("zstd {without} without, {with} with; deflate {plain} without, {primed} with");
+    assert!(with * 2 < without && primed * 2 < plain);
+    // An LZ4 block that copies eight bytes from its start: a match of 8 at the full distance, then five last literals.
+    let far = made.len();
+    let block = [0x04, far as u8, (far >> 8) as u8, 0x50, b'a', b'b', b'c', b'd', b'e'];
+    let mut want = made[..8].to_vec();
+    want.extend_from_slice(b"abcde");
+    assert_eq!(lz4::decode_block_with(&made, &block, 13), Some(want));
+
+    let roomy = Budget { samples: 1000, dictionary: 100 };
+    assert_eq!(train(b"abc", &[2], &roomy), Err(Unfit::Sizes));
+    assert_eq!(train(b"abc", &[2, 2], &roomy), Err(Unfit::Sizes));
+    assert_eq!(train(b"abc", &[usize::MAX, usize::MAX], &roomy), Err(Unfit::Sizes));
+    assert_eq!(train(&samples, &sizes, &Budget { samples: whole - 1, dictionary: 100 }), Err(Unfit::Samples));
+    assert_eq!(train(&[], &[], &roomy), Err(Unfit::Few));
+    assert_eq!(train(b"abcabcabcabcabcabcabc", &[21], &roomy), Err(Unfit::Few));
+    assert_eq!(train(&samples, &sizes, &Budget { samples: whole, dictionary: 7 }), Err(Unfit::Small));
+    assert_eq!(train(b"abc", &[0, 3, 0], &roomy), Err(Unfit::Unlike));
+    // The same eight bytes twice in one sample, or over a border, don't count.
+    assert_eq!(train(b"01234567-01234567xyz", &[17, 3], &roomy), Err(Unfit::Unlike));
+    assert_eq!(train(b"012345670123456", &[8, 7], &roomy), Err(Unfit::Unlike));
+    assert_eq!(train(b"--01234567-01234567xyz", &[11, 11], &roomy), Ok(b"01234567".to_vec()));
+    assert_eq!(train(b"0123456701234567", &[8, 8], &roomy), Ok(b"01234567".to_vec()));
+    println!("ok dictionaries from samples");
+}

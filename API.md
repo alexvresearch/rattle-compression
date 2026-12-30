@@ -51,8 +51,11 @@ for supported transforms and memory use.
 For CSS or another small text asset, use
 `brotli::text::encode_within(input, wire_limit)`. This limit counts
 **encoded** bytes. It compresses ASCII assets of 130 through 65,536
-bytes and stores shorter or non-ASCII inputs. Inputs larger than 65,536
-bytes return `None`. See the [text writer](compression_brotli/TEXT.md).
+bytes and stores shorter or non-ASCII inputs. Before it returns, it decodes
+the stream and compares every byte, and stores the asset if a compressed
+block fails that check. So every stream it returns is proved to decode to the
+input. Larger inputs, or limits that are too small, return `None`. See the
+[text writer](compression_brotli/TEXT.md).
 
 ## Stored Brotli streams (unreleased on main)
 
@@ -524,6 +527,39 @@ dictionary and level. The writer goes over the whole dictionary for each frame, 
 for 16 KiB. Frames can't be written in pieces with a dictionary yet.
 
 See [short records with a typical one as the dictionary](examples/zstd_dictionary.rt).
+
+## Dictionaries from samples (unreleased on main)
+
+`dictionary::train(samples, sizes, &budget)` returns a dictionary for messages like
+the samples. The samples lie one after another in `samples`, and `sizes` says how long
+each one is.
+
+```rust
+let budget = Budget { samples: 64 << 20, dictionary: 8192 };
+let made = dictionary::train(&samples, &sizes, &budget)?;
+let shared = zstd::Dictionary::new(&made).unwrap();
+```
+
+| `Unfit` | Why there is no dictionary |
+| --- | --- |
+| `Sizes` | The sizes don't add up to the samples |
+| `Samples` | There are more bytes of samples than `budget.samples` |
+| `Few` | There are fewer than two samples |
+| `Small` | `budget.dictionary` is less than eight bytes |
+| `Unlike` | No two samples have eight bytes in a row in common |
+
+The first one in this order that holds is the one you get.
+
+The result is plain content, so `zlib`, `raw`, `lz4::decode_block_with` and other tools take it as
+well. It is made of parts of the samples, of 8 to 64 bytes each, and those that are worth
+most come last, where they are the cheapest to copy. It has no Zstandard tables and
+no identifier. That it comes from the samples, fits the budget and is missing only for these
+reasons is proved. How much it saves isn't, so [measure it](benches/trained_dictionary.md) on
+records that weren't samples.
+
+Besides the samples and the result, training holds 832 KiB of tables.
+
+[Messages from weather stations](examples/trained_dictionary.rt)
 
 ## Incremental LZ4 writing (unreleased on main)
 

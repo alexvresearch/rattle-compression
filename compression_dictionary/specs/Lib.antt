@@ -1,0 +1,83 @@
+mod specs where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌
+from Rattle.compression_dictionary.types use Budget, Unfit
+from RattleGenerated.Prelude use Err, Ok, Result, ⊤
+from native.Bool use ltb
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub total : List ℕ → ℕ
+total [] = 0
+total (size ∷ sizes) = size + total sizes
+
+abbrev pub Adds : (sizes : List ℕ) → (whole : ℕ) → Bool → Type 0
+Adds sizes whole true = total sizes ≡ whole
+Adds sizes whole false = total sizes ≡ whole → ⊥
+
+abbrev pub eight : List ℕ → (at : ℕ) → List ℕ
+eight input at = take 8 (drop at input)
+
+-- Little-endian.
+abbrev pub little : List ℕ → ℕ
+little [] = 0
+little (byte ∷ bytes) = byte + 256 * little bytes
+
+unfoldable pub slot_of : List ℕ → (at : ℕ) → ℕ
+slot_of input at = little (eight input at) * 11400714785074694791 % 18446744073709551616 / 281474976710656
+
+-- ---- Samples
+
+abbrev pub start_of : (sizes : List ℕ) → (i : ℕ) → ℕ
+start_of sizes i = total (take i sizes)
+
+-- Eight bytes from here on lie in the sample with this number.
+abbrev pub Inside : (sizes : List ℕ) → (i at : ℕ) → Type 0
+Inside sizes i at = (i < length sizes) × (start_of sizes i ≤ at) × (at + 8 ≤ start_of sizes (suc i))
+
+abbrev pub Unlike : (samples sizes : List ℕ) → Type 0
+Unlike samples sizes = (i j at to : ℕ) → i < j → Inside sizes i at → Inside sizes j to → eight samples at ≡ eight samples to → ⊥
+
+abbrev pub Twice : (samples sizes : List ℕ) → Option ℕ → Type 0
+Twice samples sizes none = Unlike samples sizes
+Twice samples sizes (some at) = at + 8 ≤ length samples
+
+abbrev pub worth_of : ℕ → ℕ
+worth_of count = cond (ltb count 2) 0 count
+
+-- What the table knows of the samples before `at`. A slot that a sample was last seen with has such a place, and two samples
+-- with the same slot count at least two.
+abbrev pub Counted : (samples sizes : List ℕ) → (at : ℕ) → (counts seen : List ℕ) → (twice : Option ℕ) → Type 0
+Counted samples sizes at counts seen twice = (length counts ≡ 65536) × (length seen ≡ 65536)
+  × ((slot i : ℕ) → get_or seen slot 0 ≡ suc i → (to : ℕ) × Inside sizes i to × (to < at) × (slot_of samples to ≡ slot))
+  × ((i to : ℕ) → Inside sizes i to → to < at → 1 ≤ get_or counts (slot_of samples to) 0)
+  × ((i j from to : ℕ) → i < j → Inside sizes i from → Inside sizes j to → to < at → slot_of samples from ≡ slot_of samples to → 2 ≤ get_or counts (slot_of samples to) 0)
+  × (elim twice as (λ _. Type 0) [ none ↦ ((slot : ℕ) → get_or counts slot 0 ≤ 1) | some at ↦ at + 8 ≤ length samples ])
+
+-- ---- Parts
+
+abbrev pub Fits : (long : ℕ) → List (ℕ × ℕ) → Type 0
+Fits long [] = ⊤
+Fits long (part ∷ parts) = (8 ≤ part.1) × (part.1 ≤ 64) × (part.0 + part.1 ≤ long) × Fits long parts
+
+abbrev pub sizes_of : List (ℕ × ℕ) → ℕ
+sizes_of [] = 0
+sizes_of (part ∷ parts) = part.1 + sizes_of parts
+
+-- The first part comes last.
+abbrev pub joined : List ℕ → List (ℕ × ℕ) → List ℕ
+joined samples [] = []
+joined samples (part ∷ parts) = joined samples parts ++ take part.1 (drop part.0 samples)
+
+-- The errors are in this order: each one says that no earlier one holds.
+abbrev pub Trained : (samples sizes : List ℕ) → Budget → Result (List ℕ) Unfit → Type 0
+Trained samples sizes budget (Ok out) = (total sizes ≡ length samples) × (length samples ≤ budget.samples) × (2 ≤ length sizes) × (0 < length out) × (length out ≤ budget.dictionary)
+  × ((parts : List (ℕ × ℕ)) × Fits (length samples) parts × (out ≡ joined samples parts))
+Trained samples sizes budget (Err Unfit.Sizes) = total sizes ≡ length samples → ⊥
+Trained samples sizes budget (Err Unfit.Samples) = (total sizes ≡ length samples) × (budget.samples < length samples)
+Trained samples sizes budget (Err Unfit.Few) = (total sizes ≡ length samples) × (length samples ≤ budget.samples) × (length sizes < 2)
+Trained samples sizes budget (Err Unfit.Small) = (total sizes ≡ length samples) × (length samples ≤ budget.samples) × (2 ≤ length sizes) × (budget.dictionary < 8)
+Trained samples sizes budget (Err Unfit.Unlike) = (total sizes ≡ length samples) × (length samples ≤ budget.samples) × (2 ≤ length sizes) × (8 ≤ budget.dictionary) × Unlike samples sizes

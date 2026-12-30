@@ -1,5 +1,7 @@
 # Benchmarks
 
+[Dictionaries from samples, on held-out records](trained_dictionary.md)
+
 [Latest comparison · Sixteen bytes at a time in CRC32](workload-crc.md)
 
 [Previous comparison · Level-six DEFLATE encoding](workload-emission.md)
