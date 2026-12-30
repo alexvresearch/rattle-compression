@@ -13,6 +13,7 @@
   and `./run consumer`, which proves a small project that depends on this one.
 - [Make a dictionary from samples](API.md#dictionaries-from-samples-unreleased-on-main) for Zstandard, zlib, DEFLATE and LZ4.
   On [held-out records](benches/trained_dictionary.md) it saves about as much as one from `zstd --train`.
+- The top module has a `proofs/Lib.antt`, which some package tools ask for. No proof changed.
 - `lz4::decode_next` reads one LZ4 frame and gives the rest of the input.
 - [Decode multiple Brotli commands](API.md#reading-multiple-brotli-commands)
   in one compressed data block with context maps and overlapping copies.

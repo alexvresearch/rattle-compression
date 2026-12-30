@@ -45,7 +45,7 @@ prove() {
         prove_from_source "$@"
         return
     fi
-    COPYFILE_DISABLE=1 tar -cf - MODULE.bazel BUILD.bazel src compression_* |
+    COPYFILE_DISABLE=1 tar -cf - MODULE.bazel BUILD.bazel src proofs compression_* |
         with_rattle sh -ec '
             work=$(mktemp -d)
             cd "$work"
@@ -63,7 +63,7 @@ consumer() {
         prove_from_source --override_module=rattle_compression="$library" //:consumer
         return
     fi
-    COPYFILE_DISABLE=1 tar -cf - MODULE.bazel BUILD.bazel src compression_* tests/consumer |
+    COPYFILE_DISABLE=1 tar -cf - MODULE.bazel BUILD.bazel src proofs compression_* tests/consumer |
         with_rattle sh -ec '
             work=$(mktemp -d)
             mkdir "$work/rattle-compression"
