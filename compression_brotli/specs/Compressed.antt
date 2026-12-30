@@ -1,0 +1,170 @@
+-- Exact recognition of one compressed data block in the WBITS=22 subset.
+-- Bit offsets are absolute throughout, including the optional empty marker.
+mod Compressed where
+
+use Rattle.compression_brotli.specs.Command as cmd
+use Rattle.compression_brotli.specs.ContextMap as cm
+use Rattle.compression_brotli.specs.Dictionary as dict
+use Rattle.compression_brotli.specs.Distance as dist
+use Rattle.compression_brotli.specs.PrefixCodes as pc
+from Rattle.compression_brotli.types use prefix-Code, compressed-Trees, compressed-State
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌^◌
+from native.Bool use eqb, leb, ltb
+from native.List use length, get_elem?
+from std.Bool use Bool, true, false, cond, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+
+abbrev bind : {A B : Type 0} → Option A → (A → Option B) → Option B
+bind none _ = none
+bind (some a) f = f a
+
+abbrev Forest : Type 0
+Forest = List prefix-Code × ℕ
+
+abbrev pub header : List ℕ → ℕ → ℕ → Option Bool
+header input end expected =
+  bind (cmd.field input 0 end 24) (λ head.
+    cond (eqb head.0 (27 + 256 * (expected - 1))) (some true)
+      (cond (eqb head.0 (11 + 128 * (expected - 1))) (some false) none))
+
+abbrev pub count : List ℕ → ℕ → ℕ → Option (ℕ × ℕ)
+count input start end =
+  bind (cmd.field input start end 1) (λ flag.
+    cond (eqb flag.0 0) (some (1, flag.1))
+      (bind (cmd.field input flag.1 end 3) (λ width.
+        cond (ltb 7 width.0) none
+          (bind (cmd.field input width.1 end width.0) (λ extra.
+            let base = 2 ^ width.0 in
+            cond (ltb 128 base || ltb 127 extra.0) none (some (1 + base + extra.0, extra.1)))))))
+
+abbrev pub mapping : List ℕ → ℕ → ℕ → ℕ → Option (ℕ × List ℕ × ℕ)
+mapping input start end contexts =
+  bind (count input start end) (λ n.
+    bind (cm.read input n.1 end 1 contexts n.0) (λ ids. some (n.0, ids.0, ids.1)))
+
+abbrev pub add_tree : List ℕ → ℕ → ℕ → Forest → Option Forest
+add_tree input end alphabet state =
+  bind (pc.read input state.1 end alphabet) (λ tree.
+    some (state.0 ++ (tree.0 ∷ []), tree.1))
+
+unfoldable pub forest_from : List ℕ → ℕ → ℕ → ℕ → Forest → Option Forest
+forest_from input end alphabet zero state = some state
+forest_from input end alphabet (suc left) state =
+  bind (add_tree input end alphabet state) (forest_from input end alphabet left)
+
+abbrev pub forest : List ℕ → ℕ → ℕ → ℕ → ℕ → Option Forest
+forest input start end alphabet trees = forest_from input end alphabet trees ([], start)
+
+abbrev pub setup : List ℕ → ℕ → Option (compressed-Trees × ℕ)
+setup input end =
+  bind (cmd.field input 24 end 9) (λ flags.
+    cond (eqb flags.0 0)
+      (bind (cmd.field input flags.1 end 2) (λ mode.
+        cond (ltb 3 mode.0) none
+          (bind (mapping input mode.1 end 64) (λ lm.
+            bind (mapping input lm.2 end 4) (λ dm.
+            bind (forest input dm.2 end 256 lm.0) (λ ls.
+            bind (pc.read input ls.1 end 704) (λ cs.
+            bind (forest input cs.1 end 64 dm.0) (λ ds.
+              some (record { mode = mode.0; literal_map = lm.1; distance_map = dm.1;
+                             literals = ls.0; commands = cs.0; distances = ds.0; }, ds.1)))))))))
+      none)
+
+abbrev pub symbol : List ℕ → ℕ → ℕ → List ℕ → List prefix-Code → ℕ → Option (ℕ × ℕ)
+symbol input pos end ids codes id =
+  cond (leb (length ids) id) none
+    (bind (get_elem? ids id) (λ tree.
+      cond (leb (length codes) tree) none
+        (bind (get_elem? codes tree) (λ code. pc.symbol code input pos end))))
+
+abbrev pub previous : List ℕ → ℕ → Option ℕ
+previous out back =
+  cond (eqb back 0) none
+    (cond (ltb (length out) back) (some 0) (get_elem? out (length out - back)))
+
+abbrev pub literal : List ℕ → ℕ → compressed-Trees → compressed-State → Option compressed-State
+literal input end trees state =
+  bind (previous state.out 1) (λ p1.
+  bind (previous state.out 2) (λ p2.
+  bind (cm.literal trees.mode p1 p2) (λ id.
+  bind (symbol input state.pos end trees.literal_map trees.literals id) (λ value.
+    cond (ltb 255 value.0) none
+      (some (record { pos = value.1; out = state.out ++ (value.0 ∷ []); recent = state.recent; }))))))
+
+unfoldable pub insert_from : List ℕ → ℕ → compressed-Trees → ℕ → compressed-State → Option compressed-State
+insert_from input end trees zero state = some state
+insert_from input end trees (suc left) state =
+  bind (literal input end trees state) (insert_from input end trees left)
+
+abbrev pub reference : List ℕ → ℕ → ℕ → compressed-Trees → ℕ → ℕ → Option (ℕ × ℕ × ℕ)
+reference input pos end trees command size =
+  cond (ltb command 128) (some (0, 0, pos))
+    (bind (cm.distance size) (λ id.
+      bind (symbol input pos end trees.distance_map trees.distances id) (λ code.
+        cond (leb 64 code.0) none
+          (cond (ltb code.0 16) (some (code.0, 0, code.1))
+            (bind (cmd.field input code.1 end (1 + (code.0 - 16) / 2)) (λ extra.
+              some (code.0, extra.0, extra.1)))))))
+
+abbrev pub static_word : List ℕ → ℕ → ℕ → ℕ → ℕ → compressed-State → Option compressed-State
+static_word words expected size offset next state =
+  let used = length state.out in
+  cond (leb offset used || leb expected used) none
+    (bind (dict.word words size (offset - used - 1) (expected - used)) (λ word.
+      some (record { pos = next; out = state.out ++ word; recent = state.recent; })))
+
+abbrev pub duplicate : List ℕ → List ℕ → ℕ → compressed-Trees → ℕ → ℕ → ℕ → compressed-State → Option compressed-State
+duplicate input words end trees expected command size state =
+  bind (reference input state.pos end trees command size) (λ item.
+    let offset = dist.resolve state.recent item.0 item.1 in
+    let copied = dist.copy state.out state.recent item.0 item.1 size 4194288 expected in
+    cond (ltb 0 (length words) && ltb (length state.out) offset)
+      (static_word words expected size offset item.2 state)
+      (bind copied.0 (λ recent. some (record { pos = item.2; out = copied.1; recent = recent; }))))
+
+abbrev pub step : List ℕ → List ℕ → ℕ → compressed-Trees → ℕ → compressed-State → Option compressed-State
+step input words end trees expected state =
+  bind (pc.symbol trees.commands input state.pos end) (λ command.
+  bind (cmd.lengths input command.1 end command.0) (λ sizes.
+    cond (ltb expected (length state.out) || ltb (expected - length state.out) sizes.0) none
+      (bind (insert_from input end trees sizes.0
+        (record { pos = sizes.2; out = state.out; recent = state.recent; })) (λ after.
+        cond (eqb (length after.out) expected) (some after)
+          (duplicate input words end trees expected command.0 sizes.1 after)))))
+
+unfoldable pub commands_from : List ℕ → List ℕ → ℕ → compressed-Trees → ℕ → ℕ → compressed-State → Option compressed-State
+commands_from input words end trees expected zero state = some state
+commands_from input words end trees expected (suc left) state =
+  cond (eqb (length state.out) expected) (some state)
+    (bind (step input words end trees expected state) (commands_from input words end trees expected left))
+
+abbrev pub body : List ℕ → List ℕ → ℕ → ℕ → compressed-Trees → ℕ → Option compressed-State
+body input words start end trees expected =
+  commands_from input words end trees expected expected
+    (record { pos = start; out = []; recent = dist.initial; })
+
+abbrev pub finish : List ℕ → ℕ → ℕ → Bool → Option Bool
+finish input pos end last =
+  let bits = end - pos in
+  cond (ltb end pos) none
+    (cond (cond last (leb 8 bits) (ltb bits 2 || leb 10 bits)) none
+      (bind (cmd.field input pos end bits) (λ tail.
+        some (cond last (eqb tail.0 0) (eqb tail.0 3)))))
+
+abbrev pub decode_using : List ℕ → ℕ → List ℕ → Option (List ℕ)
+decode_using input expected words =
+  let end = length input * 8 in
+  cond (eqb expected 0 || ltb 65536 expected || ltb 1048576 (length input)) none
+    (bind (header input end expected) (λ last.
+     bind (setup input end) (λ codes.
+     bind (body input words codes.1 end codes.0 expected) (λ state.
+       cond (eqb (length state.out) expected)
+         (bind (finish input state.pos end last) (λ ok. cond ok (some state.out) none)) none))))
+
+abbrev pub decode : List ℕ → ℕ → Option (List ℕ)
+decode input expected = decode_using input expected []
+
+abbrev pub decode_with_dictionary : List ℕ → ℕ → List ℕ → Option (List ℕ)
+decode_with_dictionary input expected words =
+  cond (eqb (length words) 122784) (decode_using input expected words) none

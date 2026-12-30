@@ -175,3 +175,15 @@ decoded input expected words =
   cond (not (eqb (length words) 122784) || eqb expected 0 || ltb 41 expected) none
     (cond (not (eqb (field input 0 8) 27) || not (eqb (field input 8 16) (expected - 1))) none
       (elim (token input) [ none ↦ none | some command ↦ render input expected words command ]))
+
+-- Word-only use of the existing transform, with no prefixed literals.
+abbrev pub word : List ℕ → ℕ → ℕ → ℕ → Option (List ℕ)
+word words n id room =
+  cond (not (eqb (length words) 122784) || ltb n 4 || ltb 24 n) none
+    (elim (lookup n id) [
+      none ↦ none
+    | some row ↦
+      let omit = cond (leb 12 row.1) (row.1 - 11) (cond (leb 3 row.1) (row.1 - 2) 0) in
+      let size = row.2 % 16 + (n - omit) + row.3 % 16 in
+      cond (eqb size 0 || ltb room size) none (render [] size words (0, 0, n, id))
+    ])

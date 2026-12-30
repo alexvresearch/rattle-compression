@@ -1,0 +1,76 @@
+-- RFC 7932 §5. A length symbol selects two independent ranges. Read
+-- the low bits for the insertion before those for the copy.
+mod Command where
+
+use Rattle.compression_brotli.specs.Simple as simple
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use cond, ◌&&◌, ◌||◌
+from std.List use List
+from std.Option use Option, none, some
+
+-- Check the full half-open interval before taking a zero-extended lookahead.
+abbrev pub field : List ℕ → ℕ → ℕ → ℕ → Option (ℕ × ℕ)
+field input start end width =
+  cond (ltb 0 end && leb (length input) ((end - 1) / 8)) none
+    (cond (ltb 24 width || ltb end start || ltb (end - start) width) none
+      (some (simple.field input start width, start + width)))
+
+-- In each group of 64 commands, bits 3..5 select the row and bits
+-- 0..2 the column. Groups 0 and 1 reuse the most recent distance.
+abbrev pub classes : ℕ → ℕ × ℕ
+classes command =
+  let i = command / 8 % 8 in
+  let j = command % 8 in
+  cond (ltb command 64) (i, j)
+    (cond (ltb command 128) (i, 8 + j)
+    (cond (ltb command 192) (i, j)
+    (cond (ltb command 256) (i, 8 + j)
+    (cond (ltb command 320) (8 + i, j)
+    (cond (ltb command 384) (8 + i, 8 + j)
+    (cond (ltb command 448) (i, 16 + j)
+    (cond (ltb command 512) (16 + i, j)
+    (cond (ltb command 576) (8 + i, 16 + j)
+    (cond (ltb command 640) (16 + i, 8 + j) (16 + i, 16 + j))))))))))
+
+-- Minimum length and number of additional bits.
+abbrev pub insertion : ℕ → ℕ × ℕ
+insertion code =
+  cond (ltb code 6) (code, 0)
+    (cond (eqb code 6) (6, 1)
+    (cond (eqb code 7) (8, 1)
+    (cond (eqb code 8) (10, 2)
+    (cond (eqb code 9) (14, 2)
+    (cond (eqb code 10) (18, 3)
+    (cond (eqb code 11) (26, 3)
+    (cond (eqb code 12) (34, 4)
+    (cond (eqb code 13) (50, 4)
+    (cond (eqb code 14) (66, 5)
+    (cond (eqb code 15) (98, 5)
+    (cond (eqb code 16) (130, 6)
+    (cond (eqb code 17) (194, 7)
+    (cond (eqb code 18) (322, 8)
+    (cond (eqb code 19) (578, 9)
+    (cond (eqb code 20) (1090, 10)
+    (cond (eqb code 21) (2114, 12)
+    (cond (eqb code 22) (6210, 14) (22594, 24))))))))))))))))))
+
+-- Reuse the three copy ranges already specified for one inserted literal.
+abbrev pub copying : ℕ → ℕ × ℕ
+copying code = simple.copy_code
+  (cond (ltb code 8) (136 + code) (cond (ltb code 16) (192 + code) (376 + code)))
+
+abbrev pub lengths : List ℕ → ℕ → ℕ → ℕ → Option (ℕ × ℕ × ℕ)
+lengths input start end command =
+  let pair = classes command in
+  let a = insertion pair.0 in
+  let b = copying pair.1 in
+  cond (leb 704 command) none
+    (elim (field input start end a.1) [
+        none ↦ none
+      | some first ↦ elim (field input first.1 end b.1) [
+          none ↦ none
+        | some second ↦ some (a.0 + first.0, b.0 + second.0, second.1)
+        ]
+    ])

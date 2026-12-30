@@ -55,5 +55,20 @@ fn main() {
             assert_eq!(&bytes[65539..65542], &[248, 255, 15][..]);
         }
     }
+    // Cross a full block between empty pushes. The budget is for the whole stream.
+    let mut pieces = Writer::new();
+    let mut stream = pieces.push(&[]);
+    stream.extend_from_slice(&pieces.push(&data[..1]));
+    stream.extend_from_slice(&pieces.push(&[]));
+    stream.extend_from_slice(&pieces.push(&data[1..65537]));
+    stream.extend_from_slice(&pieces.push(&[]));
+    stream.extend_from_slice(&pieces.push(&data[65537..65544]));
+    stream.extend_from_slice(&pieces.push(&data[65544..]));
+    stream.extend_from_slice(&pieces.push(&[]));
+    stream.extend_from_slice(&pieces.finish());
+    assert_eq!(decode_within(&stream, data.len() - 1), None);
+    assert_eq!(decode_within(&stream, data.len()), Some(data));
+    assert_eq!(decode_within(&Writer::new().finish(), 0), Some(Vec::new()));
+
     println!("ok Brotli stored streams, bounded output and incremental writing");
 }

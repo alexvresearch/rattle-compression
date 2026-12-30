@@ -6,8 +6,10 @@ pub mod Runs
 pub mod Dictionary
 pub mod PrefixCodes
 pub mod ContextMap
+pub mod Command
+pub mod Compressed
 use Rattle.compression_brotli.crate.needs {𝓁} as needs
-from Rattle.compression_brotli.specs use Prefix, decoded, ending, header, read, size, step
+from Rattle.compression_brotli.specs use Prefix, Pushes, decoded, ending, header, inputs, outputs, read, size, step
 from Rattle.compression_brotli.types use Phase
 from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
 from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
@@ -120,11 +122,45 @@ blocks-returns known =
   let all = whole ∙ ap (λ it. done ++ it) empty ∙ append-nil done in
   subst (λ it. Prefix known.args.first known.loop-rest.start it known.loop-rest.out) (sym all) prior
 
+-- The second call starts with the bytes read before both calls and the first input.
+pub compose-prefix : (first next last : Bool) (a b x y : List ℕ) →
+  Prefix first next a x → Prefix next last b y → Prefix first last (a ++ b) (x ++ y)
+compose-prefix first next last a b x y (small, left) (short, right) =
+  ( omega (small, short, length-append a b, length-append x y)
+  , λ out tail limit room.
+    ap (λ it. read (Phase.Start first) it out limit) (append_assoc x y tail)
+      ∙ left out (y ++ tail) limit (omega (room, length-append a b))
+      ∙ right (out ++ a) tail limit (omega (room, length-append a b, length-append out a))
+      ∙ ap (λ it. read (Phase.Start last) tail it limit) (append_assoc out a b) )
+
+pub pushes-prefix : (first last : Bool) (pieces : List (List ℕ × List ℕ)) →
+  Pushes first last pieces → Prefix first last (inputs pieces) (outputs pieces)
+pushes-prefix first last [] same =
+  ( grind auto, λ out tail limit room.
+    ap (λ it. read (Phase.Start it) tail out limit) same
+      ∙ ap (λ it. read (Phase.Start last) tail it limit) (sym (append-nil out)) )
+pushes-prefix first last (piece ∷ rest) (next, here, later) =
+  compose-prefix first next last piece.0 (inputs rest) piece.1 (outputs rest)
+    here (pushes-prefix next last rest later)
+
 closed : (first : Bool) (out : List ℕ) (limit : ℕ) →
   read (Phase.Start first) (ending first) out limit ≡ some out
 unfolding read
 closed true out limit = refl
 closed false out limit = refl
+
+pub finish-prefix : (last : Bool) (input bytes : List ℕ) (limit : ℕ) →
+  Prefix true last input bytes → length input ≤ limit →
+  decoded (bytes ++ ending last) limit ≡ some input
+finish-prefix last input bytes limit prefix room =
+  prefix.1 [] (ending last) limit (omega room) ∙ closed last input limit
+
+-- Includes no pushes, empty pushes and a budget exactly equal to the input size.
+pub finish-pushes : (last : Bool) (pieces : List (List ℕ × List ℕ)) (limit : ℕ) →
+  Pushes true last pieces → length (inputs pieces) ≤ limit →
+  decoded (outputs pieces ++ ending last) limit ≡ some (inputs pieces)
+finish-pushes last pieces limit calls room =
+  finish-prefix last (inputs pieces) (outputs pieces) limit (pushes-prefix true last pieces calls) room
 
 pub encode-returns-clause-back : needs.encode-returns-clause-back-goal
 encode-returns-clause-back known limit room =
@@ -133,4 +169,4 @@ encode-returns-clause-back known limit room =
   let prefix : Prefix true first known.args.input.now bytes = grind auto in
   let final : known.borrow-extend_from_slice.new ≡ bytes ++ ending first =
         grind (auto, with_exact_clones, known.extend_from_slice.ensures.value) in
-  ap (λ it. decoded it limit) final ∙ prefix.1 [] (ending first) limit (omega room) ∙ closed first known.args.input.now limit
+  ap (λ it. decoded it limit) final ∙ finish-prefix first known.args.input.now bytes limit prefix room

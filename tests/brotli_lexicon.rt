@@ -1,0 +1,75 @@
+//! One compressed block mixing literals, static words and output copies.
+use compression::brotli::compressed::{decode, decode_with_dictionary};
+
+fn check(words: &[u8], wire: &[u8], expected: &[u8]) {
+    let n = expected.len();
+    assert!(decode(wire, n).is_none());
+    assert_eq!(decode_with_dictionary(wire, n, words).as_deref(), Some(expected));
+    assert!(decode_with_dictionary(wire, n - 1, words).is_none());
+    assert!(decode_with_dictionary(wire, n + 1, words).is_none());
+    for i in 0..wire.len() {
+        assert!(decode_with_dictionary(&wire[..i], n, words).is_none());
+    }
+    let mut longer = wire.to_vec();
+    longer.push(0);
+    assert!(decode_with_dictionary(&longer, n, words).is_none());
+}
+
+fn main() {
+    // Populate only the relevant Appendix A slots in this test.
+    let mut words = vec![0u8; 122784];
+    words[53248..53258].copy_from_slice(b"categories");
+    // Each stream inserts x, copies two at distance 1, uses a ten-byte
+    // dictionary base word, then reuses distance 1 for four more bytes.
+    // The transformed sizes are 11, 9 and 23. No dictionary distance
+    // enters the history cache.
+    let mut longer = [27, 17, 0, 0, 32, 240, 18, 17, 96, 4, 40, 8, 196, 30, 8];
+    check(&words, &longer, b"xxxcategories     ");
+    check(&words, &[27, 15, 0, 0, 32, 240, 18, 17, 96, 4, 40, 104, 196, 30, 16], b"xxxategoriesssss");
+    check(&words, &[27, 29, 0, 0, 32, 240, 18, 17, 96, 4, 40, 136, 197, 30, 144, 2],
+          b"xxx the categories of the     ");
+    longer[14] = 136;
+    assert!(decode_with_dictionary(&longer, 18, &words).is_none()); // padding
+    longer[14] = 8;
+    longer[1] = 12;
+    assert!(decode_with_dictionary(&longer, 13, &words).is_none()); // word crosses MLEN
+
+    words[8071..8076].copy_from_slice(b"sitio");
+    words[35888..35896].copy_from_slice(b"campaign");
+    words[45625..45634].copy_from_slice(b"relative;");
+    words[108928..108946].copy_from_slice(b"position:absolute;");
+    // brotli -q 5 -w 22. The CSS starts with transform 64 dropping
+    // "absolute;" and then uses a second word and a history copy.
+    check(&words, &[27, 35, 0, 0, 196, 83, 150, 131, 150, 216, 52, 155, 224, 207, 67,
+                    116, 25, 38, 41, 13, 157, 9, 128, 124, 90, 106, 205, 159, 1],
+          b"position:relative;position:absolute;");
+    check(&words, &[27, 34, 0, 0, 164, 65, 220, 222, 224, 164, 33, 147, 76, 147, 140,
+                    245, 117, 135, 140, 80, 1], b"position position position campaign");
+    check(&words, &[27, 11, 0, 0, 164, 194, 196, 194, 148, 8, 24], b"aabbcampaign");
+
+    // Transform 34 drops all four bytes before a terminal literal A.
+    // A zero-length reference is deliberately outside the supported subset.
+    let empty = [27, 0, 0, 0, 32, 130, 10, 1, 65, 66, 77, 128, 0];
+    assert!(decode_with_dictionary(&empty, 1, &words).is_none());
+    let invalid = [27, 7, 0, 0, 36, 0, 194, 144, 104, 9, 200]; // transform 121
+    assert!(decode_with_dictionary(&invalid, 8, &words).is_none());
+
+    let run = [27, 9, 0, 0, 36, 240, 226, 145, 64, 0];
+    assert_eq!(decode_with_dictionary(&run, 10, &words), decode(&run, 10));
+    assert!(decode_with_dictionary(&run, 10, &words[..122783]).is_none());
+    // One implicit dictionary reference, then zero-bit history copies.
+    words[12..16].copy_from_slice(b"left");
+    let mut boundary = [27, 255, 255, 0, 32, 0, 66, 128, 0, 0];
+    let decoded = decode_with_dictionary(&boundary, 65536, &words).unwrap();
+    assert_eq!(decoded.len(), 65536);
+    for i in 0usize..16384 {
+        assert_eq!(&decoded[4 * i..4 * i + 4], &b"left"[..]);
+    }
+    boundary[1] = 6;
+    boundary[2] = 0;
+    assert!(decode_with_dictionary(&boundary, 7, &words).is_none());
+
+    words.push(0);
+    assert!(decode_with_dictionary(&run, 10, &words).is_none());
+    println!("Brotli compressed blocks with supplied static dictionary ok");
+}

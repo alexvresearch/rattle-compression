@@ -239,3 +239,18 @@ pub fn decode(input: &[u8], expected: usize, words: &[u8]) -> Option<Vec<u8>>
     let command = token(input)?;
     render(input, expected, words, command)
 }
+
+// A multi-command caller has already emitted the literals. Compute the
+// transformed size before allocating, then reuse the one-command renderer
+// with no literal payload. Only the referenced word consumes output space.
+pub(crate) fn word(words: &[u8], n: usize, id: usize, room: usize) -> Option<Vec<u8>>
+    ensures exact { result ≡ dict.word words.now n id room }
+    ensures size { (out : _) → result ≡ Some out → (1 ≤ length out) × (length out ≤ room) }
+{
+    if words.len() != 122784 || n < 4 || n > 24 { return None; }
+    let (_, kind, prefix, suffix) = lookup(n, id)?;
+    let omit = if kind >= 12 { kind - 11 } else if kind >= 3 { kind - 2 } else { 0 };
+    let size = prefix % 16 + n.saturating_sub(omit) + suffix % 16;
+    if size == 0 || size > room { return None; }
+    render(&[], size, words, (0, 0, n, id))
+}

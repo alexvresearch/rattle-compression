@@ -1,0 +1,86 @@
+//! RFC 7932 §5. Walk the length classes in the order of the published
+//! matrix and derive extra widths from successive range endpoints.
+use compression::brotli::command::{field, lengths};
+
+fn width(mut range: usize) -> usize {
+    let mut bits = 0usize;
+    while range > 1 {
+        assert_eq!(range % 2, 0);
+        range /= 2;
+        bits += 1;
+    }
+    bits
+}
+
+fn fields() {
+    let data = [0x96u8, 0x1f, 0x73, 0xc5];
+    for start in 0..9usize {
+        for n in 0..25usize {
+            let end = start + n;
+            let expected = (0xc5731f96usize >> start) % (1usize << n);
+            assert_eq!(field(&data, start, end, n), Some((expected, end)));
+            assert_eq!(field(&data, start, 32, n), Some((expected, end)));
+            if n > 0 { assert_eq!(field(&data, start, end - 1, n), None); }
+        }
+    }
+    assert_eq!(field(&[], 0, 0, 0), Some((0, 0)));
+    assert_eq!(field(&data, 32, 32, 0), Some((0, 32)));
+    assert_eq!(field(&data, 0, 33, 0), None);
+    assert_eq!(field(&data, 0, 32, 25), None);
+    assert_eq!(field(&data, 1, 0, 0), None);
+    assert_eq!(field(&data, 0, 32, usize::MAX), None);
+    assert_eq!(field(&data, usize::MAX - 1, usize::MAX, 24), None);
+}
+
+fn main() {
+    fields();
+    // Brotli 1.2.1 -q 4 -w 22. The next bits are the seed literals.
+    let two = [27u8, 63, 0, 0, 164, 194, 196, 226, 154, 48, 80];
+    let four = [27u8, 63, 0, 0, 164, 194, 196, 226, 140, 0, 140, 1];
+    assert_eq!(field(&two, 61, 88, 10), Some((215, 71)));
+    assert_eq!(lengths(&two, 81, 88, 215), Some((2, 62, 85)));
+    assert_eq!(field(&four, 61, 96, 10), Some((103, 71)));
+    assert_eq!(lengths(&four, 81, 96, 103), Some((4, 60, 85)));
+
+    let insert = [0usize, 1, 2, 3, 4, 5, 6, 8, 10, 14, 18, 26, 34, 50, 66, 98,
+                  130, 194, 322, 578, 1090, 2114, 6210, 22594, 16799810];
+    let copy = [2usize, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 18, 22, 30, 38, 54,
+                70, 102, 134, 198, 326, 582, 1094, 2118, 16779334];
+    let mut seen = [false; 704];
+    for (first, row, column) in [
+        (0usize, 0usize, 0usize), (64, 0, 8),
+        (128, 0, 0), (192, 0, 8), (384, 0, 16),
+        (256, 8, 0), (320, 8, 8), (512, 8, 16),
+        (448, 16, 0), (576, 16, 8), (640, 16, 16),
+    ] {
+        for i in row..row + 8 {
+            for j in column..column + 8 {
+                let command = first + (i - row) * 8 + j - column;
+                assert!(!seen[command]);
+                seen[command] = true;
+                let a = width(insert[i + 1] - insert[i]);
+                let b = width(copy[j + 1] - copy[j]);
+                let end = 7 + a + b;
+                assert_eq!(lengths(&[0; 7], 7, end, command), Some((insert[i], copy[j], end)));
+                assert_eq!(lengths(&[255; 7], 7, end, command),
+                    Some((insert[i + 1] - 1, copy[j + 1] - 1, end)));
+                let mixed = [173u8, 212, 35, 185, 113, 14, 91];
+                let payload = 0x5b0e71b923d4adusize >> 7;
+                let x = payload % (1usize << a);
+                let y = (payload >> a) % (1usize << b);
+                assert_eq!(lengths(&mixed, 7, 56, command), Some((insert[i] + x, copy[j] + y, end)));
+                for stop in 7..end { assert_eq!(lengths(&mixed, 7, stop, command), None); }
+            }
+        }
+    }
+    for present in seen { assert!(present); }
+    assert_eq!(lengths(&[], 0, 0, 0), Some((0, 2, 0)));
+    assert_eq!(lengths(&[], 0, 1, 0), None);
+    assert_eq!(lengths(&[255; 6], 0, 48, 703), Some((16799809, 16779333, 48)));
+    assert_eq!(lengths(&[255; 6], 1, 49, 703), None);
+    assert_eq!(lengths(&[0; 7], 0, 56, 704), None);
+    assert_eq!(lengths(&[0; 7], 0, 56, usize::MAX), None);
+    assert_eq!(lengths(&[], 1, 0, 0), None);
+    assert_eq!(lengths(&[], usize::MAX, usize::MAX, 0), None);
+    println!("Brotli command lengths and bit limits ok");
+}

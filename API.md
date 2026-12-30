@@ -98,6 +98,42 @@ at `block_type * contexts + context`. The [context tests](tests/brotli_context_m
 show a complete small packet. The caller parses the header and chooses
 the active block type.
 
+### Reading multiple Brotli commands
+
+Call `brotli::compressed::decode(input, expected)` when the enclosing
+record supplies the exact output size. It returns `Some(Vec<u8>)` only
+after checking the declared size, the decoded size and the end of the
+stream. A malformed or unsupported packet returns `None`.
+
+This [RFC 7932](https://www.rfc-editor.org/rfc/rfc7932.html#section-9.2)
+subset accepts up to 1 MiB of input and one compressed data block of
+1 to 65,536 bytes. Use WBITS 22, four length nibbles, one block type
+per category and zero NPOSTFIX and NDIRECT. The data block can be final
+or followed immediately by an empty last block, as in Brotli 1.2.1
+quality 0 and 1 streams. Only zero padding to the byte boundary may follow.
+
+The reader handles simple and complex prefix trees, all four literal
+context modes, multiple literal and distance trees, and overlapping
+copies from output history. It rejects static dictionary references.
+The [packet tests](tests/brotli_compressed.rt) include a three-command
+stream that selects two literal trees and two distance trees.
+
+For packets that also use static dictionary words, call
+`brotli::compressed::decode_with_dictionary(input, expected, words)`.
+Supply the 122,784 raw [Appendix A](https://www.rfc-editor.org/rfc/rfc7932.html#appendix-A)
+bytes. The reader checks their length and **trusts their contents**.
+It applies the same input, output and block limits as `compressed::decode`.
+It accepts multiple dictionary commands mixed with inserts and history
+copies. The transformed bytes count towards the declared size and
+become available for subsequent copies. Dictionary references leave
+the four recent history distances unchanged.
+
+The reader rejects a transform that emits no bytes, even if another
+command could complete the block. Every command therefore contributes
+at least one byte, limiting the command count to `expected`.
+The [dictionary packet tests](tests/brotli_lexicon.rt) cover CSS, text
+and a history copy immediately after a transformed word.
+
 ### Reading a small compressed block
 
 If an enclosing record supplies the exact byte count, use

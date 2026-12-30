@@ -2,6 +2,8 @@
 
 ## Unreleased on main
 
+- [Decode multiple Brotli commands](API.md#reading-multiple-brotli-commands)
+  in one compressed data block with context maps and overlapping copies.
 - [Decode Brotli context maps](API.md#selecting-a-brotli-context) and
   choose a literal or distance context from prior output and copy length.
 - [Read simple and complex Brotli prefix codes](API.md#reading-a-brotli-prefix-code)

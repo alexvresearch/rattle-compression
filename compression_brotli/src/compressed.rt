@@ -1,0 +1,286 @@
+//! RFC 7932 §§4, 5, 7, 9, 10. One compressed data block, WBITS 22,
+//! four length nibbles, one block type per category, no postfix or direct
+//! distances. Accept either ISLAST or an immediate empty last block.
+
+use crate::command;
+use crate::context_map;
+use crate::dictionary;
+use crate::distance;
+use crate::distance::Recent;
+use crate::prefix;
+use crate::prefix::Code;
+use crate::simple::power;
+
+ghost { use Rattle.compression_brotli.specs.Compressed as block };
+ghost { from Prim.Native.Nat use ◌≤◌, ◌+◌ };
+ghost { from native.List use length };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from std.Path use ◌≡◌ };
+
+#[derive(Drop)]
+struct Trees {
+    mode: u8,
+    literal_map: Vec<usize>,
+    distance_map: Vec<usize>,
+    literals: Vec<Code>,
+    commands: Code,
+    distances: Vec<Code>,
+}
+
+#[derive(Drop)]
+struct State {
+    pos: usize,
+    out: Vec<u8>,
+    recent: Recent,
+}
+
+// Both data headers occupy 24 bits. When ISLAST is clear, MLEN starts
+// one bit earlier and the top bit is ISUNCOMPRESSED, which must be zero.
+fn header(input: &[u8], end: usize, expected: usize) -> Option<bool>
+    requires valid { (1 ≤ expected) × (expected ≤ 65536) }
+    ensures { result ≡ block.header input.now end expected }
+{
+    let (head, _) = command::field(input, 0, end, 24)?;
+    if head == 27 + 256 * (expected - 1) { return Some(true); }
+    if head == 11 + 128 * (expected - 1) { return Some(false); }
+    None
+}
+
+fn count(input: &[u8], start: usize, end: usize) -> Option<(usize, usize)>
+    ensures { result ≡ block.count input.now start end }
+{
+    let (flag, p) = command::field(input, start, end, 1)?;
+    if flag == 0 { return Some((1, p)); }
+    let (width, q) = command::field(input, p, end, 3)?;
+    if width > 7 { return None; }
+    let (extra, next) = command::field(input, q, end, width)?;
+    let base = power(width);
+    if base > 128 || extra > 127 { return None; }
+    Some((1 + base + extra, next))
+}
+
+fn mapping(input: &[u8], start: usize, end: usize, contexts: usize)
+    -> Option<(usize, Vec<usize>, usize)>
+    ensures { result ≡ block.mapping input.now start end contexts }
+{
+    let (trees, p) = count(input, start, end)?;
+    let (ids, next) = context_map::read(input, p, end, 1, contexts, trees)?;
+    Some((trees, ids, next))
+}
+
+fn add_tree(input: &[u8], end: usize, alphabet: usize, state: (Vec<Code>, usize))
+    -> Option<(Vec<Code>, usize)>
+    ensures { result ≡ block.add_tree input.now end alphabet state }
+{
+    let (table, pos) = state;
+    let mut codes = table;
+    let (tree, next) = prefix::read(input, pos, end, alphabet)?;
+    codes.push(tree);
+    Some((codes, next))
+}
+
+fn forest(input: &[u8], start: usize, end: usize, alphabet: usize, trees: usize)
+    -> Option<(Vec<Code>, usize)>
+    ensures { result ≡ block.forest input.now start end alphabet trees }
+{
+    let mut state = (Vec::new(), start);
+    let mut left = trees;
+    while left > 0 {
+        state = add_tree(input, end, alphabet, state)?;
+        left -= 1;
+    }
+    Some(state)
+}
+
+fn setup(input: &[u8], end: usize) -> Option<(Trees, usize)>
+    ensures { result ≡ block.setup input.now end }
+{
+    // Three single block types, NPOSTFIX=0 and NDIRECT=0.
+    let (flags, p) = command::field(input, 24, end, 9)?;
+    if flags != 0 { return None; }
+    let (mode, q) = command::field(input, p, end, 2)?;
+    if mode > 3 { return None; }
+    let (nl, literal_map, r) = mapping(input, q, end, 64)?;
+    let (nd, distance_map, s) = mapping(input, r, end, 4)?;
+    let (literals, t) = forest(input, s, end, 256, nl)?;
+    let (commands, u) = prefix::read(input, t, end, 704)?;
+    let (distances, next) = forest(input, u, end, 64, nd)?;
+    Some((Trees { mode: mode as u8, literal_map, distance_map, literals, commands, distances }, next))
+}
+
+fn symbol(input: &[u8], pos: usize, end: usize, ids: &[usize], codes: &[Code], id: usize)
+    -> Option<(usize, usize)>
+    ensures { result ≡ block.symbol input.now pos end ids.now codes.now id }
+{
+    if id >= ids.len() { return None; }
+    let tree = ids[id];
+    if tree >= codes.len() { return None; }
+    codes[tree].symbol(input, pos, end)
+}
+
+fn previous(out: &[u8], back: usize) -> Option<u8>
+    ensures { result ≡ block.previous out.now back }
+{
+    if back == 0 { return None; }
+    if back > out.len() { return Some(0); }
+    Some(out[out.len() - back])
+}
+
+fn literal(input: &[u8], end: usize, trees: &Trees, mut state: State) -> Option<State>
+    ensures { result ≡ block.literal input.now end trees.now state }
+    ensures count { (it : _) → result ≡ Some it → length it.out ≡ length state.out + 1 }
+{
+    let p1 = previous(&state.out, 1)?;
+    let p2 = previous(&state.out, 2)?;
+    let id = context_map::literal(trees.mode, p1, p2)?;
+    let (value, next) = symbol(input, state.pos, end, &trees.literal_map, &trees.literals, id)?;
+    if value > 255 { return None; }
+    state.out.push(value as u8);
+    state.pos = next;
+    Some(state)
+}
+
+fn insert(input: &[u8], end: usize, trees: &Trees, count: usize, prior: State) -> Option<State>
+    ensures { result ≡ block.insert_from input.now end trees.now count prior }
+    ensures size { (it : _) → result ≡ Some it → length it.out ≡ length prior.out + count }
+{
+    let mut state = prior;
+    let mut left = count;
+    while left > 0 {
+        state = literal(input, end, trees, state)?;
+        left -= 1;
+    }
+    Some(state)
+}
+
+fn reference(input: &[u8], pos: usize, end: usize, trees: &Trees, cmd: usize, size: usize)
+    -> Option<(usize, usize, usize)>
+    ensures { result ≡ block.reference input.now pos end trees.now cmd size }
+{
+    if cmd < 128 { return Some((0, 0, pos)); }
+    let id = context_map::distance(size)?;
+    let (code, p) = symbol(input, pos, end, &trees.distance_map, &trees.distances, id)?;
+    if code >= 64 { return None; }
+    if code < 16 { return Some((code, 0, p)); }
+    let (extra, next) = command::field(input, p, end, 1 + (code - 16) / 2)?;
+    Some((code, extra, next))
+}
+
+// The 65536-byte output cap is below the WBITS=22 window. A distance
+// beyond all emitted bytes therefore indexes the static dictionary.
+// Unlike a history copy this leaves all four recent distances unchanged.
+fn static_word(words: &[u8], expected: usize, size: usize, offset: usize, next: usize,
+               mut state: State) -> Option<State>
+    ensures { result ≡ block.static_word words.now expected size offset next state }
+    ensures cache { (it : _) → result ≡ Some it → (it.recent ≡ state.recent) × (it.pos ≡ next) }
+    ensures progress {
+        (it : _) → result ≡ Some it →
+        (length state.out + 1 ≤ length it.out) × (length it.out ≤ expected)
+    }
+{
+    let used = state.out.len();
+    if used >= offset || used >= expected { return None; }
+    let word = dictionary::word(words, size, offset - used - 1, expected - used)?;
+    state.out.extend_from_slice(&word);
+    state.pos = next;
+    Some(state)
+}
+
+fn duplicate(input: &[u8], words: &[u8], end: usize, trees: &Trees, expected: usize, cmd: usize,
+             size: usize, mut state: State) -> Option<State>
+    ensures { result ≡ block.duplicate input.now words.now end trees.now expected cmd size state }
+{
+    let (code, extra, next) = reference(input, state.pos, end, trees, cmd, size)?;
+    if !words.is_empty() {
+        let offset = distance::resolve(state.recent, code, extra);
+        if offset > state.out.len() {
+            return static_word(words, expected, size, offset, next, state);
+        }
+    }
+    let recent = distance::copy(&mut state.out, state.recent, code, extra, size, 4194288, expected)?;
+    state.recent = recent;
+    state.pos = next;
+    Some(state)
+}
+
+fn step(input: &[u8], words: &[u8], end: usize, trees: &Trees, expected: usize, mut state: State) -> Option<State>
+    ensures { result ≡ block.step input.now words.now end trees.now expected state }
+{
+    let (cmd, p) = trees.commands.symbol(input, state.pos, end)?;
+    let (n, size, next) = command::lengths(input, p, end, cmd)?;
+    if state.out.len() > expected || n > expected - state.out.len() { return None; }
+    state.pos = next;
+    let after = insert(input, end, trees, n, state)?;
+    // Even an explicit-distance command ends here if the insertion filled MLEN.
+    if after.out.len() == expected { return Some(after); }
+    duplicate(input, words, end, trees, expected, cmd, size, after)
+}
+
+fn body(input: &[u8], words: &[u8], start: usize, end: usize, trees: &Trees, expected: usize) -> Option<State>
+    ensures { result ≡ block.body input.now words.now start end trees.now expected }
+{
+    let mut state = State { pos: start, out: Vec::new(), recent: distance::initial() };
+    // A transformed word must emit at least one byte.
+    // Bound the command count independently of the bit cursor. Singleton
+    // codes can produce output without consuming bits.
+    let mut left = expected;
+    while left > 0 {
+        if state.out.len() == expected { return Some(state); }
+        state = step(input, words, end, trees, expected, state)?;
+        left -= 1;
+    }
+    Some(state)
+}
+
+fn finish(input: &[u8], pos: usize, end: usize, last: bool) -> Option<bool>
+    ensures { result ≡ block.finish input.now pos end last }
+{
+    if pos > end { return None; }
+    let bits = end - pos;
+    if last {
+        if bits >= 8 { return None; }
+    } else {
+        if bits < 2 || bits >= 10 { return None; }
+    }
+    let (tail, _) = command::field(input, pos, end, bits)?;
+    if last { return Some(tail == 0); }
+    Some(tail == 3)
+}
+
+fn decode_using(input: &[u8], expected: usize, words: &[u8]) -> Option<Vec<u8>>
+    ensures compressed { result ≡ block.decode_using input.now expected words.now }
+    ensures output_length { (out : _) → result ≡ Some out → (length out ≡ expected) × (1 ≤ expected) × (expected ≤ 65536) }
+{
+    if expected == 0 || expected > 65536 || input.len() > 1048576 { return None; }
+    let end = input.len() * 8;
+    let last = header(input, end, expected)?;
+    let (trees, start) = setup(input, end)?;
+    let state = body(input, words, start, end, &trees, expected)?;
+    if state.out.len() != expected { return None; }
+    let ok = finish(input, state.pos, end, last)?;
+    if !ok { return None; }
+    Some(state.out)
+}
+
+/// Decode exactly one nonempty data block. The caller supplies the exact
+/// output length, checked against MLEN before any trees or output are built.
+/// Return None on an unsupported layout, missing history (including static
+/// dictionary references), truncation, trailing bytes or malformed fields.
+pub fn decode(input: &[u8], expected: usize) -> Option<Vec<u8>>
+    ensures compressed { result ≡ block.decode input.now expected }
+    ensures output_length { (out : _) → result ≡ Some out → (length out ≡ expected) × (1 ≤ expected) × (expected ≤ 65536) }
+{
+    decode_using(input, expected, &[])
+}
+
+/// Decode the same single-block layout with RFC 7932 Appendix A supplied
+/// by the caller. Check the dictionary length and trust its contents.
+/// The transformed word must emit at least one byte and fit the declared
+/// output length. History copies can reference those emitted bytes.
+pub fn decode_with_dictionary(input: &[u8], expected: usize, words: &[u8]) -> Option<Vec<u8>>
+    ensures compressed { result ≡ block.decode_with_dictionary input.now expected words.now }
+    ensures output_length { (out : _) → result ≡ Some out → (length out ≡ expected) × (1 ≤ expected) × (expected ≤ 65536) × (length words.now ≡ 122784) }
+{
+    if words.len() != 122784 { return None; }
+    decode_using(input, expected, words)
+}

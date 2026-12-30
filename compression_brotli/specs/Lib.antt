@@ -4,6 +4,8 @@ pub mod Runs
 pub mod Dictionary
 pub mod PrefixCodes
 pub mod ContextMap
+pub mod Command
+pub mod Compressed
 
 -- A stream uses a four-bit window code (1011), a zero ISLAST bit, two
 -- zero MNIBBLES bits, sixteen bits of MLEN-1 and a set ISUNCOMPRESSED bit.
@@ -64,3 +66,18 @@ Prefix first next input bytes =
   ((out tail : List ℕ) (limit : ℕ) → length out + length input ≤ limit →
     read (Phase.Start first) (bytes ++ tail) out limit
       ≡ read (Phase.Start next) tail (out ++ input) limit)
+
+-- Each pair records the input and returned bytes of one Writer::push.
+-- Adjacent calls share the same writer state at their boundary.
+abbrev pub Pushes : Bool → Bool → List (List ℕ × List ℕ) → Type 0
+Pushes first last [] = first ≡ last
+Pushes first last (piece ∷ rest) =
+  (next : Bool) × Prefix first next piece.0 piece.1 × Pushes next last rest
+
+abbrev pub inputs : List (List ℕ × List ℕ) → List ℕ
+inputs [] = []
+inputs (piece ∷ rest) = piece.0 ++ inputs rest
+
+abbrev pub outputs : List (List ℕ × List ℕ) → List ℕ
+outputs [] = []
+outputs (piece ∷ rest) = piece.1 ++ outputs rest

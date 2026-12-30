@@ -14,6 +14,7 @@ into it. To use your own build of the compiler instead, set
 | `python3 tests/brotli_dictionary_interop.py` | Optional comparison of all 121 static dictionary transforms with the `brotli` CLI |
 | `python3 tests/brotli_distance_interop.py` | Optional history-copy decoding of streams from the `brotli` 1.2.1 CLI |
 | `python3 tests/brotli_runs_interop.py` | Optional reference decoding at the copy-length boundaries with the `brotli` 1.2.1 CLI |
+| `python3 tests/brotli_compressed_interop.py` | Compare one-block packets from the Brotli 1.2.1 CLI at qualities 0, 1, 2 and 4, plus mapped and cached-distance cases |
 | `python3 tests/brotli_prefix_interop.py` | Compare literal, command and distance symbols from 13 streams against the `brotli` CLI and their expected bit positions |
 | `python3 tests/brotli_interop.py` | Optional comparison of stored streams with the `brotli` 1.2.1 CLI on PATH and the usual runner |
 | `./run prove` | The proofs of the whole library |
@@ -55,9 +56,10 @@ bad indices, integer overflow, endless loops and panics.
 | Readers of [DEFLATE](compression_codecs/specs/Deflate.antt), [GZIP](compression_codecs/specs/Gzip.antt), [zlib](compression_codecs/specs/Zlib.antt), [Snappy](compression_codecs/specs/Snappy.antt), [LZ4](compression_lz4/specs/Lib.antt) and [Zstandard](compression_zstd/specs) | The result is what the format's rules give, and `None` exactly if they give nothing, the size is wrong or a limit is passed |
 | Reading [DEFLATE](compression_codecs/specs/Flow.antt), [zlib and GZIP](compression_codecs/specs/Sealed.antt), [Zstandard](compression_zstd/specs/Pieces.antt) and [LZ4](compression_lz4/specs/Lib.antt) in pieces, and writing [DEFLATE](compression_codecs/specs/Pour.antt), [zlib and GZIP](compression_codecs/specs/Wrap.antt) and [Zstandard](compression_zstd/specs/Pour.antt) in pieces | Any way of cutting the input and the output gives what the whole stream gives. The reader asks for input only if it has none to go on with |
 | Writers | Decoding the result by those same rules gives the input back, for every input and level. A Snappy block needs less than 4 GiB |
+| [Brotli compressed blocks](compression_brotli/specs/Compressed.antt) | Exact command and context selection, insertions, history copies and terminal bits with a checked output count |
 | [Brotli dictionary references](compression_brotli/specs/Dictionary.antt) | One command uses the supplied dictionary bytes, transform and exact output length. Authenticity of those bytes is outside the contract. |
 | [Brotli byte runs](compression_brotli/specs/Runs.antt) | Accepted counts produce up to 13 bytes and decode under the [simple block rules](compression_brotli/specs/Simple.antt) to exactly the requested repetitions |
-| [Stored Brotli streams](compression_brotli/specs/Lib.antt) | Each push reads back with any following bytes, preserving the prior output and respecting the budget. Finishing a stream makes the reader return the original input |
+| [Stored Brotli streams](compression_brotli/specs/Lib.antt) | [finish-pushes](compression_brotli/proofs/Lib.antt) composes any finite sequence of pushes from a fresh writer, including no pushes and empty chunks. Append the single finish byte in order. The stored reader recovers the concatenated input whenever the total output budget covers it, including exact fits. |
 | [Zstandard dictionaries](compression_zstd/specs/Dictionary.antt) | Opening one gives the content and tables that its bytes describe. Reading a frame with it, whole or in pieces, gives what the format gives from there. A written frame reads back to the input |
 | [Matches and tables](compression_zstd/specs/Writing.antt) | A match names bytes that really are the same. Tables fit their format. Writing only adds bytes |
 | [Checksums](compression_codecs/specs) | The value, by its definition bit by bit or byte by byte |

@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Command {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_brotli.crate.needs {𝓁} as needs
+from Rattle.compression_brotli.specs.Simple use field, word
+from Rattle.core.specs.Lemmas.Auto use auto
+from Prim.Native.Nat use ℕ, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
+from native.Bits use two-pow-le-two-pow, two-pow-pos
+from native.Nat use mod-lt
+from std.List use List
+
+-- The zero-width case has modulus one. The same remainder bound holds
+-- regardless of byte alignment or the unused high bits of the lookahead.
+below : (input : List ℕ) (start width : ℕ) → field input start width < 2 ^ width
+below input start width =
+  mod-lt (word input (start / 8) / 2 ^ (start % 8)) (two-pow-pos width)
+
+pub command-field-returns-clause-bound : needs.command-field-returns-clause-bound-goal
+command-field-returns-clause-bound known it found =
+  let width = known.args.width in
+  let short : width ≤ 24 = grind auto in
+  let small = below known.args.input.now known.args.start width in
+  let most = two-pow-le-two-pow width 24 short in
+  grind (auto, found, small, most)

@@ -29,7 +29,7 @@ def packet(transform, size):
 def consumer(packets):
     # Every record is one length byte and twelve padded packet bytes.
     records = b"".join(bytes([len(p)]) + p.ljust(12, b"\0") for p in packets)
-    return """use compression::brotli::dictionary::decode;
+    return """use compression::brotli::{compressed, dictionary};
 use std::io::{self, Write};
 
 fn main() {
@@ -39,7 +39,11 @@ fn main() {
     let mut sink = io::stdout();
     for row in packets.chunks(13) {
         let size = row[2] as usize + 1;
-        let plain = decode(&row[1..1 + row[0] as usize], size, &words).unwrap();
+        let wire = &row[1..1 + row[0] as usize];
+        let plain = dictionary::decode(wire, size, &words).unwrap();
+        let block = compressed::decode_with_dictionary(wire, size, &words).unwrap();
+        assert_eq!(block, plain);
+        assert!(compressed::decode(wire, size).is_none());
         assert_eq!(plain.len(), size);
         sink.write_all(&plain).unwrap();
     }

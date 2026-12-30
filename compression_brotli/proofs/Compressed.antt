@@ -1,0 +1,69 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Compressed {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_brotli.crate.needs {𝓁} as needs
+from Rattle.compression_brotli.specs.Compressed use forest_from, insert_from, commands_from
+from Rattle.core.specs.Lemmas.Auto use auto
+from Prim.Native.Nat use suc, ◌-◌
+from std.Path use ◌≡◌
+
+-- Relate each loop to the remaining parse, including the partial output,
+-- distance history and next bit. Neither singleton codes nor the terminal
+-- insertion need advance the bit cursor.
+
+pub compressed-forest-returns-in_err-state : needs.compressed-forest-returns-in_err-state-goal
+unfolding forest_from
+compressed-forest-returns-in_err-state known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub compressed-forest-loop-left-preserved : needs.compressed-forest-loop-left-preserved-goal
+unfolding forest_from
+compressed-forest-loop-left-preserved known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub compressed-forest-returns : needs.compressed-forest-returns-goal
+unfolding forest_from
+compressed-forest-returns known =
+  grind auto
+
+pub compressed-insert-returns-in_err-state : needs.compressed-insert-returns-in_err-state-goal
+unfolding insert_from
+compressed-insert-returns-in_err-state known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub compressed-insert-loop-left-preserved : needs.compressed-insert-loop-left-preserved-goal
+unfolding insert_from
+compressed-insert-loop-left-preserved known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub compressed-insert-returns : needs.compressed-insert-returns-goal
+unfolding insert_from
+compressed-insert-returns known =
+  grind auto
+
+pub compressed-body-returns-then-len-expected : needs.compressed-body-returns-then-len-expected-goal
+unfolding commands_from
+compressed-body-returns-then-len-expected known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub compressed-body-returns-in_err-state : needs.compressed-body-returns-in_err-state-goal
+unfolding commands_from
+compressed-body-returns-in_err-state known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub compressed-body-loop-left-preserved : needs.compressed-body-loop-left-preserved-goal
+unfolding commands_from
+compressed-body-loop-left-preserved known =
+  let more : known.loop-left.left ≡ suc (known.loop-left.left - 1) = grind auto in
+  grind (auto, more)
+
+pub compressed-body-returns : needs.compressed-body-returns-goal
+unfolding commands_from
+compressed-body-returns known =
+  grind auto
