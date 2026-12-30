@@ -1,0 +1,87 @@
+//! RFC 7932 §4. Backward references for NPOSTFIX = NDIRECT = 0.
+//! History is the whole decoded prefix, including any inserted literals.
+
+use crate::simple::power;
+
+ghost { use Rattle.compression_brotli.specs.Distance as distance };
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Some, None };
+ghost { from native.List use length, get_or };
+ghost { from std.Path use ◌≡◌ };
+
+pub type Recent = (usize, usize, usize, usize);
+
+/// Most recent first. Initialize once per stream, not once per block.
+pub fn initial() -> Recent
+    ensures { result ≡ distance.initial }
+{
+    (4, 11, 15, 16)
+}
+
+/// Zero means invalid. Resolve before deciding whether the reference
+/// names history or the static dictionary. Codes 4..15 alternate - and +.
+pub fn resolve(recent: Recent, code: usize, extra: usize) -> usize
+    ensures exact { result ≡ distance.resolve recent code extra }
+{
+    if code >= 64 { return 0; }
+    if code >= 16 {
+        let scale = power(1 + (code - 16) / 2);
+        if scale < 2 || scale > 16777216 || extra >= scale { return 0; }
+        return (2 + code % 2) * scale - 3 + extra;
+    }
+    if extra != 0 { return 0; }
+    if code == 0 { return recent.0; }
+    if code == 1 { return recent.1; }
+    if code == 2 { return recent.2; }
+    if code == 3 { return recent.3; }
+    let base = if code < 10 { recent.0 } else { recent.1 };
+    let delta = 1 + (code - 4) % 6 / 2;
+    if code % 2 == 0 {
+        if base <= delta { return 0; }
+        return base - delta;
+    }
+    if base > 16777200 { return 0; }
+    base + delta
+}
+
+fn at(list: &[u8], i: usize) -> u8
+    ensures { result ≡ get_or list.now i 0 }
+{
+    if i < list.len() { list[i] } else { 0 }
+}
+
+// Advance the source along with the destination. A later byte may read
+// from this same copy, even when the distance is just one.
+fn expand(out: &mut Vec<u8>, offset: usize, count: usize)
+    requires history { (1 ≤ offset) × (offset ≤ length out.old) }
+    ensures exact { out.new ≡ distance.copied offset count out.old }
+    ensures size { length out.new ≡ length out.old + count }
+{
+    let mut left = count;
+    while left != 0 {
+        let byte = at(out, out.len() - offset);
+        out.push(byte);
+        left -= 1;
+    }
+}
+
+/// Append exactly count bytes and return the next cache, or leave out
+/// untouched. Window and limit are byte counts. Dictionary references
+/// (including a distance beyond the supplied window) are unsupported.
+pub fn copy(out: &mut Vec<u8>, recent: Recent, code: usize, extra: usize,
+            count: usize, window: usize, limit: usize) -> Option<Recent>
+    ensures exact { (result, out.new) ≡ distance.copy out.old recent code extra count window limit }
+    ensures size { (next : _) → result ≡ Some next → length out.new ≡ length out.old + count }
+    ensures refused { result ≡ None → out.new ≡ out.old }
+{
+    let offset = resolve(recent, code, extra);
+    if offset == 0 || offset > out.len() || offset > window || offset > 16777200 {
+        return None;
+    }
+    // The largest meta-block has six length nibbles (MLEN-1).
+    if count < 2 || count > 16777216 { return None; }
+    if out.len() > limit || count > limit - out.len() { return None; }
+    expand(out, offset, count);
+    if code == 0 { return Some(recent); }
+    Some((offset, recent.0, recent.1, recent.2))
+}

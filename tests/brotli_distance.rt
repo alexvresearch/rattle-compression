@@ -1,0 +1,67 @@
+use compression::brotli::{distance, simple::decode};
+
+fn accepted(stream: &[u8], plain: &[u8]) {
+    assert_eq!(decode(stream, plain.len()).as_deref(), Some(plain));
+    for end in 0..stream.len() {
+        assert!(decode(&stream[..end], plain.len()).is_none());
+    }
+    let mut trailing = stream.to_vec();
+    trailing.push(0);
+    assert!(decode(&trailing, plain.len()).is_none());
+}
+
+fn main() {
+    // Brotli 1.2.1 -q 4 -w 22, explicit short code 6 and implicit code 0.
+    accepted(&[27, 63, 0, 0, 164, 194, 196, 226, 154, 48, 80],
+        b"abababababababababababababababababababababababababababababababab");
+    accepted(&[27, 63, 0, 0, 164, 194, 196, 226, 140, 0, 140, 1],
+        b"aabbaabbaabbaabbaabbaabbaabbaabbaabbaabbaabbaabbaabbaabbaabbaabb");
+
+    // Reference-decoded streams. Distance extra bits follow all seed bits.
+    accepted(&[27, 11, 0, 0, 164, 194, 196, 2, 154, 128, 24], b"abababababab");
+    accepted(&[27, 11, 0, 0, 164, 194, 196, 194, 148, 32, 24], b"aabbabbabbab");
+    accepted(&[27, 11, 0, 0, 164, 194, 196, 194, 148, 136, 56], b"aabbaabbaabb");
+    // Implicit distance ignores the singleton distance tree, even symbol 17.
+    accepted(&[27, 11, 0, 0, 164, 194, 196, 194, 132, 136, 24], b"aabbaabbaabb");
+    // Last byte contains just the zero extra bit. Truncation must fail.
+    let mut plane = [b'b'; 72];
+    plane[0] = b'a';
+    accepted(&[27, 71, 0, 0, 164, 194, 196, 2, 178, 128, 128, 0], &plane);
+    // Valid dictionary references decode to aabbcampaign and aabbposition.
+    // This reader accepts history copies only.
+    for hi in [8u8, 144] {
+        assert!(decode(&[27, 11, 0, 0, 164, 194, 196, 194, 148, hi, 24], 12).is_none());
+    }
+    // Nonzero padding after the copy makes this stream malformed.
+    assert!(decode(&[27, 11, 0, 0, 164, 194, 196, 194, 148, 136, 120], 12).is_none());
+    assert!(decode(&[27, 10, 0, 0, 164, 194, 196, 194, 148, 32, 24], 11).is_none());
+
+    let recent = distance::initial();
+    for (code, want) in [4usize, 11, 15, 16, 3, 5, 2, 6, 1, 7, 10, 12, 9, 13, 8, 14].iter().enumerate() {
+        assert_eq!(distance::resolve(recent, code, 0), *want);
+    }
+    assert_eq!(distance::resolve(recent, 18, 3), 8);
+    assert_eq!(distance::resolve(recent, 63, 16777215), 67108860);
+    assert_eq!(distance::resolve(recent, 63, 16777216), 0);
+    assert_eq!(distance::resolve(recent, usize::MAX, 0), 0);
+    assert_eq!(distance::resolve((1, 2, 3, 4), 4, 0), 0);
+    assert_eq!(distance::resolve((1, 2, 3, 4), 14, 0), 0);
+
+    let mut out = b"abcd".to_vec();
+    for (code, extra, count, window, limit) in [
+        (0usize, 0usize, 8usize, 3usize, 12usize), (0, 0, 8, 4, 11),
+        (0, 0, 8, 4, 3), (0, 0, usize::MAX, 4, 12), (0, 0, 1, 4, 12),
+        (0, 0, 16777217, 4, usize::MAX), (1, 0, 8, 16, 12), (6, 1, 8, 4, 12), (16, 2, 8, 4, 12),
+    ] {
+        assert_eq!(distance::copy(&mut out, recent, code, extra, count, window, limit), None);
+        assert_eq!(out.as_slice(), b"abcd");
+    }
+    assert_eq!(distance::copy(&mut out, recent, 0, 0, 8, 4, 12), Some(recent));
+    assert_eq!(out.as_slice(), b"abcdabcdabcd");
+    let next = distance::copy(&mut out, recent, 6, 0, 5, 4, 17).unwrap();
+    assert_eq!(next, (2, 4, 11, 15));
+    assert_eq!(out.as_slice(), b"abcdabcdabcdcdcdc");
+    assert_eq!(distance::copy(&mut out, next, 1, 0, 2, 4, 19), Some((4, 2, 4, 11)));
+    assert_eq!(out.as_slice(), b"abcdabcdabcdcdcdcdc");
+    println!("Brotli short codes, overlapping history and exact limits ok");
+}

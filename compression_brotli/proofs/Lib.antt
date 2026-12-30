@@ -1,5 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Distance
 pub mod Simple
 pub mod Runs
 use Rattle.compression_brotli.crate.needs {𝓁} as needs

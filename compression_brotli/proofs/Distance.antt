@@ -1,0 +1,35 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Distance {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, suc, zero, ◌-◌, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_exact_clones
+from Rattle.compression_brotli.crate.needs use distance-at-returns-goal, distance-expand-loop-left-preserved-goal
+from Rattle.compression_brotli.specs.Distance use copied
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, get_or, get_or-eq_default, length, length-append
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+got : (list : List ℕ) (i : ℕ) {it : ℕ} → get_elem? list i ≡ Some it → get_or list i 0 ≡ it
+got [] _ is = absurd (grind only is)
+got (_ ∷ _) zero is = grind only is
+got (_ ∷ rest) (suc i) is = got rest i is
+
+pub distance-at-returns : distance-at-returns-goal {𝓁}
+distance-at-returns known = elim known.if-i-len.branch [
+    inl way ↦ way.value-is ∙ sym (got known.args.list.now known.args.i way.element-list.is)
+  | inr way ↦ way.value-is ∙ sym (get_or-eq_default known.args.list.now 0 (omega (way.if-i-len.is, known.len.ensures.value)))
+  ]
+
+step : (offset left : ℕ) (out : List ℕ) → 0 < left →
+    copied offset left out ≡ copied offset (left - 1) (out ++ [ get_or out (length out - offset) 0 ])
+step _ zero _ positive = absurd (omega positive)
+step offset (suc n) out _ =
+    let fewer : suc n - 1 ≡ n = omega in
+    ap (λ count. copied offset count (out ++ [ get_or out (length out - offset) 0 ])) (sym fewer)
+
+pub distance-expand-loop-left-preserved : distance-expand-loop-left-preserved-goal {𝓁}
+distance-expand-loop-left-preserved known =
+    let one = step known.args.offset known.loop-left.left known.loop-left.out (grind only known.loop-left-test.is) in
+    grind (auto, with_exact_clones, length-append, one)

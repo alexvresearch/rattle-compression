@@ -1,0 +1,43 @@
+mod Distance where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from std.Bool use cond, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+
+abbrev pub initial : ℕ × ℕ × ℕ × ℕ
+initial = (4, 11, 15, 16)
+
+abbrev pub resolve : (ℕ × ℕ × ℕ × ℕ) → ℕ → ℕ → ℕ
+resolve recent code extra =
+  let scale = 2 ^ (1 + (code - 16) / 2) in
+  let base = cond (ltb code 10) recent.0 recent.1 in
+  let delta = 1 + (code - 4) % 6 / 2 in
+  cond (leb 64 code) 0
+    (cond (leb 16 code)
+      (cond (ltb scale 2 || ltb 16777216 scale || leb scale extra) 0
+        ((2 + code % 2) * scale - 3 + extra))
+      (cond (ltb 0 extra) 0
+        (cond (eqb code 0) recent.0
+        (cond (eqb code 1) recent.1
+        (cond (eqb code 2) recent.2
+        (cond (eqb code 3) recent.3
+          (cond (eqb (code % 2) 0) (base - delta)
+            (cond (ltb 16777200 base) 0 (base + delta)))))))))
+
+-- One byte at a time from the growing prefix, including overlapping copies.
+abbrev pub copied : ℕ → ℕ → List ℕ → List ℕ
+copied _ zero out = out
+copied offset (suc count) out = copied offset count (out ++ [ get_or out (length out - offset) 0 ])
+
+abbrev pub copy : List ℕ → (ℕ × ℕ × ℕ × ℕ) → ℕ → ℕ → ℕ → ℕ → ℕ →
+  Option (ℕ × ℕ × ℕ × ℕ) × List ℕ
+copy out recent code extra count window limit =
+  let offset = resolve recent code extra in
+  let next = cond (eqb code 0) recent (offset, recent.0, recent.1, recent.2) in
+  cond (eqb offset 0 || ltb (length out) offset || ltb window offset || ltb 16777200 offset)
+    (none, out)
+    (cond (ltb count 2 || ltb 16777216 count || ltb limit (length out) || ltb (limit - length out) count)
+      (none, out) (some next, copied offset count out))

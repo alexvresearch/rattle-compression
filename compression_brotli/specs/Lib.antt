@@ -1,3 +1,4 @@
+pub mod Distance
 pub mod Simple
 pub mod Runs
 

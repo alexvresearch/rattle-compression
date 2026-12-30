@@ -1,6 +1,8 @@
 //! A single compressed RFC 7932 meta-block with simple prefix codes.
 //! This decoder is intentionally separate from the stored-block reader.
 
+use crate::distance;
+
 ghost { use Rattle.compression_brotli.specs.Simple as simple };
 ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌, ◌^◌ };
 ghost { from RattleGenerated.Prelude use Some };
@@ -16,7 +18,7 @@ fn byte(input: &[u8], i: usize) -> usize
 }
 
 #[inline(always)]
-fn power(n: usize) -> usize
+pub(crate) fn power(n: usize) -> usize
     requires fits { n < 64 }
     ensures { (result ≡ 2 ^ n) × (0 < result) }
 {
@@ -120,9 +122,55 @@ fn pair(input: &[u8], size: usize) -> Option<Vec<u8>>
     Some(out)
 }
 
+// Normalize §5 rows to the existing one-literal copy table. The first
+// two rows omit the distance and have only the first 16 copy codes.
+fn layout(command: usize) -> (usize, usize)
+    ensures exact { result ≡ simple.layout command }
+    ensures small { result.0 ≤ 4 }
+{
+    let insert = command / 8 % 8;
+    if command < 128 && insert == 4 { return (4, command + 104); }
+    if command >= 128 && insert == 2 { return (2, command - 8); }
+    if command >= 128 && insert == 4 { return (4, command - 24); }
+    (0, 0)
+}
+
+// A singleton command tree and distance tree consume no payload bits.
+// Copy length extras precede literal codes. Distance extras follow them.
+fn repeated(input: &[u8], size: usize) -> Option<Vec<u8>>
+    requires bounded { (5 < size) × (size ≤ 65536) }
+    ensures exact { result ≡ simple.repeated input.now size }
+    ensures count { (out : _) → result ≡ Some out → length out ≡ size }
+{
+    if bits(input, 57, 4) != 1 || bits(input, 71, 4) != 1 { return None; }
+    let command = bits(input, 61, 10);
+    let (insert, normalized) = layout(command);
+    let (base, width) = copy_code(normalized);
+    if base == 0 || size - insert < base { return None; }
+    if bits(input, 81, width) != size - insert - base { return None; }
+    let code = if command < 128 { 0 } else { bits(input, 75, 6) };
+    // Normal codes above 17 have distance >= 5, beyond either seed.
+    if code > 17 { return None; }
+    let extra_width = if code >= 16 { 1 } else { 0 };
+    let pos = 81 + width;
+    if !finished(input, pos + insert + extra_width) { return None; }
+    let extra = bits(input, pos + insert, extra_width);
+    let a = bits(input, 41, 8) as u8;
+    let b = bits(input, 49, 8) as u8;
+    if a == b { return None; }
+    let mut out = vec![
+        symbol(input, pos, a, b), symbol(input, pos + 1, a, b),
+        symbol(input, pos + 2, a, b), symbol(input, pos + 3, a, b),
+    ];
+    out.truncate(insert);
+    distance::copy(&mut out, distance::initial(), code, extra, size - insert, 4194288, size)?;
+    Some(out)
+}
+
 /// Decode one last, compressed WBITS=22 block of exactly `expected` bytes.
 /// Accept one or two literal symbols with a final insertion of 1..=5
-/// bytes, or a singleton seed followed by one distance-one copy. Only
+/// bytes, a singleton seed and distance-one copy, or a two-symbol tree
+/// with a two- or four-byte seed and one history copy (MLEN > 5). Only
 /// simple singleton command and distance trees, one block type per
 /// category, no direct or postfix distances and one tree per context map
 /// are supported. Missing bytes, nonzero padding, trailing data, unsupported
@@ -138,6 +186,9 @@ pub fn decode(input: &[u8], expected: usize) -> Option<Vec<u8>>
     if bits(input, 24, 9) != 0 || bits(input, 35, 2) != 0 { return None; }
     let tree = bits(input, 37, 4);
     if tree == 1 { return single(input, expected); }
-    if tree == 5 { return pair(input, expected); }
+    if tree == 5 {
+        if expected > 5 { return repeated(input, expected); }
+        return pair(input, expected);
+    }
     None
 }

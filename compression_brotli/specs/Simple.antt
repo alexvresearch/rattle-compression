@@ -2,6 +2,7 @@
 mod Simple where
 
 from Prim.Native.Nat use min, max, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+use Rattle.compression_brotli.specs.Distance as distance
 from native.Bool use eqb, leb, ltb
 from native.List use get_or, length, replicate, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -66,10 +67,40 @@ pair input size =
         (some (take size [ symbol input 81 a b, symbol input 82 a b, symbol input 83 a b,
                            symbol input 84 a b, symbol input 85 a b ]))))
 
+abbrev pub layout : ℕ → ℕ × ℕ
+layout command =
+  let insert = command / 8 % 8 in
+  cond (ltb command 128 && eqb insert 4) (4, command + 104)
+    (cond (leb 128 command && eqb insert 2) (2, command - 8)
+      (cond (leb 128 command && eqb insert 4) (4, command - 24) (0, 0)))
+
+abbrev pub repeated : List ℕ → ℕ → Option (List ℕ)
+repeated input size =
+  let command = field input 61 10 in
+  let row = layout command in
+  let insert = row.0 in
+  let parts = copy_code row.1 in
+  let code = cond (ltb command 128) 0 (field input 75 6) in
+  let width = cond (leb 16 code) 1 0 in
+  let pos = 81 + parts.1 in
+  let extra = field input (pos + insert) width in
+  let a = field input 41 8 % 256 in
+  let b = field input 49 8 % 256 in
+  let seed = take insert [ symbol input pos a b, symbol input (pos + 1) a b,
+                           symbol input (pos + 2) a b, symbol input (pos + 3) a b ] in
+  let answer = distance.copy seed distance.initial code extra (size - insert) 4194288 size in
+  cond (not (eqb (field input 57 4) 1) || not (eqb (field input 71 4) 1)) none
+    (cond (eqb parts.0 0 || ltb (size - insert) parts.0) none
+      (cond (not (eqb (field input 81 parts.1) (size - insert - parts.0))) none
+        (cond (ltb 17 code) none
+          (cond (not (finished input (pos + insert + width))) none
+            (cond (eqb a b) none
+              (elim answer.0 [ none ↦ none | some _ ↦ some answer.1 ]))))))
+
 abbrev pub decoded : List ℕ → ℕ → Option (List ℕ)
 decoded input size =
   cond (eqb size 0 || ltb 65536 size) none
     (cond (not (eqb (field input 0 8) 27) || not (eqb (field input 8 16) (size - 1))) none
       (cond (not (eqb (field input 24 9) 0) || not (eqb (field input 35 2) 0)) none
         (cond (eqb (field input 37 4) 1) (single input size)
-          (cond (eqb (field input 37 4) 5) (pair input size) none))))
+          (cond (eqb (field input 37 4) 5) (cond (ltb 5 size) (repeated input size) (pair input size)) none))))

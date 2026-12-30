@@ -1,14 +1,19 @@
 from RattleGenerated.Prelude use ThisTarget, Some
 mod Simple {𝓁} ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use zero, suc, ℕ, ◌%◌, ◌*◌, ◌^◌, ◌<◌
-from Rattle.compression_brotli.crate.needs use simple-byte-returns-goal, simple-power-returns-goal
+from Prim.Native.Nat use zero, suc, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌*◌, ◌^◌, ◌<◌
+from Rattle.compression_brotli.crate.needs use simple-byte-returns-goal, simple-power-returns-goal, simple-repeated-returns-clause-exact-goal
+from Rattle.compression_brotli.specs.Distance use copy, initial
+from Rattle.compression_brotli.specs.Simple use copy_code, field, finished, layout, repeated, symbol
+from native.Bool use eqb, leb, ltb
+from std.Bool use cond, false, not, true, ◌||◌
+from std.Option use Option, none, some
 from native.Bits use two-pow-lt-two-pow, two-pow-pos
-from native.List use get_elem?, get_or, get_or-eq_default
+from native.List use get_elem?, get_or, get_or-eq_default, take
 from native.Nat use mod-eq_of_lt
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
-from std.Path use sym, subst, ◌≡◌, ◌∙◌
+from std.Path use ap, sym, subst, ◌≡◌, ◌∙◌
 
 present : (input : List ℕ) (i : ℕ) {x : ℕ} → get_elem? input i ≡ Some x → get_or input i 0 ≡ x
 present [] _ found = absurd (grind only found)
@@ -34,3 +39,105 @@ simple-power-returns known =
     let exact = shift-exact n known.requires.fits in
     rw known.wide_words.address_space
       (exact, subst (λ value. 0 < value) (sym exact) (two-pow-pos n))
+
+-- A successful history copy returns a cache and leaves the bytes in the
+-- mutable vector. Project both fields together before eliminating the cache.
+output : (Option (ℕ × ℕ × ℕ × ℕ) × List ℕ) → Option (List ℕ)
+output pair = elim pair.0 [ none ↦ none | some _ ↦ some pair.1 ]
+
+matches-count : (x y : ℕ) → x ≡ y → not (eqb x y) ≡ false
+matches-count x y same = grind only same
+
+pub simple-repeated-returns-clause-exact : simple-repeated-returns-clause-exact-goal {𝓁}
+unfolding output
+simple-repeated-returns-clause-exact known =
+    let input = known.args.input.now in
+    let size = known.args.size in
+    let command = known.bits-command.result in
+    let code = known.if-command-lt128.code in
+    let code-is : code ≡ cond (ltb command 128) 0 (field input 75 6) =
+          elim known.if-command-lt128.branch [
+            inl way ↦ grind only (way.if-command-lt128.is, way.code-is)
+          | inr way ↦ grind only (way.if-command-lt128.is, way.bits-code.ensures.value, way.code-is)
+          ] in
+    let width-is : known.if-code-ge16.extra_width ≡ cond (leb 16 code) 1 0 =
+          elim known.if-code-ge16.branch [
+            inl way ↦ grind only (way.if-code-ge16.is, way.extra_width-is)
+          | inr way ↦ grind only (way.if-code-ge16.is, way.extra_width-is)
+          ] in
+    let answer = copy known.borrow-truncate.new known.initial.result code known.bits-extra.result
+                      (size - known.layout-insert.result.0) 4194288 size in
+    let success : output answer ≡ some known.borrow-copy.new =
+          ap output (sym known.copy.ensures.exact)
+          ∙ ap (λ it. elim it as (λ _. Option (List ℕ)) [
+              none ↦ none | some _ ↦ some known.borrow-copy.new ]) known.in_ok-copy.is in
+    let row = layout (field input 61 10) in
+    let row-is = known.layout-insert.ensures.exact ∙ ap layout known.bits-command.ensures.value in
+    let insert = row.0 in
+    let insert-is = ap (λ it. it.0) row-is in
+    let parts = copy_code row.1 in
+    let parts-is = known.copy_code-base.ensures.value ∙ ap (λ it. copy_code it.1) row-is in
+    let pos = 81 + parts.1 in
+    let pos-is = known.pos.is ∙ ap (λ it. 81 + it.1) parts-is in
+    let distance = cond (ltb (field input 61 10) 128) 0 (field input 75 6) in
+    let distance-is = code-is ∙ ap (λ it. cond (ltb it 128) 0 (field input 75 6)) known.bits-command.ensures.value in
+    let width = cond (leb 16 distance) 1 0 in
+    let bits-is = width-is ∙ ap (λ it. cond (leb 16 it) 1 0) distance-is in
+    let a = field input 41 8 % 256 in
+    let b = field input 49 8 % 256 in
+    let a-is : known.a.result ≡ a = sym (mod-eq_of_lt known.a.range)
+          ∙ ap (λ it. it % 256) (known.a.is ∙ known.bits-3.ensures.value) in
+    let b-is : known.b.result ≡ b = sym (mod-eq_of_lt known.b.range)
+          ∙ ap (λ it. it % 256) (known.b.is ∙ known.bits-4.ensures.value) in
+
+    -- Discharge the six rejection tests without expanding the distance copy.
+    let header : (not (eqb (field input 57 4) 1) || not (eqb (field input 71 4) 1)) ≡ false =
+          grind only (known.bits.ensures.value, known.if-bits-ne1.is,
+            known.bits-else-bits-ne1.ensures.value, known.if-bits-ne1-else-bits-ne1.is) in
+    let room : (eqb known.copy_code-base.result.0 0 ||
+          ltb (size - known.layout-insert.result.0) known.copy_code-base.result.0) ≡ false =
+          grind only (known.if-base-eq0.is, known.if-size-base.is) in
+    let room-is : (eqb known.copy_code-base.result.0 0 || ltb (size - known.layout-insert.result.0) known.copy_code-base.result.0)
+          ≡ (eqb parts.0 0 || ltb (size - insert) parts.0) =
+          λ i. eqb (parts-is i).0 0 || ltb (size - insert-is i) (parts-is i).0 in
+    let fits = sym room-is ∙ room in
+    let length-is : field input 81 parts.1 ≡ size - insert - parts.0 =
+          sym (known.bits-2.ensures.value ∙ ap (λ it. field input 81 it.1) parts-is)
+          ∙ known.if-bits-size.is ∙ (λ i. size - insert-is i - (parts-is i).0) in
+    let count : not (eqb (field input 81 parts.1) (size - insert - parts.0)) ≡ false =
+          matches-count (field input 81 parts.1) (size - insert - parts.0) length-is in
+    let allowed : ltb 17 distance ≡ false =
+          sym (ap (ltb 17) distance-is) ∙ (let valid : ltb 17 code ≡ false = grind only known.if-code-gt17.is in valid) in
+    let complete : finished input (pos + insert + width) ≡ true =
+          sym (known.finished.ensures.value ∙ (λ i. finished input (pos-is i + insert-is i + bits-is i)))
+          ∙ known.if-not-finished.is in
+    let equal-is : eqb known.a.result known.b.result ≡ eqb a b = λ i. eqb (a-is i) (b-is i) in
+    let distinct : eqb a b ≡ false =
+          sym equal-is
+          ∙ (let different : eqb known.a.result known.b.result ≡ false = grind only known.if-a-b.is in different) in
+
+    let symbols = [ symbol input pos a b, symbol input (pos + 1) a b,
+                    symbol input (pos + 2) a b, symbol input (pos + 3) a b ] in
+    let values : known.vec!from_array-out.result ≡ symbols = known.vec!from_array-out.ensures.value
+          ∙ (λ i. [ known.vec!symbol.ensures.value i, known.vec!symbol-2.ensures.value i,
+                    known.vec!symbol-3.ensures.value i, known.vec!symbol-4.ensures.value i ])
+          ∙ (λ i. [ symbol input (pos-is i) (a-is i) (b-is i),
+                    symbol input (pos-is i + 1) (a-is i) (b-is i),
+                    symbol input (pos-is i + 2) (a-is i) (b-is i),
+                    symbol input (pos-is i + 3) (a-is i) (b-is i) ]) in
+    let seed : known.borrow-truncate.new ≡ take insert symbols =
+          known.truncate.ensures.keeps ∙ (λ i. take (insert-is i) (values i)) in
+    let extra : known.bits-extra.result ≡ field input (pos + insert) width =
+          known.bits-extra.ensures.value ∙ (λ i. field input (pos-is i + insert-is i) (bits-is i)) in
+    let copied : answer ≡ copy (take insert symbols) initial distance (field input (pos + insert) width)
+                           (size - insert) 4194288 size =
+          λ i. copy (seed i) (known.initial.ensures.value i) (distance-is i) (extra i)
+                    (size - insert-is i) 4194288 size in
+    let accepted : repeated input size ≡ output answer =
+          λ i. cond (header i) none
+            (cond (fits i) none
+              (cond (count i) none
+                (cond (allowed i) none
+                  (cond (not (complete i)) none
+                    (cond (distinct i) none (output ((sym copied) i))))))) in
+    sym (accepted ∙ success)

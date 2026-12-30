@@ -5,6 +5,7 @@
 #![never_panics]
 #![total]
 
+pub mod distance;
 pub mod simple;
 pub mod runs;
 

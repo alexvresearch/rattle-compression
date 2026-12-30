@@ -75,6 +75,24 @@ For a literal-only insertion the command symbol must equal
 `8 × expected` and the unused distance tree must contain only symbol
 zero. Other valid encodings of the same bytes can return `None`.
 
+A two-symbol tree can also insert two or four seed bytes and copy
+from that history for a total of 6 to 65,536 bytes. For example, a
+four-byte insertion of `aabb` and an implicit distance of four can
+produce `aabbaabbaabb`. This requires one command and one distance
+symbol, with no direct or postfix distances. See the
+[overlapping copy tests](tests/brotli_distance.rt).
+
+For a decoder that already has the inserted literals in `out`, initialize
+`recent` with `brotli::distance::initial()` once per stream.
+`distance::resolve(recent, code, extra)` converts a symbol to a byte
+distance or zero for an invalid code or extra value.
+`distance::copy(&mut out, recent, code, extra, count, window, limit)`
+returns the next four distances, most recent first, after appending
+`count` bytes (2 to 16,777,216). Pass zero for both code and extra for implicit reuse.
+The window is measured in bytes (4,194,288 for WBITS 22) and the limit
+includes the prefix. A failed copy returns `None` and leaves the bytes
+unchanged. References to the static dictionary are unsupported.
+
 The decoder checks the length before constructing the result. A missing
 byte, unsupported encoding, mismatched size or extra data yields `None`.
 The exact length is required even when more space is available. Use

@@ -4,6 +4,7 @@
 
 - [Read simple compressed blocks](API.md#reading-a-small-compressed-block) and
   encode a repeated byte without allocating the uncompressed input.
+  The reader supports overlapping copies from two- and four-byte seeds.
 - [Write stored Brotli streams](API.md#stored-brotli-streams-unreleased-on-main)
   in one call or in pieces. Read that subset under a total output limit.
 - [Read DEFLATE, zlib and GZIP in pieces](API.md#reading-in-pieces-unreleased-on-main) of any size,
