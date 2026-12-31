@@ -221,8 +221,9 @@ added-more (first ∷ rest) part = ap (λ it. first.2 ++ it) (added-more rest pa
 
 -- ---- The writer's own results
 
-pub encode-after_seed-returns-clause-size : needs.encode-after_seed-returns-clause-size-goal {𝓁}
-encode-after_seed-returns-clause-size known = grind auto
+-- A list in memory takes less than half of all addresses, which leaves room for a seed.
+both-fit : (dictionary input : List ℕ) {addresses : ℕ} → 2 * length input < addresses → addresses ≡ 18446744073709551616 → length (history_tail dictionary) + length input ≤ 18446744073709551615
+both-fit dictionary input room all = let short = tail-length dictionary in omega (room, all, short)
 
 -- A block for the seed and the input together, from the end of the seed on.
 from-seed : (seed input all block : List ℕ) (from : ℕ) → from ≡ length seed → all ≡ seed ++ input → IsBlock 0 (take from all) block all → IsBlock 0 seed block (seed ++ input)
@@ -241,7 +242,7 @@ encode-encode_block_with-returns-clause-read known =
   let seed = known.index-seed.result.now in let input = known.args.input.now in
   let seed-is : seed ≡ history_tail known.args.dictionary.now = grind auto in
   block-with-back known.args.dictionary.now known.encode_from.result input (length input) (encode-encode_block_with-returns-clause-format known) omega
-    (let one = ap length known.after_seed.ensures.value ∙ length-append seed input in let two = ap length seed-is in omega (one, two, known.after_seed.ensures.size))
+    (both-fit known.args.dictionary.now known.args.input.now known.ranges.input-length known.wide_words.address_space)
 
 pub encode-seeded_chunk-returns : needs.encode-seeded_chunk-returns-goal {𝓁}
 encode-seeded_chunk-returns known =
@@ -310,8 +311,9 @@ encode-frame_after-returns-clause-format known =
   , good
   , sym (read ∙ take-past input known.loop-pos.pos done) )
 
-pub encode-encode_frame_with-returns-clause-read : needs.encode-encode_frame_with-returns-clause-read-goal {𝓁}
-encode-encode_frame_with-returns-clause-read known fits =
+pub encode-encode_frame_with-returns : needs.encode-encode_frame_with-returns-goal {𝓁}
+encode-encode_frame_with-returns known =
+  let fits : length (history_tail known.args.dictionary.now) + length known.args.input.now ≤ 18446744073709551615 = both-fit known.args.dictionary.now known.args.input.now known.ranges.input-length known.wide_words.address_space in
   let dictionary = known.args.dictionary.now in let id = known.args.id in let input = known.args.input.now in
   let seed-is : known.index-seed.result.now ≡ history_tail dictionary = grind auto in
   elim known.if-len-le65536.branch [

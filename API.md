@@ -526,7 +526,7 @@ let back = lz4::decode_frame_with(typical, None, &packed, 4096).unwrap();
 ```
 
 - It is proved that the reader gives the input back with the same dictionary and `id`, for
-  any dictionary, input and level. For frames the proof covers less than 2^64 bytes in all.
+  any dictionary, input and level.
 - `lz4 -d -D typical.txt` opens the frames. They declare the content's size and carry a
   checksum of it, so a wrong dictionary that changes the content is noticed.
 - Every block starts from the dictionary alone, so they can be read in any order.

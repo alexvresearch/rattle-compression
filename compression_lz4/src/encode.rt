@@ -139,13 +139,11 @@ fn encode_from(input: &[u8], from: usize, level: u32) -> Vec<u8>
 
 /// The end of a dictionary that a copy can reach, and then the block.
 fn after_seed(seed: &[u8], block: &[u8]) -> Vec<u8>
-    ensures value { result ≡ seed.now ++ block.now }
-    ensures size { length result ≤ 18446744073709551615 }
+    ensures { result ≡ seed.now ++ block.now }
 {
     let mut all = Vec::with_capacity(seed.len().saturating_add(block.len()));
     all.extend_from_slice(seed);
     all.extend_from_slice(block);
-    let _size = all.len();
     all
 }
 
@@ -283,13 +281,9 @@ fn frame_after(seed: &[u8], id: Option<u32>, input: &[u8], level: u32, code: u8,
 
 /// `encode_frame_at` with copies from a dictionary, of which the last 65,535
 /// bytes count. The frame names the dictionary if there is an `id`.
-/// `decode_frame_with` and the same dictionary and `id` give the input back. The
-/// theorem asks for less than 2^64 bytes in both, more than any memory holds.
+/// `decode_frame_with` and the same dictionary and `id` give the input back.
 pub fn encode_frame_with(dictionary: &[u8], id: Option<u32>, input: &[u8], level: u32) -> Vec<u8>
-    ensures read {
-        length (specs.history_tail dictionary.now) + length input.now ≤ 18446744073709551615
-        → specs.frame_with dictionary.now id result (length input.now) ≡ Some input.now
-    }
+    ensures { specs.frame_with dictionary.now id result (length input.now) ≡ Some input.now }
 {
     let seed = &dictionary[dictionary.len().saturating_sub(65535)..];
     if input.len() <= 65536 { frame_after(seed, id, input, level, 0x40, 65536) } else { frame_after(seed, id, input, level, 0x70, 4_194_304) }
