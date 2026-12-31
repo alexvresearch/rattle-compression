@@ -11,6 +11,7 @@ pub mod Back
 pub mod Search
 pub mod Sequence
 pub mod Seeded
+pub mod Primed
 pub mod Hashing
 pub mod Chunks
 pub mod Sliding

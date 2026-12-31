@@ -109,12 +109,21 @@ pub fn encode_block_at(input: &[u8], level: u32) -> Vec<u8>
     ensures format { specs.IsBlock 0 [] result input.now }
     ensures read { specs.block_read (length input.now) result ≡ Some input.now }
 {
-    if level < 2 { return encode_block(input); }
+    if level < 2 { encode_block(input) } else { encode_from(input, 0, level) }
+}
+
+/// Encode what comes from this place on. Copies can reach what is before it.
+#[inline(never)]
+fn encode_from(input: &[u8], from: usize, level: u32) -> Vec<u8>
+    requires inside { from ≤ length input.now }
+    ensures { specs.IsBlock 0 (take from input.now) result input.now }
+{
     let mut out = Vec::new();
-    let mut anchor = 0;
-    if input.len() >= 13 {
+    let mut anchor = from;
+    let rest = input.len() - from;
+    if rest >= 13 {
         let mut places = Places::new(level);
-        let mut pos = 0;
+        let mut pos = from;
         while pos <= input.len() - 12 {
             let Some((start, at)) = places.find(input, pos) else { pos += 1; continue; };
             if start > input.len() - 12 { pos += 1; continue; }
@@ -126,6 +135,29 @@ pub fn encode_block_at(input: &[u8], level: u32) -> Vec<u8>
     }
     literals(&mut out, &input[anchor..], 0);
     out
+}
+
+/// The end of a dictionary that a copy can reach, and then the block.
+fn after_seed(seed: &[u8], block: &[u8]) -> Vec<u8>
+    ensures value { result ≡ seed.now ++ block.now }
+    ensures size { length result ≤ 18446744073709551615 }
+{
+    let mut all = Vec::with_capacity(seed.len().saturating_add(block.len()));
+    all.extend_from_slice(seed);
+    all.extend_from_slice(block);
+    let _size = all.len();
+    all
+}
+
+/// `encode_block_at` with copies from a dictionary, of which the last 65,535
+/// bytes count. `decode_block_with` and the same dictionary give the input back.
+/// The block doesn't say that it needs one.
+pub fn encode_block_with(dictionary: &[u8], input: &[u8], level: u32) -> Vec<u8>
+    ensures format { specs.IsBlock 0 (specs.history_tail dictionary.now) result (specs.history_tail dictionary.now ++ input.now) }
+    ensures read { specs.block_with dictionary.now result (length input.now) ≡ Some input.now }
+{
+    let seed = &dictionary[dictionary.len().saturating_sub(65535)..];
+    encode_from(&after_seed(seed, input), seed.len(), level)
 }
 
 /// `encode_block_at` with the choice for level 1 made here, which is faster.
@@ -198,6 +230,69 @@ pub fn encode_frame_at(input: &[u8], level: u32) -> Vec<u8>
 {
     // Larger blocks let copies reach further back.
     if input.len() <= 65536 { frame(input, level, 0x40, 65536) } else { frame(input, level, 0x70, 4_194_304) }
+}
+
+/// Write one block of a frame that starts after a dictionary, packed if that is shorter.
+fn seeded_chunk(out: &mut Vec<u8>, seed: &[u8], block: &[u8], level: u32, max: usize)
+    requires size { (1 ≤ length block.now) × (length block.now ≤ max) }
+    requires max { max ≤ 4194304 }
+    ensures { specs.SeededBlock seed.now max out.old out.new block.now }
+{
+    let packed = encode_from(&after_seed(seed, block), seed.len(), level);
+    if packed.len() < block.len() {
+        out.extend_from_slice(&(packed.len() as u32).to_le_bytes());
+        out.extend_from_slice(&packed);
+    } else {
+        out.extend_from_slice(&(block.len() as u32 + STORED).to_le_bytes());
+        out.extend_from_slice(block);
+    }
+}
+
+fn seeded_header(out: &mut Vec<u8>, id: Option<u32>, size: usize, code: u8)
+    ensures value { out.new ≡ out.old ++ specs.seeded_header id code size }
+    ensures id { (it : _) → id ≡ Some it → it ≤ 4294967295 }
+{
+    // As in `header`, and an identifier if there is one.
+    let mut described = vec![if id.is_some() { 0x6d } else { 0x6c }, code];
+    described.extend_from_slice(&(size as u64).to_le_bytes());
+    if let Some(id) = id { described.extend_from_slice(&id.to_le_bytes()); }
+    out.extend_from_slice(&MAGIC.to_le_bytes());
+    out.extend_from_slice(&described);
+    out.push((checksum(&described) / 256 % 256) as u8);
+}
+
+fn frame_after(seed: &[u8], id: Option<u32>, input: &[u8], level: u32, code: u8, max: usize) -> Vec<u8>
+    requires short { length seed.now ≤ 65535 }
+    requires max { specs.max_of code ≡ Some max }
+    requires range { (1 ≤ max) × (max ≤ 4194304) }
+    ensures format { specs.IsSeededFrame seed.now id result input.now }
+    ensures id { (it : _) → id ≡ Some it → it ≤ 4294967295 }
+{
+    let mut out = Vec::new();
+    seeded_header(&mut out, id, input.len(), code);
+    let mut pos = 0;
+    while pos < input.len() {
+        let end = pos + (input.len() - pos).min(max);
+        seeded_chunk(&mut out, seed, &input[pos..end], level, max);
+        pos = end;
+    }
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&checksum(input).to_le_bytes());
+    out
+}
+
+/// `encode_frame_at` with copies from a dictionary, of which the last 65,535
+/// bytes count. The frame names the dictionary if there is an `id`.
+/// `decode_frame_with` and the same dictionary and `id` give the input back. The
+/// theorem asks for less than 2^64 bytes in both, more than any memory holds.
+pub fn encode_frame_with(dictionary: &[u8], id: Option<u32>, input: &[u8], level: u32) -> Vec<u8>
+    ensures read {
+        length (specs.history_tail dictionary.now) + length input.now ≤ 18446744073709551615
+        → specs.frame_with dictionary.now id result (length input.now) ≡ Some input.now
+    }
+{
+    let seed = &dictionary[dictionary.len().saturating_sub(65535)..];
+    if input.len() <= 65536 { frame_after(seed, id, input, level, 0x40, 65536) } else { frame_after(seed, id, input, level, 0x70, 4_194_304) }
 }
 
 /// Incremental LZ4 frame with independent blocks. The caller owns the

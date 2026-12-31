@@ -268,7 +268,7 @@ encode-frame-loop-pos-preserved known =
     , good-more true known.args.max [] chunks chunk good (subst (λ it. GoodChunk true known.args.max it chunk) (sym read) (good-one (take pos input)))
     , end-more [] chunks chunk ∙ next ) )
 
-take-past : (list : List ℕ) (n : ℕ) → length list ≤ n → take n list ≡ list
+pub take-past : (list : List ℕ) (n : ℕ) → length list ≤ n → take n list ≡ list
 take-past [] zero _ = refl
 take-past [] (suc _) _ = refl
 take-past (_ ∷ _) zero is = absurd (omega is)

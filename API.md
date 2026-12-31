@@ -510,6 +510,30 @@ declares a larger size is refused before any block is read.
 The call holds a copy of the used dictionary bytes together with the
 output, so its working memory is up to 65,535 bytes more than the limit.
 
+## Writing LZ4 with a dictionary
+
+| Call | What it makes |
+| --- | --- |
+| `lz4::encode_frame_with(dictionary, id, input, level)` | A frame, which names the dictionary if `id` is `Some` |
+| `lz4::encode_block_with(dictionary, input, level)` | A raw block, with nothing in it that says it needs a dictionary |
+
+Short messages that look alike gain the most, because each can copy from the dictionary
+from its first byte on. Put the most common parts last: only the last 65,535 bytes count.
+
+```rust
+let packed = lz4::encode_frame_with(typical, None, message, 9);
+let back = lz4::decode_frame_with(typical, None, &packed, 4096).unwrap();
+```
+
+- It is proved that the reader gives the input back with the same dictionary and `id`, for
+  any dictionary, input and level. For frames the proof covers less than 2^64 bytes in all.
+- `lz4 -d -D typical.txt` opens the frames. They declare the content's size and carry a
+  checksum of it, so a wrong dictionary that changes the content is noticed.
+- Every block starts from the dictionary alone, so they can be read in any order.
+- The writer goes over the whole used part of the dictionary for each block. A message of 300
+  bytes takes about 9 µs without one, 16 µs with 4 KiB and 110 µs with 64 KiB at level 1.
+- Frames can't be written in pieces with a dictionary yet.
+
 ## Zstandard dictionaries
 
 A `zstd::Dictionary` holds content that a writer and a reader both have before a

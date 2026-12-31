@@ -5,7 +5,7 @@ from Prim.Native.Nat use bit_xor, min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from Rattle.compression_lz4.crate.needs use encode-encode_block-returns-clause-read-goal, encode-encode_block_at-returns-clause-read-goal, encode-frame-returns-clause-read-goal
-from Rattle.compression_lz4.crate.proofs.Blocks {𝓁} use encode-encode_block-returns-clause-format, encode-encode_block_at-returns-clause-format, joined, no-more
+from Rattle.compression_lz4.crate.proofs.Blocks {𝓁} use encode-encode_block-returns-clause-format, joined, no-more
 from Rattle.compression_lz4.crate.proofs.Frames {𝓁} use chunks-more, end-more, good-more, encode-frame-returns-clause-format
 from Rattle.compression_lz4.crate.proofs.Reading {𝓁} use copied-long
 from Rattle.compression_lz4.crate.proofs.Steps {𝓁} use frame-is, good-copy, larger, with-length, within
@@ -22,46 +22,46 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- What the writer makes, the reader takes.
 
-never : {A : Type 0} {it : A} → none ≡ some it → ⊥
+pub never : {A : Type 0} {it : A} → none ≡ some it → ⊥
 never is = grind only is
 
-no-such : true ≡ false → ⊥
+pub no-such : true ≡ false → ⊥
 no-such is = grind only is
 
-not-same : (a b : ℕ) → (a ≡ b → ⊥) → eqb a b ≡ false
+pub not-same : (a b : ℕ) → (a ≡ b → ⊥) → eqb a b ≡ false
 not-same a b is = grind only is
 
-same-as : (a b : ℕ) → a ≡ b → eqb a b ≡ true
+pub same-as : (a b : ℕ) → a ≡ b → eqb a b ≡ true
 same-as a b is = grind only is
 
-up-to : (a b : ℕ) → a ≤ b → leb a b ≡ true
+pub up-to : (a b : ℕ) → a ≤ b → leb a b ≡ true
 up-to a b is = grind only is
 
-past : (a b : ℕ) → b < a → leb a b ≡ false
+pub past : (a b : ℕ) → b < a → leb a b ≡ false
 past a b is = grind only is
 
 -- ---- Parts from the front
 
-take-front : (a b : List ℕ) → take (length a) (a ++ b) ≡ a
+pub take-front : (a b : List ℕ) → take (length a) (a ++ b) ≡ a
 take-front [] _ = refl
 take-front (x ∷ a) b = ap (λ it. x ∷ it) (take-front a b)
 
-drop-front : (a b : List ℕ) → drop (length a) (a ++ b) ≡ b
+pub drop-front : (a b : List ℕ) → drop (length a) (a ++ b) ≡ b
 drop-front [] _ = refl
 drop-front (_ ∷ a) b = drop-front a b
 
-taken-front : (n : ℕ) (a b : List ℕ) → n ≡ length a → taken n (a ++ b) ≡ some (a, b)
+pub taken-front : (n : ℕ) (a b : List ℕ) → n ≡ length a → taken n (a ++ b) ≡ some (a, b)
 taken-front n a b is =
   ap (λ n. taken n (a ++ b)) is
     ∙ ap (λ it. cond it (some (take (length a) (a ++ b), drop (length a) (a ++ b))) none) (up-to (length a) (length (a ++ b)) (let it = length-append a b in omega it))
     ∙ (λ i. some (take-front a b i, drop-front a b i))
 
-word-back : (n : ℕ) (rest : List ℕ) → n < 4294967296 → word_in (little_endian 4 n ++ rest) ≡ some (n, rest)
+pub word-back : (n : ℕ) (rest : List ℕ) → n < 4294967296 → word_in (little_endian 4 n ++ rest) ≡ some (n, rest)
 word-back n rest small =
   ap (λ it. on_some it (λ it. some (of_little_endian it.0, it.1))) (taken-front 4 (little_endian 4 n) rest refl)
     ∙ ap (λ n. some (n, rest)) (let it : of_little_endian (little_endian 4 n) ≡ n = omega small in it)
 
-tail-short : (a b : List ℕ) → length b ≤ length (a ++ b)
+pub tail-short : (a b : List ℕ) → length b ≤ length (a ++ b)
 tail-short a b = let it = length-append a b in omega it
 
 -- ---- Lengths
@@ -233,7 +233,7 @@ written-block block out good =
 
 -- ---- Checksums
 
-sum-small : (bytes : List ℕ) → xxh32 bytes < 4294967296
+pub sum-small : (bytes : List ℕ) → xxh32 bytes < 4294967296
 unfolding xxh_finish
 sum-small bytes = small _
   where
@@ -246,7 +246,7 @@ sum-small bytes = small _
       let two = low32 (bit_xor one (one / 2 ^ 13) * 3266489917) in
       bit_xor-lt-two-pow 32 two (two / 2 ^ 16) (low (bit_xor one (one / 2 ^ 13) * 3266489917)) (let it = low (bit_xor one (one / 2 ^ 13) * 3266489917) in omega it)
 
-sum-after : (summed : Bool) (body rest : List ℕ) → after_sum summed body (cond summed (little_endian 4 (xxh32 body)) [] ++ rest) ≡ some rest
+pub sum-after : (summed : Bool) (body rest : List ℕ) → after_sum summed body (cond summed (little_endian 4 (xxh32 body)) [] ++ rest) ≡ some rest
 sum-after false _ _ = refl
 sum-after true body rest =
   ap (λ it. on_some it (λ sum. cond (eqb sum.0 (xxh32 body)) (some sum.1) none)) (word-back (xxh32 body) rest (sum-small body))
@@ -343,11 +343,11 @@ chunks-back (suc steps) flags max expected before (chunk ∷ rest) tail small (g
 
 -- ---- Frames
 
-same-back : (bytes : List ℕ) → same_bytes bytes bytes ≡ true
+pub same-back : (bytes : List ℕ) → same_bytes bytes bytes ≡ true
 same-back [] = refl
 same-back (byte ∷ rest) = λ i. same-as byte byte refl i && same-back rest i
 
-max-small : (code max : ℕ) → max_of code ≡ some max → max ≤ 4194304
+pub max-small : (code max : ℕ) → max_of code ≡ some max → max ≤ 4194304
 max-small code max = by (eqb code 64) (eqb code 80) (eqb code 96) (eqb code 112)
   where
     by : (a b c d : Bool) → cond a (some 65536) (cond b (some 262144) (cond c (some 1048576) (cond d (some 4194304) none))) ≡ some max → max ≤ 4194304
@@ -405,7 +405,10 @@ pub encode-encode_block-returns-clause-read : encode-encode_block-returns-clause
 encode-encode_block-returns-clause-read known = written-block _ _ (encode-encode_block-returns-clause-format known)
 
 pub encode-encode_block_at-returns-clause-read : encode-encode_block_at-returns-clause-read-goal {𝓁}
-encode-encode_block_at-returns-clause-read known = written-block _ _ (encode-encode_block_at-returns-clause-format known)
+encode-encode_block_at-returns-clause-read known = written-block _ _ (elim known.if-level-lt2.branch [
+    inl way ↦ subst (λ it. IsBlock 0 [] it known.args.input.now) (sym way.value-is) way.encode_block.ensures.format
+  | inr way ↦ subst (λ it. IsBlock 0 [] it known.args.input.now) (sym way.value-is) way.encode_from.ensures.value
+  ])
 
 pub encode-frame-returns-clause-read : encode-frame-returns-clause-read-goal {𝓁}
 encode-frame-returns-clause-read known = written-frame _ _ (encode-frame-returns-clause-format known)

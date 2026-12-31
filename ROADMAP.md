@@ -10,7 +10,7 @@ The original tools and their format documents are the reference: zlib, `snappy`,
 | GZIP | Read members together, separately or in pieces, write and [read](API.md#gzip-member-metadata) names, timestamps and comments, levels 0 to 9 | |
 | zlib, plain DEFLATE | Reading and writing, levels 0 to 9, dictionaries, one zlib stream with unread suffix, reading and writing in pieces | |
 | Snappy | Blocks, frames with checksums and incremental writing and reading with a total read limit | Blocks below 4 GiB |
-| LZ4 | Blocks and frames, levels 1 to 9, checksums, incremental writing and reading frame sequences including skippable frames, reading in pieces, raw block and frame reads with a dictionary | No writing with a dictionary |
+| LZ4 | Blocks and frames, levels 1 to 9, checksums, incremental writing and reading frame sequences including skippable frames, reading in pieces, raw blocks and frames with a dictionary, in both directions | No writing in pieces with a dictionary |
 | Zstandard | Reading and writing, levels 1 to 9 and 10 to 15, individual or concatenated frames including skippable records, reading and writing in pieces, dictionaries, checksums when reading and optional checksums when writing | Writing in pieces has no dictionary, explicit windows up to 512 MiB |
 | Errors | `checked` readers for every format above except framed Snappy, with budgets for output, window, header fields and frames | No Brotli |
 | Dictionaries | Made from samples, as plain content for every format that takes one | No Zstandard tables |
@@ -28,6 +28,6 @@ Checksums can continue across chunks with one 32-bit value each.
 ## Next
 
 1. Compress larger Brotli assets across blocks, with a search for matches, and support incremental reading with bounded history.
-2. Dictionaries for writing LZ4 and for writing Zstandard in pieces, and Zstandard tables in a dictionary made from samples.
+2. Dictionaries for writing LZ4 and Zstandard in pieces, and Zstandard tables in a dictionary made from samples.
 3. Faster writing at the high levels.
 4. Zstandard levels above 9 with a dictionary and in pieces, and blocks that end where the data changes.

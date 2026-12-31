@@ -1,0 +1,75 @@
+//! Writing LZ4 with a dictionary, and reading it back.
+use compression::lz4;
+
+/// Bytes with no pattern to copy.
+fn noise(len: usize, mut state: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    while out.len() < len {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        out.push((state >> 40) as u8);
+    }
+    out
+}
+
+fn hex(name: &str, bytes: &[u8]) {
+    let mut line = String::new();
+    for byte in bytes { line.push_str(&format!("{:02x}", *byte)); }
+    println!("{} {}", name, line);
+}
+
+fn both(dictionary: &[u8], input: &[u8], level: u32) -> usize {
+    let block = lz4::encode_block_with(dictionary, input, level);
+    assert_eq!(lz4::decode_block_with(dictionary, &block, input.len()).unwrap(), input);
+    let mut shortest = usize::MAX;
+    for id in [None, Some(0u32), Some(0xfedc_ba98)] {
+        let frame = lz4::encode_frame_with(dictionary, id, input, level);
+        assert_eq!(lz4::decode_frame_with(dictionary, id, &frame, input.len()).unwrap(), input);
+        if input.len() > 0 { assert!(lz4::decode_frame_with(dictionary, id, &frame, input.len() - 1).is_none()); }
+        if id.is_some() {
+            assert!(lz4::decode_frame_with(dictionary, Some(7), &frame, input.len()).is_none());
+            assert!(lz4::decode_frame_with(dictionary, None, &frame, input.len()).is_none());
+        }
+        if frame.len() < shortest { shortest = frame.len(); }
+    }
+    shortest
+}
+
+fn main() {
+    // A record that starts with the last 600 bytes of the dictionary.
+    let dictionary = noise(3000, 1);
+    let mut record = dictionary[2400..].to_vec();
+    record.extend_from_slice(b" and a tail of its own");
+    for level in 0..11u32 {
+        assert!(both(&dictionary, &record, level) < 80);
+        assert!(lz4::encode_frame_at(&record, level).len() > 600);
+    }
+    // Without the dictionary, or with another one, the frame is refused.
+    let frame = lz4::encode_frame_with(&dictionary, None, &record, 9);
+    assert!(lz4::decode_frame_within(&frame, 10000).is_none());
+    assert!(lz4::decode_frame_with(&noise(3000, 2), None, &frame, 10000).is_none());
+
+    // Sizes around the shortest block with a copy, and an empty input or dictionary.
+    for size in [0usize, 1, 4, 5, 11, 12, 13, 14, 40, 600] {
+        both(&dictionary, &record[..size], 9);
+        both(&[], &record[..size], 9);
+        both(&dictionary[..size], &record, 2);
+    }
+    // Only the last 65,535 bytes of a dictionary count.
+    let long = noise(70000, 3);
+    assert!(both(&long, &long[4465..5265], 9) < 60);
+    assert!(both(&long, &long[3000..3800], 9) > 800);
+    // Every block of a longer frame can copy from the dictionary.
+    let mut many = Vec::new();
+    for i in 0..120usize { many.extend_from_slice(&dictionary[i * 20..i * 20 + 600]); }
+    assert!(many.len() > 65536);
+    both(&dictionary, &many, 3);
+
+    hex("dictionary", &dictionary);
+    hex("record", &record);
+    hex("plain", &lz4::encode_frame_with(&dictionary, None, &record, 9));
+    hex("named", &lz4::encode_frame_with(&dictionary, Some(77), &record, 1));
+    hex("block", &lz4::encode_block_with(&dictionary, &record, 9));
+    hex("many", &many);
+    hex("manyframe", &lz4::encode_frame_with(&dictionary, None, &many, 9));
+    println!("ok lz4 dictionary writer");
+}

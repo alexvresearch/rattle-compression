@@ -8,4 +8,11 @@ fn main() {
     assert!(lz4::decode_block(&block, 12).is_none());
     let record = lz4::decode_block_with(previous, &block, 128).unwrap();
     assert_eq!(record, b"Oslo,18,120\n");
+
+    // A typical message as the dictionary for a new one.
+    let typical = b"{\"sensor\":\"station-04\",\"celsius\":18,\"time\":\"2026-05-01T12:00:00Z\"}";
+    let message = b"{\"sensor\":\"station-07\",\"celsius\":21,\"time\":\"2026-05-01T13:00:00Z\"}";
+    let packed = lz4::encode_frame_with(typical, None, message, 9);
+    assert_eq!(lz4::decode_frame_with(typical, None, &packed, 128).unwrap(), message);
+    println!("{} bytes, {} with the dictionary", lz4::encode_frame(message).len(), packed.len());
 }

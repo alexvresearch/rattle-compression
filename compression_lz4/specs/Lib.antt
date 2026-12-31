@@ -85,10 +85,10 @@ IsBlock history before block after = (pieces : List Piece) × (literals : List �
   × (block ≡ pieces_bytes pieces ++ literal_bytes low literals) × Reaches history before pieces
   × (after ≡ replayed before pieces ++ literals) × EndsWell (last_copy before pieces) (length literals) (length after)
 
--- A part of a block: it stands for the first `anchor` bytes of the input.
-abbrev pub Begun : (input : List ℕ) → (anchor : ℕ) → (block : List ℕ) → Type 0
-Begun input anchor block = (pieces : List Piece) × (block ≡ pieces_bytes pieces) × Reaches 0 [] pieces × (replayed [] pieces ≡ take anchor input)
-  × EndsWell (last_copy [] pieces) (length input - anchor) (length input)
+-- A part of a block for what comes from `from` on: it stands for the input up to `anchor`.
+abbrev pub Begun : (input : List ℕ) → (from anchor : ℕ) → (block : List ℕ) → Type 0
+Begun input from anchor block = (pieces : List Piece) × (block ≡ pieces_bytes pieces) × Reaches 0 (take from input) pieces
+  × (replayed (take from input) pieces ≡ take anchor input) × EndsWell (last_copy (take from input) pieces) (length input - anchor) (length input)
 
 -- A copy of these many bytes for the place `pos`, from an earlier one that an offset can reach.
 abbrev pub IsCopy : List ℕ → (start pos count : ℕ) → Type 0
@@ -433,6 +433,39 @@ frame_with dictionary id text limit = elim (declared text) as (λ _. Option (Lis
     some size ↦ cond (ltb limit size) none (seeded_frame false (history_tail dictionary) id size text)
   | none ↦ seeded_frame true (history_tail dictionary) id limit text
   ]
+
+-- A block of a frame after `seed`, with the bytes that it adds. Only the seed is before it.
+abbrev pub SeededPart : (seed : List ℕ) → (max : ℕ) → Chunk → Type 0
+SeededPart seed max (stored, body, added) =
+    ((stored ≡ true) ⊎ (1 ≤ length body)) × (length body ≤ max) × (length added ≤ max)
+  × cond stored (added ≡ body) (IsBlock 0 seed body (seed ++ added))
+
+abbrev pub SeededParts : (seed : List ℕ) → (max : ℕ) → List Chunk → Type 0
+SeededParts _ _ [] = ⊤
+SeededParts seed max (part ∷ rest) = SeededPart seed max part × SeededParts seed max rest
+
+abbrev pub all_added : List Chunk → List ℕ
+all_added [] = []
+all_added (part ∷ rest) = part.2 ++ all_added rest
+
+abbrev pub SeededBlock : (seed : List ℕ) → (max : ℕ) → (old new block : List ℕ) → Type 0
+SeededBlock seed max old new block =
+  (stored : Bool) × (body : List ℕ) × (new ≡ old ++ chunk_bytes false (stored, body, block)) × SeededPart seed max (stored, body, block)
+
+-- Independent blocks, the content's size and checksum, and an identifier if there is one.
+abbrev pub seeded_flags : Option ℕ → ℕ
+seeded_flags id = elim id [ none ↦ 108 | some _ ↦ 109 ]
+
+abbrev pub seeded_fields : Option ℕ → (code size : ℕ) → List ℕ
+seeded_fields id code size = seeded_flags id ∷ (code ∷ (little_endian 8 size ++ elim id [ none ↦ [] | some it ↦ little_endian 4 it ]))
+
+abbrev pub seeded_header : Option ℕ → (code size : ℕ) → List ℕ
+seeded_header id code size = little_endian 4 407708164 ++ (seeded_fields id code size ++ [ xxh32 (seeded_fields id code size) / 256 % 256 ])
+
+abbrev pub IsSeededFrame : (seed : List ℕ) → Option ℕ → (frame out : List ℕ) → Type 0
+IsSeededFrame seed id frame out = (code : ℕ) × (max : ℕ) × (parts : List Chunk) × (max_of code ≡ some max) × (max ≤ 4194304)
+  × (frame ≡ seeded_header id code (length out) ++ (chunks_bytes false parts ++ (little_endian 4 0 ++ little_endian 4 (xxh32 out))))
+  × SeededParts seed max parts × (out ≡ all_added parts)
 
 -- The streaming writer uses independent 64 KiB blocks with no declared
 -- content size. Only the descriptor has a checksum.

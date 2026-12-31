@@ -4,7 +4,7 @@ mod Blocks {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
-from Rattle.compression_lz4.crate.needs use encode-earlier-returns-clause-found-goal, encode-encode_block-loop-pos-preserved-2-goal, encode-encode_block-returns-clause-format-goal, encode-encode_block_at-loop-pos-preserved-3-goal, encode-encode_block_at-returns-clause-format-goal, encode-extra-loop-n-preserved-goal, encode-extra-returns-goal, encode-run-loop-pos-preserved-goal, word-returns-clause-bytes-goal, word-returns-goal
+from Rattle.compression_lz4.crate.needs use encode-earlier-returns-clause-found-goal, encode-encode_block-loop-pos-preserved-2-goal, encode-encode_block-returns-clause-format-goal, encode-encode_from-loop-pos-preserved-3-goal, encode-encode_from-returns-goal, encode-extra-loop-n-preserved-goal, encode-extra-returns-goal, encode-run-loop-pos-preserved-goal, word-returns-clause-bytes-goal, word-returns-goal
 from Rattle.compression_lz4.crate.proofs.Older {𝓁} use older-at, older-later
 from Rattle.compression_lz4.specs use Begun, EndsWell, IsBlock, Piece, Reaches, SameRun, after_piece, copied, last_copy, length_bytes, literal_bytes, piece_bytes, pieces_bytes, replayed, summands
 from RattleGenerated.Prelude use ⊤
@@ -201,24 +201,25 @@ copied-on input offset at (suc count) far room same =
         transport (λ k. get_or input ((let it : at + suc i ≡ at + 1 + i = omega in it) k) 0 ≡ get_or input ((let it : n + suc i ≡ at + 1 + offset + i = omega in it) k) 0) (same (suc i) (omega small)) in
   ap (copied offset count) moved ∙ copied-on input offset (at + 1) count far (omega room) later ∙ ap (λ k. take k input) (let it : at + 1 + offset + count ≡ n + suc count = omega in it)
 
-begun-more : (input : List ℕ) (anchor pos at len : ℕ) (block : List ℕ) → Begun input anchor block → anchor ≤ pos → pos + 12 ≤ length input → at < pos → pos ≤ at + 65535 → 4 ≤ len → pos + len + 5 ≤ length input → SameRun input at pos len
-  → Begun input (pos + len) (block ++ piece_bytes (take (pos - anchor) (drop anchor input), pos - at, len - 4))
-begun-more input anchor pos at len block (pieces, block-is, reaches, read, _) after room before near least fits same =
+begun-more : (input : List ℕ) (from anchor pos at len : ℕ) (block : List ℕ) → Begun input from anchor block → anchor ≤ pos → pos + 12 ≤ length input → at < pos → pos ≤ at + 65535 → 4 ≤ len → pos + len + 5 ≤ length input → SameRun input at pos len
+  → Begun input from (pos + len) (block ++ piece_bytes (take (pos - anchor) (drop anchor input), pos - at, len - 4))
+begun-more input from anchor pos at len block (pieces, block-is, reaches, read, _) after room before near least fits same =
+  let start = take from input in
   let literals = take (pos - anchor) (drop anchor input) in
   let piece : Piece = (literals, pos - at, len - 4) in
   let long : length literals ≡ pos - anchor = long-take (drop anchor input) (pos - anchor) (let it = long-drop input anchor in omega (it, after, room)) in
-  let read-long : length (replayed [] pieces) ≡ anchor = ap length read ∙ long-take input anchor (omega (after, room)) in
-  let up-to : replayed [] pieces ++ literals ≡ take pos input = ap (λ it. it ++ literals) read ∙ take-on input anchor (pos - anchor) ∙ ap (λ n. take n input) (let it : anchor + (pos - anchor) ≡ pos = omega after in it) in
+  let read-long : length (replayed start pieces) ≡ anchor = ap length read ∙ long-take input anchor (omega (after, room)) in
+  let up-to : replayed start pieces ++ literals ≡ take pos input = ap (λ it. it ++ literals) read ∙ take-on input anchor (pos - anchor) ∙ ap (λ n. take n input) (let it : anchor + (pos - anchor) ≡ pos = omega after in it) in
   let place : pos ≡ at + (pos - at) = omega before in
   let run : SameRun input at (at + (pos - at)) len = subst (λ n. SameRun input at n len) place same in
   let copy = copied-on input (pos - at) at len (omega before) (omega (place, fits)) run in
-  let whole : after_piece (replayed [] pieces) piece ≡ take (pos + len) input =
+  let whole : after_piece (replayed start pieces) piece ≡ take (pos + len) input =
         (λ i. copied (pos - at) ((let it : len - 4 + 4 ≡ len = omega least in it) i) ((up-to ∙ ap (λ n. take n input) place) i)) ∙ copy ∙ ap (λ n. take (n + len) input) (sym place) in
   ( pieces ++ [ piece ]
   , ap (λ it. it ++ piece_bytes piece) block-is ∙ sym (pieces-more pieces piece)
-  , reaches-more 0 [] pieces piece reaches (omega before, omega (before, near), omega (read-long, long, after))
-  , replayed-more [] pieces piece ∙ whole
-  , subst (λ it. EndsWell it (length input - (pos + len)) (length input)) (sym (last-more [] pieces piece)) (omega fits, omega (read-long, long, after, room)) )
+  , reaches-more 0 start pieces piece reaches (omega before, omega (before, near), omega (read-long, long, after))
+  , replayed-more start pieces piece ∙ whole
+  , subst (λ it. EndsWell it (length input - (pos + len)) (length input)) (sym (last-more start pieces piece)) (omega fits, omega (read-long, long, after, room)) )
 
 pub encode-encode_block-loop-pos-preserved-2 : encode-encode_block-loop-pos-preserved-2-goal {𝓁}
 encode-encode_block-loop-pos-preserved-2 known =
@@ -228,7 +229,7 @@ encode-encode_block-loop-pos-preserved-2 known =
   let long : known.len-then-len-ge13.result ≡ length input = known.len-then-len-ge13.ensures.value in
   let many : 13 ≤ length input = subst (λ n. 13 ≤ n) known.len.ensures.value known.if-len-ge13.is in
   let room : now.pos + 12 ≤ length input = omega (known.loop-pos-test.is, long, many) in
-  let made = begun-more input now.anchor now.pos known.in-Some.field-0 known.run-len.result now.out now.invariant.begun now.invariant.placed.0 room before near known.run-len.ensures.long known.run-len.ensures.room known.run-len.ensures.same in
+  let made = begun-more input 0 now.anchor now.pos known.in-Some.field-0 known.run-len.result now.out now.invariant.begun now.invariant.placed.0 room before near known.run-len.ensures.long known.run-len.ensures.room known.run-len.ensures.same in
   let slice : known.index.result.now ≡ take (now.pos - now.anchor) (drop now.anchor input) = grind (auto, known.index.ensures.value, cut input now.anchor now.pos now.invariant.placed.0) in
   let out-is : known.borrow-piece.new ≡ now.out ++ piece_bytes (take (now.pos - now.anchor) (drop now.anchor input), now.pos - known.in-Some.field-0, known.run-len.result - 4) =
         known.piece.ensures.value ∙ ap (λ it. now.out ++ piece_bytes (it, now.pos - known.in-Some.field-0, known.run-len.result - 4)) slice in
@@ -236,16 +237,16 @@ encode-encode_block-loop-pos-preserved-2 known =
     slots = known.earlier-at.ensures.slots;
     older = older-later (now.pos + 1) known.borrow-earlier.new known.pos.result (omega (known.pos.is, known.run-len.ensures.long)) known.earlier-at.ensures.older;
     placed = (omega, omega (known.pos.is, known.run-len.ensures.room));
-    begun = transport (λ i. Begun input (sym known.pos.is i) (sym out-is i)) made;
+    begun = transport (λ i. Begun input 0 (sym known.pos.is i) (sym out-is i)) made;
   }
 
 pub encode-encode_block-returns-clause-format : encode-encode_block-returns-clause-format-goal {𝓁}
 encode-encode_block-returns-clause-format known =
   let input = known.args.input.now in
   let anchor = known.if-len-ge13.anchor in
-  let begun : Begun input anchor known.if-len-ge13.out = elim known.if-len-ge13.branch [
-      inl way ↦ transport (λ i. Begun input (sym way.anchor-is i) (sym way.out-is i)) way.loop-pos.invariant.begun
-    | inr way ↦ transport (λ i. Begun input (sym way.anchor-is i) (sym (way.out-is ∙ known.new-out.ensures.value) i)) ([], refl, tt, refl, tt)
+  let begun : Begun input 0 anchor known.if-len-ge13.out = elim known.if-len-ge13.branch [
+      inl way ↦ transport (λ i. Begun input 0 (sym way.anchor-is i) (sym way.out-is i)) way.loop-pos.invariant.begun
+    | inr way ↦ transport (λ i. Begun input 0 (sym way.anchor-is i) (sym (way.out-is ∙ known.new-out.ensures.value) i)) ([], refl, tt, refl, tt)
     ] in
   let (pieces, block-is, reaches, read, ends) = begun in
   let rest : known.index-2.result.now ≡ drop anchor input = grind (auto, known.index-2.ensures.value) in
@@ -255,31 +256,31 @@ encode-encode_block-returns-clause-format known =
   , sym (ap (λ it. it ++ drop anchor input) read ∙ take-all input anchor)
   , subst (λ n. EndsWell (last_copy [] pieces) n (length input)) (sym (long-drop input anchor)) ends )
 
-pub encode-encode_block_at-loop-pos-preserved-3 : encode-encode_block_at-loop-pos-preserved-3-goal {𝓁}
-encode-encode_block_at-loop-pos-preserved-3 known =
+pub encode-encode_from-loop-pos-preserved-3 : encode-encode_from-loop-pos-preserved-3-goal {𝓁}
+encode-encode_from-loop-pos-preserved-3 known =
   let input = known.args.input.now in
   let now = known.loop-pos in
   let (placed, _, begun) = known.loop-pos.invariant in
   let start = known.in-Some.field-0.0 in
   let at = known.in-Some.field-0.1 in
   let (later, (_, (before, near, _, _, _))) = known.find-start.ensures.value known.in-Some.field-0 known.in-Some.is in
-  let long : known.len-then-len-ge13-2.result ≡ length input = known.len-then-len-ge13-2.ensures.value in
-  let many : 13 ≤ length input = subst (λ n. 13 ≤ n) known.len.ensures.value known.if-len-ge13.is in
+  let long : known.len-then-rest-ge13-2.result ≡ length input = known.len-then-rest-ge13-2.ensures.value in
+  let many : 13 ≤ length input = (let long = known.len.ensures.value in let left = known.rest.is in let enough = known.if-rest-ge13.is in omega (long, left, enough)) in
   let after : now.anchor ≤ start = omega only (placed, later) in
   let room : start + 12 ≤ length input = omega only (known.if-start-len.is, long, many) in
-  let made = begun-more input now.anchor start at known.run-len.result now.out begun after room before near known.run-len.ensures.long known.run-len.ensures.room known.run-len.ensures.same in
+  let made = begun-more input known.args.from now.anchor start at known.run-len.result now.out begun after room before near known.run-len.ensures.long known.run-len.ensures.room known.run-len.ensures.same in
   let slice : known.index.result.now ≡ take (start - now.anchor) (drop now.anchor input) = grind (auto, known.index.ensures.value, cut input now.anchor start after) in
   let out-is : known.borrow-piece.new ≡ now.out ++ piece_bytes (take (start - now.anchor) (drop now.anchor input), start - at, known.run-len.result - 4) =
         known.piece.ensures.value ∙ ap (λ it. now.out ++ piece_bytes (it, start - at, known.run-len.result - 4)) slice in
-  (omega, omega (known.pos.is, known.run-len.ensures.room), transport (λ i. Begun input (sym known.pos.is i) (sym out-is i)) made)
+  (omega, omega (known.pos.is, known.run-len.ensures.room), transport (λ i. Begun input known.args.from (sym known.pos.is i) (sym out-is i)) made)
 
-pub encode-encode_block_at-returns-clause-format : encode-encode_block_at-returns-clause-format-goal {𝓁}
-encode-encode_block_at-returns-clause-format known =
+pub encode-encode_from-returns : encode-encode_from-returns-goal {𝓁}
+encode-encode_from-returns known =
   let input = known.args.input.now in
-  let anchor = known.if-len-ge13.anchor in
-  let begun : Begun input anchor known.if-len-ge13.out = elim known.if-len-ge13.branch [
-      inl way ↦ transport (λ i. Begun input (sym way.anchor-is i) (sym way.out-is i)) way.loop-pos.invariant.2
-    | inr way ↦ transport (λ i. Begun input (sym way.anchor-is i) (sym (way.out-is ∙ known.new-out.ensures.value) i)) ([], refl, tt, refl, tt)
+  let anchor = known.if-rest-ge13.anchor in
+  let begun : Begun input known.args.from anchor known.if-rest-ge13.out = elim known.if-rest-ge13.branch [
+      inl way ↦ transport (λ i. Begun input known.args.from (sym way.anchor-is i) (sym way.out-is i)) way.loop-pos.invariant.2
+    | inr way ↦ transport (λ i. Begun input known.args.from (sym way.anchor-is i) (sym (way.out-is ∙ known.new-out.ensures.value) i)) ([], refl, tt, refl, tt)
     ] in
   let (pieces, block-is, reaches, read, ends) = begun in
   let rest : known.index-2.result.now ≡ drop anchor input = grind (auto, known.index-2.ensures.value) in
@@ -287,4 +288,4 @@ encode-encode_block_at-returns-clause-format known =
   , known.literals.ensures.value ∙ (λ i. block-is i ++ literal_bytes 0 (rest i))
   , reaches
   , sym (ap (λ it. it ++ drop anchor input) read ∙ take-all input anchor)
-  , subst (λ n. EndsWell (last_copy [] pieces) n (length input)) (sym (long-drop input anchor)) ends )
+  , subst (λ n. EndsWell (last_copy (take known.args.from input) pieces) n (length input)) (sym (long-drop input anchor)) ends )

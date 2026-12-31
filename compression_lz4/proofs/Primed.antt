@@ -1,0 +1,322 @@
+from RattleGenerated.Prelude use ThisTarget
+-- What the writer makes with a dictionary, the reader takes with the same one.
+mod Primed {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.compression_lz4.crate.needs as needs
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.compression_lz4.crate.proofs.Back {𝓁} use block-back, drop-front, max-small, never, no-such, not-same, past, same-as, same-back, sum-after, tail-short, take-front, taken-front, up-to, word-back
+from Rattle.compression_lz4.crate.proofs.Blocks {𝓁} use cut, joined, long-drop, no-more, take-on
+from Rattle.compression_lz4.crate.proofs.Frames {𝓁} use chunks-more, take-past
+from Rattle.compression_lz4.crate.proofs.Steps {𝓁} use within
+from Rattle.compression_lz4.specs use Chunk, IsBlock, IsSeededFrame, SeededPart, SeededParts, after_sum, all_added, block_out, block_with, chunk_bytes, chunks_bytes, declared, frame_with, history_tail, length_bytes, literal_bytes, pieces_bytes, max_of, named, on, on_some, opened_after, opened_in, same_bytes, seeded_after, seeded_chunks, seeded_end, seeded_fields, seeded_flags, seeded_frame, seeded_header, seeded_in, taken, word_at, word_in, xxh32
+from RattleGenerated.Prelude use Some, ⊤
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_or, length, length-append, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One block
+
+pub block-with-back : (dictionary block input : List ℕ) (limit : ℕ) → IsBlock 0 (history_tail dictionary) block (history_tail dictionary ++ input) → length input ≤ limit
+  → length (history_tail dictionary) + length input ≤ 18446744073709551615 → block_with dictionary block limit ≡ some input
+block-with-back dictionary block input limit good room fits =
+  let seed = history_tail dictionary in
+  let long = length-append seed input in
+  ap (λ it. on_some it (λ out. some (drop (length seed) out))) (block-back 0 (min (length seed + limit) 18446744073709551615) seed block (seed ++ input) good (omega (long, room, fits)))
+    ∙ ap (λ it. some it) (drop-front seed input)
+
+-- A seed that is short enough is all of its own end.
+pub short-tail : (seed : List ℕ) → length seed ≤ 65535 → history_tail seed ≡ seed
+short-tail seed short = ap (λ n. drop n seed) (let it : length seed - 65535 ≡ 0 = omega short in it)
+
+pub tail-length : (dictionary : List ℕ) → length (history_tail dictionary) ≤ 65535
+tail-length dictionary = let it = long-drop dictionary (length dictionary - 65535) in omega it
+
+short-back : (seed block input : List ℕ) (limit : ℕ) → length seed ≤ 65535 → IsBlock 0 seed block (seed ++ input) → length input ≤ limit → length seed + length input ≤ 18446744073709551615
+  → block_with seed block limit ≡ some input
+short-back seed block input limit short good room fits =
+  let same = short-tail seed short in
+  block-with-back seed block input limit (subst (λ it. IsBlock 0 it block (it ++ input)) (sym same) good) room (let it = ap length same in omega (it, fits))
+
+-- ---- Blocks of a frame
+
+part-body : (flags max limit tag : ℕ) (seed out body rest : List ℕ) (it : Option (Option (List ℕ) × List ℕ)) → tag < 4294967296 → 1 ≤ tag → tag % 2147483648 ≡ length body → length body ≤ max
+  → seeded_after flags max limit tag seed out body rest ≡ it
+  → seeded_in flags max limit seed out (little_endian 4 tag ++ (body ++ (cond (on flags 16) (little_endian 4 (xxh32 body)) [] ++ rest))) ≡ it
+part-body flags max limit tag seed out body rest it small some-tag size-is fits after =
+  let sums = cond (on flags 16) (little_endian 4 (xxh32 body)) [] in
+  let text = body ++ (sums ++ rest) in
+  let size = tag % 2147483648 in
+  ap (λ it. on_some it (λ tag. cond (eqb tag.0 0) (some (none, tag.1)) (cond (ltb max (tag.0 % 2147483648)) none (on_some (taken (tag.0 % 2147483648) tag.1) (λ block.
+        on_some (after_sum (on flags 16) block.0 block.1) (λ rest. seeded_after flags max limit tag.0 seed out block.0 rest)))))) (word-back tag text small)
+    ∙ ap (λ it. cond it (some (none, text)) (cond (ltb max size) none (on_some (taken size text) (λ block. on_some (after_sum (on flags 16) block.0 block.1) (λ rest. seeded_after flags max limit tag seed out block.0 rest))))) (not-same tag 0 (λ is. omega (is, some-tag)))
+    ∙ ap (λ it. cond it none (on_some (taken size text) (λ block. on_some (after_sum (on flags 16) block.0 block.1) (λ rest. seeded_after flags max limit tag seed out block.0 rest)))) (within max size (omega (size-is, fits)))
+    ∙ ap (λ it. on_some it (λ block. on_some (after_sum (on flags 16) block.0 block.1) (λ rest. seeded_after flags max limit tag seed out block.0 rest))) (taken-front size body (sums ++ rest) size-is)
+    ∙ ap (λ it. on_some it (λ rest. seeded_after flags max limit tag seed out body rest)) (sum-after (on flags 16) body rest)
+    ∙ after
+
+part-back : (flags max limit : ℕ) (seed out : List ℕ) (part : Chunk) (rest : List ℕ) → on flags 32 ≡ true → length seed ≤ 65535 → length seed ≤ length out → limit ≤ 18446744073709551615 → max ≤ 4194304
+  → SeededPart seed max part → length (out ++ part.2) ≤ limit
+  → seeded_in flags max limit seed out (chunk_bytes (on flags 16) part ++ rest) ≡ some (some (out ++ part.2), rest)
+part-back flags max limit seed out (stored, body, added) rest alone short after most small good room =
+  let sums = cond (on flags 16) (little_endian 4 (xxh32 body)) [] in
+  let tag = length body + cond stored 2147483648 0 in
+  let long = length-append out added in
+  ap (seeded_in flags max limit seed out) (joined (little_endian 4 tag) (body ++ sums) rest ∙ ap (λ it. little_endian 4 tag ++ it) (joined body sums rest)) ∙ by stored good long
+  where
+    by : (stored : Bool) → SeededPart seed max (stored, body, added) → length (out ++ added) ≡ length out + length added
+      → seeded_in flags max limit seed out (little_endian 4 (length body + cond stored 2147483648 0) ++ (body ++ (cond (on flags 16) (little_endian 4 (xxh32 body)) [] ++ rest))) ≡ some (some (out ++ added), rest)
+    by true (_, fits, _, is) long =
+      let tag = length body + 2147483648 in
+      let same = ap length is in
+      part-body flags max limit tag seed out body rest (some (some (out ++ added), rest)) (omega (fits, small)) omega (omega (fits, small)) fits
+        (ap (λ it. cond it (cond (ltb (limit - length out) (length body)) none (some (some (out ++ body), rest)))
+              (on_some (block_with (cond (on flags 32) seed out) body (min max (limit - length out))) (λ more. some (some (out ++ more), rest)))) (up-to 2147483648 tag omega)
+          ∙ ap (λ it. cond it none (some (some (out ++ body), rest))) (within (limit - length out) (length body) (omega (same, long, room)))
+          ∙ ap (λ it. some (some (out ++ it), rest)) (sym is))
+    by false (some-body, fits, high, is) long =
+      let tag = length body + 0 in
+      let one : 1 ≤ length body = elim some-body [ inl it ↦ absurd (no-such (sym it)) | inr it ↦ it ] in
+      part-body flags max limit tag seed out body rest (some (some (out ++ added), rest)) (omega (fits, small)) (omega one) (omega (fits, small)) fits
+        (ap (λ it. cond it (cond (ltb (limit - length out) (length body)) none (some (some (out ++ body), rest)))
+              (on_some (block_with (cond (on flags 32) seed out) body (min max (limit - length out))) (λ more. some (some (out ++ more), rest)))) (past 2147483648 tag (omega (fits, small)))
+          ∙ ap (λ it. on_some (block_with (cond it seed out) body (min max (limit - length out))) (λ more. some (some (out ++ more), rest))) alone
+          ∙ ap (λ it. on_some it (λ more. some (some (out ++ more), rest))) (short-back seed body added (min max (limit - length out)) short is (omega (high, long, room)) (omega (after, long, room, most))))
+
+part-long : (summed : Bool) (part : Chunk) → 4 ≤ length (chunk_bytes summed part)
+part-long summed (stored, body, _) =
+  let it = length-append (little_endian 4 (length body + cond stored 2147483648 0)) (body ++ cond summed (little_endian 4 (xxh32 body)) []) in omega it
+
+parts-back : (steps flags max limit : ℕ) (seed out : List ℕ) (parts : List Chunk) (tail : List ℕ) → on flags 32 ≡ true → length seed ≤ 65535 → length seed ≤ length out → limit ≤ 18446744073709551615 → max ≤ 4194304
+  → SeededParts seed max parts → length (out ++ all_added parts) ≤ limit
+  → length (chunks_bytes (on flags 16) parts ++ (little_endian 4 0 ++ tail)) ≤ steps
+  → seeded_chunks steps flags max limit seed out (chunks_bytes (on flags 16) parts ++ (little_endian 4 0 ++ tail)) ≡ some (out ++ all_added parts, tail)
+parts-back zero flags _ _ _ _ parts tail _ _ _ _ _ _ _ less = absurd (let one = tail-short (chunks_bytes (on flags 16) parts) (little_endian 4 0 ++ tail) in omega (one, less))
+parts-back (suc steps) flags max limit seed out [] tail _ _ _ _ _ _ _ _ =
+  ap (λ it. on_some (on_some it (λ tag. cond (eqb tag.0 0) (some (none, tag.1)) (cond (ltb max (tag.0 % 2147483648)) none (on_some (taken (tag.0 % 2147483648) tag.1) (λ block.
+      on_some (after_sum (on flags 16) block.0 block.1) (λ rest. seeded_after flags max limit tag.0 seed out block.0 rest)))))) (λ it.
+    elim it.0 as (λ _. Option (List ℕ × List ℕ)) [ none ↦ some (out, it.1) | some after ↦ seeded_chunks steps flags max limit seed after it.1 ])) (word-back 0 tail omega)
+    ∙ ap (λ it. some (it, tail)) (sym (no-more out))
+parts-back (suc steps) flags max limit seed out (part ∷ rest) tail alone short after most small (good, more) room less =
+  let bytes = chunk_bytes (on flags 16) part in
+  let next = chunks_bytes (on flags 16) rest ++ (little_endian 4 0 ++ tail) in
+  let same = joined bytes (chunks_bytes (on flags 16) rest) (little_endian 4 0 ++ tail) in
+  let whole = joined out part.2 (all_added rest) in
+  let one = ap length whole in
+  let two = length-append (out ++ part.2) (all_added rest) in
+  let three = length-append out part.2 in
+  let fewer : length next ≤ steps = (let a = ap length same ∙ length-append bytes next in let b = part-long (on flags 16) part in omega (a, b, less)) in
+  ap (seeded_chunks (suc steps) flags max limit seed out) same
+    ∙ ap (λ it. on_some it (λ it. elim it.0 as (λ _. Option (List ℕ × List ℕ)) [ none ↦ some (out, it.1) | some after ↦ seeded_chunks steps flags max limit seed after it.1 ]))
+        (part-back flags max limit seed out part next alone short after most small good (omega (one, two, room)))
+    ∙ parts-back steps flags max limit seed (out ++ part.2) rest tail alone short (omega (three, after)) most small more (omega (one, room)) fewer
+    ∙ ap (λ it. some (it, tail)) whole
+
+-- ---- Headers
+
+head-back : (id : Option ℕ) (code max size : ℕ) (rest : List ℕ) → max_of code ≡ some max → ((it : ℕ) → id ≡ some it → it ≤ 4294967295)
+  → opened_in size id (seeded_header id code size ++ rest) ≡ some ((seeded_flags id, max), rest)
+head-back id code max size rest max-is small = by id small
+  where
+    after : Option ℕ → ℕ × List ℕ → Option ((ℕ × ℕ) × List ℕ)
+    after id magic = elim magic.1 as (λ _. Option ((ℕ × ℕ) × List ℕ)) [
+          [] ↦ none
+        | flags ∷ rest ↦ cond (eqb magic.0 407708164 && (eqb (flags / 64) 1 && not (on flags 2)))
+            (on_some (taken (cond (on flags 8) 10 2 + cond (on flags 1) 4 0) (flags ∷ rest)) (λ fields. opened_after flags size id fields.0 fields.1)) none
+        ]
+
+    checked : (id : Option ℕ) → List ℕ → Option ((ℕ × ℕ) × List ℕ)
+    checked id text = on_some (taken (cond (on (seeded_flags id) 8) 10 2 + cond (on (seeded_flags id) 1) 4 0) text) (λ fields. opened_after (seeded_flags id) size id fields.0 fields.1)
+
+    sums : (id : Option ℕ) → ℕ
+    sums id = xxh32 (seeded_fields id code size) / 256 % 256
+
+    last : (id : Option ℕ) → cond (eqb (sums id) (sums id)) (on_some {B = (ℕ × ℕ) × List ℕ} (max_of code) (λ max. some ((seeded_flags id, max), rest))) none ≡ some ((seeded_flags id, max), rest)
+    last id = ap (λ it. cond it (on_some {B = (ℕ × ℕ) × List ℕ} (max_of code) (λ max. some ((seeded_flags id, max), rest))) none) (same-as (sums id) (sums id) refl)
+      ∙ ap (λ it. on_some {B = (ℕ × ℕ) × List ℕ} it (λ max. some ((seeded_flags id, max), rest))) max-is
+
+    by : (id : Option ℕ) → ((it : ℕ) → id ≡ some it → it ≤ 4294967295) → opened_in size id (seeded_header id code size ++ rest) ≡ some ((seeded_flags id, max), rest)
+    by none _ =
+      let fields = seeded_fields none code size in
+      ap (λ it. on_some it (after none)) (ap word_in (joined (little_endian 4 407708164) (fields ++ [ sums none ]) rest) ∙ word-back 407708164 ((fields ++ [ sums none ]) ++ rest) omega)
+        ∙ ap (checked none) (joined fields [ sums none ] rest)
+        ∙ ap (λ it. on_some it (λ fields. opened_after 108 size none fields.0 fields.1)) (taken-front 10 fields (sums none ∷ rest) refl)
+        ∙ ap (λ it. cond (not it) none (cond (eqb (sums none) (sums none)) (on_some (max_of code) (λ max. some ((108, max), rest))) none)) (same-back (little_endian 8 size))
+        ∙ last none
+    by (some it) small =
+      let id = some it in
+      let fields = seeded_fields id code size in
+      let low = small it refl in
+      let word : word_at fields 10 ≡ it = (let it : of_little_endian (little_endian 4 it) ≡ it = omega low in it) in
+      ap (λ it. on_some it (after id)) (ap word_in (joined (little_endian 4 407708164) (fields ++ [ sums id ]) rest) ∙ word-back 407708164 ((fields ++ [ sums id ]) ++ rest) omega)
+        ∙ ap (checked id) (joined fields [ sums id ] rest)
+        ∙ ap (λ it. on_some it (λ fields. opened_after 109 size id fields.0 fields.1)) (taken-front 14 fields (sums id ∷ rest) refl)
+        ∙ ap (λ b. cond (not b) none (cond (not (eqb (word_at fields 10) it)) none (cond (eqb (sums id) (sums id)) (on_some (max_of code) (λ max. some ((109, max), rest))) none))) (same-back (little_endian 8 size))
+        ∙ ap (λ b. cond (not b) none (cond (eqb (sums id) (sums id)) (on_some (max_of code) (λ max. some ((109, max), rest))) none)) (same-as (word_at fields 10) it word)
+        ∙ last id
+
+size-back : (id : Option ℕ) (code size : ℕ) (rest : List ℕ) → size ≤ 18446744073709551615 → declared (seeded_header id code size ++ rest) ≡ some size
+unfolding declared
+size-back none code size rest small =
+  ap (λ b. cond (b || false) none (some (of_little_endian (little_endian 8 size)))) (within (length (seeded_header none code size ++ rest)) 14 omega)
+    ∙ ap (λ n. some n) (let it : of_little_endian (little_endian 8 size) ≡ size = omega small in it)
+size-back (some it) code size rest small =
+  ap (λ b. cond (b || false) none (some (of_little_endian (little_endian 8 size)))) (within (length (seeded_header (some it) code size ++ rest)) 14 omega)
+    ∙ ap (λ n. some n) (let it : of_little_endian (little_endian 8 size) ≡ size = omega small in it)
+
+-- ---- Frames
+
+pub frame-back : (seed : List ℕ) (id : Option ℕ) (frame out : List ℕ) → IsSeededFrame seed id frame out → ((it : ℕ) → id ≡ some it → it ≤ 4294967295) → length seed ≤ 65535
+  → length seed + length out ≤ 18446744073709551615 → seeded_frame false seed id (length out) frame ≡ some out
+frame-back seed id frame out (code, max, parts, max-is, small, frame-is, good, out-is) known short fits =
+  let size = length out in
+  let zeros = little_endian 4 0 in
+  let sum = little_endian 4 (xxh32 out) in
+  let limit = min (length seed + size) 18446744073709551615 in
+  let rest = chunks_bytes false parts ++ (zeros ++ sum) in
+  let flags = seeded_flags id in
+  let opened = ap (opened_in size id) frame-is ∙ head-back id code max size rest max-is known in
+  let whole = ap (λ it. seed ++ it) out-is in
+  let long = ap length whole in
+  let added = length-append seed out in
+  let (alone, unsummed, checked) = flagged id in
+  let read : seeded_chunks (length rest) flags max limit seed seed rest ≡ some (seed ++ all_added parts, sum) =
+        subst (λ b. seeded_chunks (length (chunks_bytes b parts ++ (zeros ++ sum))) flags max limit seed seed (chunks_bytes b parts ++ (zeros ++ sum)) ≡ some (seed ++ all_added parts, sum)) unsummed
+          (parts-back (length (chunks_bytes (on flags 16) parts ++ (zeros ++ sum))) flags max limit seed seed parts sum alone short omega omega small good (omega (long, added, fits)) omega) in
+  ap (λ it. on_some it (λ head. on_some (seeded_chunks (length head.1) head.0.0 head.0.1 limit seed seed head.1) (λ last. seeded_end false head.0.0 size (drop (length seed) last.0) last.1))) opened
+    ∙ ap (λ it. on_some it (λ last. seeded_end false flags size (drop (length seed) last.0) last.1)) (read ∙ ap (λ it. some (it, sum)) (sym whole))
+    ∙ ap (λ it. seeded_end false flags size it sum) (drop-front seed out)
+    ∙ ap (λ b. cond b (on_some (after_sum (on flags 4) out sum) (λ rest. cond (eqb (length rest) 0) (some out) none)) none) (same-as size size refl)
+    ∙ ap (λ b. on_some (after_sum b out sum) (λ rest. cond (eqb (length rest) 0) (some out) none)) checked
+    ∙ ap (λ it. on_some it (λ rest. cond (eqb (length rest) 0) (some out) none)) (ap (after_sum true out) (sym (no-more sum)) ∙ sum-after true out [])
+  where
+    flagged : (id : Option ℕ) → (on (seeded_flags id) 32 ≡ true) × (on (seeded_flags id) 16 ≡ false) × (on (seeded_flags id) 4 ≡ true)
+    flagged none = (refl, refl, refl)
+    flagged (some _) = (refl, refl, refl)
+
+pub frame-with-back : (dictionary : List ℕ) (id : Option ℕ) (frame out : List ℕ) → IsSeededFrame (history_tail dictionary) id frame out → ((it : ℕ) → id ≡ some it → it ≤ 4294967295)
+  → length (history_tail dictionary) + length out ≤ 18446744073709551615 → frame_with dictionary id frame (length out) ≡ some out
+frame-with-back dictionary id frame out good known fits =
+  let (code, _, parts, _, _, frame-is, _, _) = good in
+  let size = length out in
+  let sized : declared frame ≡ some size = ap declared frame-is ∙ size-back id code size (chunks_bytes false parts ++ (little_endian 4 0 ++ little_endian 4 (xxh32 out))) (omega fits) in
+  ap (λ it. elim it as (λ _. Option (List ℕ)) [ some size ↦ cond (ltb (length out) size) none (seeded_frame false (history_tail dictionary) id size frame) | none ↦ seeded_frame true (history_tail dictionary) id (length out) frame ]) sized
+    ∙ ap (λ b. cond b none (seeded_frame false (history_tail dictionary) id size frame)) (within size size omega)
+    ∙ frame-back (history_tail dictionary) id frame out good known (tail-length dictionary) fits
+
+-- ---- One more block
+
+pub parts-more : (seed : List ℕ) (max : ℕ) (parts : List Chunk) (part : Chunk) → SeededParts seed max parts → SeededPart seed max part → SeededParts seed max (parts ++ [ part ])
+parts-more _ _ [] _ _ good = (good, tt)
+parts-more seed max (_ ∷ rest) part (one, more) good = (one, parts-more seed max rest part more good)
+
+pub added-more : (parts : List Chunk) (part : Chunk) → all_added (parts ++ [ part ]) ≡ all_added parts ++ part.2
+added-more [] part = no-more part.2
+added-more (first ∷ rest) part = ap (λ it. first.2 ++ it) (added-more rest part) ∙ sym (joined first.2 (all_added rest) part.2)
+
+-- ---- The writer's own results
+
+pub encode-after_seed-returns-clause-size : needs.encode-after_seed-returns-clause-size-goal {𝓁}
+encode-after_seed-returns-clause-size known = grind auto
+
+-- A block for the seed and the input together, from the end of the seed on.
+from-seed : (seed input all block : List ℕ) (from : ℕ) → from ≡ length seed → all ≡ seed ++ input → IsBlock 0 (take from all) block all → IsBlock 0 seed block (seed ++ input)
+from-seed seed input all block from from-is all-is good =
+  subst (λ it. IsBlock 0 it block (seed ++ input)) (ap (λ n. take n (seed ++ input)) from-is ∙ take-front seed input) (subst (λ it. IsBlock 0 (take from it) block it) all-is good)
+
+pub encode-encode_block_with-returns-clause-format : needs.encode-encode_block_with-returns-clause-format-goal {𝓁}
+encode-encode_block_with-returns-clause-format known =
+  let seed = known.index-seed.result.now in
+  let seed-is : seed ≡ history_tail known.args.dictionary.now = grind auto in
+  subst (λ it. IsBlock 0 it known.encode_from.result (it ++ known.args.input.now)) seed-is
+    (from-seed seed known.args.input.now known.deref.result.now known.encode_from.result known.len-2.result known.len-2.ensures.value (known.deref.ensures.value ∙ known.after_seed.ensures.value) known.encode_from.ensures.value)
+
+pub encode-encode_block_with-returns-clause-read : needs.encode-encode_block_with-returns-clause-read-goal {𝓁}
+encode-encode_block_with-returns-clause-read known =
+  let seed = known.index-seed.result.now in let input = known.args.input.now in
+  let seed-is : seed ≡ history_tail known.args.dictionary.now = grind auto in
+  block-with-back known.args.dictionary.now known.encode_from.result input (length input) (encode-encode_block_with-returns-clause-format known) omega
+    (let one = ap length known.after_seed.ensures.value ∙ length-append seed input in let two = ap length seed-is in omega (one, two, known.after_seed.ensures.size))
+
+pub encode-seeded_chunk-returns : needs.encode-seeded_chunk-returns-goal {𝓁}
+encode-seeded_chunk-returns known =
+  let seed = known.args.seed.now in
+  let block = known.args.block.now in
+  let packed = known.encode_from-packed.result in
+  let old = known.args.out.old in
+  let (least, most) = known.requires.size in
+  let made : IsBlock 0 seed packed (seed ++ block) = from-seed seed block known.deref.result.now packed known.len.result known.len.ensures.value (known.deref.ensures.value ∙ known.after_seed.ensures.value) known.encode_from-packed.ensures.value in
+  elim known.if-len-len.branch [
+    inl way ↦
+      let shorter : length packed < length block = grind only (way.if-len-len.is, known.len-2.ensures.value, known.len-3.ensures.value) in
+      let tag : little_endian 4 (length packed + 0) ≡ way.to_le_bytes.result = sym (way.to_le_bytes.ensures.value ∙ ap (little_endian 4) (way.len-then-len-len.ensures.value ∙ (let it : length packed ≡ length packed + 0 = omega in it))) in
+      let first : way.borrow-extend_from_slice.new ≡ old ++ way.to_le_bytes.result = grind (auto, way.extend_from_slice.ensures.value) in
+      let second : known.args.out.new ≡ way.borrow-extend_from_slice.new ++ packed = grind (auto, way.extend_from_slice-then-len-len.ensures.value, way.deref-then-len-len.ensures.value) in
+      ( false, packed
+      , second ∙ ap (λ it. it ++ packed) first ∙ joined old way.to_le_bytes.result packed ∙ (λ i. old ++ (sym tag i ++ sym (no-more packed) i))
+      , (inr (some-of seed packed (seed ++ block) made), omega (shorter, most), most, made) )
+  | inr way ↦
+      let tag : little_endian 4 (length block + 2147483648) ≡ way.to_le_bytes-else-len-len.result = sym (way.to_le_bytes-else-len-len.ensures.value ∙ ap (λ n. little_endian 4 (n + 2147483648)) way.len-else-len-len.ensures.value) in
+      let first : way.borrow-extend_from_slice-else-len-len.new ≡ old ++ way.to_le_bytes-else-len-len.result = grind (auto, way.extend_from_slice-else-len-len.ensures.value) in
+      let second : known.args.out.new ≡ way.borrow-extend_from_slice-else-len-len.new ++ block = grind (auto, way.extend_from_slice-else-len-len-2.ensures.value) in
+      ( true, block
+      , second ∙ ap (λ it. it ++ block) first ∙ joined old way.to_le_bytes-else-len-len.result block ∙ (λ i. old ++ (sym tag i ++ sym (no-more block) i))
+      , (inl refl, most, most, refl) )
+  ]
+  where
+    some-of : (seed block after : List ℕ) → IsBlock 0 seed block after → 1 ≤ length block
+    some-of _ block _ (pieces, literals, low, _, block-is, _, _, _) =
+      let long = ap length block-is ∙ length-append (pieces_bytes pieces) (literal_bytes low literals) in
+      let some-literal : length (literal_bytes low literals) ≡ suc (length (length_bytes (length literals) ++ literals)) = refl in
+      omega (long, some-literal)
+
+pub encode-frame_after-loop-pos-preserved : needs.encode-frame_after-loop-pos-preserved-goal {𝓁}
+encode-frame_after-loop-pos-preserved known =
+  let input = known.args.input.now in
+  let (inside, (parts, out-is, good, read)) = known.loop-pos.invariant in
+  let pos = known.loop-pos.pos in
+  let end = known.end.result in
+  let block = known.index.result.now in
+  let header = seeded_header known.args.id known.args.code (length input) in
+  let step : known.min.result ≤ length input - pos = grind only (known.min.ensures.value, known.len-3.ensures.value) in
+  let slice : block ≡ take (end - pos) (drop pos input) = grind (auto, known.index.ensures.value, cut input pos end (omega (known.end.is))) in
+  let (stored, body, added, good-one) = known.seeded_chunk.ensures.value in
+  let part : Chunk = (stored, body, block) in
+  let next : take pos input ++ block ≡ take end input = ap (λ it. take pos input ++ it) slice ∙ take-on input pos (end - pos) ∙ ap (λ n. take n input) (let it : pos + (end - pos) ≡ end = omega (known.end.is) in it) in
+  ( omega (known.end.is, step, inside)
+  , ( parts ++ [ part ]
+    , added ∙ ap (λ it. it ++ chunk_bytes false part) out-is ∙ joined header (chunks_bytes false parts) (chunk_bytes false part) ∙ ap (λ it. header ++ it) (sym (chunks-more false parts part))
+    , parts-more known.args.seed.now known.args.max parts part good good-one
+    , added-more parts part ∙ ap (λ it. it ++ block) read ∙ next ) )
+
+pub encode-frame_after-returns-clause-format : needs.encode-frame_after-returns-clause-format-goal {𝓁}
+encode-frame_after-returns-clause-format known =
+  let input = known.args.input.now in
+  let (_, (parts, out-is, good, read)) = known.loop-pos.invariant in
+  let header = seeded_header known.args.id known.args.code (length input) in
+  let zeros = little_endian 4 0 in
+  let sum = little_endian 4 (xxh32 input) in
+  let first : known.borrow-extend_from_slice.new ≡ known.loop-pos.out ++ zeros = grind (auto, known.extend_from_slice.ensures.value, known.to_le_bytes.ensures.value) in
+  let last : known.to_le_bytes-2.result ≡ sum = known.to_le_bytes-2.ensures.value ∙ ap (little_endian 4) known.checksum.ensures.value in
+  let second : known.borrow-extend_from_slice-2.new ≡ known.borrow-extend_from_slice.new ++ known.to_le_bytes-2.result = grind (auto, known.extend_from_slice-2.ensures.value) in
+  let done : length input ≤ known.loop-pos.pos = subst (λ n. n ≤ known.loop-pos.pos) known.len-2.ensures.value known.loop-pos-test.is in
+  ( known.args.code, known.args.max, parts, known.requires.max, known.requires.range.1
+  , second ∙ (λ i. first i ++ last i) ∙ joined known.loop-pos.out zeros sum ∙ ap (λ it. it ++ (zeros ++ sum)) out-is ∙ joined header (chunks_bytes false parts) (zeros ++ sum)
+  , good
+  , sym (read ∙ take-past input known.loop-pos.pos done) )
+
+pub encode-encode_frame_with-returns-clause-read : needs.encode-encode_frame_with-returns-clause-read-goal {𝓁}
+encode-encode_frame_with-returns-clause-read known fits =
+  let dictionary = known.args.dictionary.now in let id = known.args.id in let input = known.args.input.now in
+  let seed-is : known.index-seed.result.now ≡ history_tail dictionary = grind auto in
+  elim known.if-len-le65536.branch [
+    inl way ↦ ap (λ it. frame_with dictionary id it (length input)) way.value-is
+      ∙ frame-with-back dictionary id way.frame_after.result input (subst (λ it. IsSeededFrame it id way.frame_after.result input) seed-is way.frame_after.ensures.format) way.frame_after.ensures.id fits
+  | inr way ↦ ap (λ it. frame_with dictionary id it (length input)) way.value-is
+      ∙ frame-with-back dictionary id way.frame_after-else-len-le65536.result input (subst (λ it. IsSeededFrame it id way.frame_after-else-len-le65536.result input) seed-is way.frame_after-else-len-le65536.ensures.format) way.frame_after-else-len-le65536.ensures.id fits
+  ]

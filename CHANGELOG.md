@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- [`lz4::encode_frame_with` and `lz4::encode_block_with`](API.md#writing-lz4-with-a-dictionary) write with a dictionary, for `lz4 -D` and this library's readers.
 - [`lz4::SummedFrameWriter`](API.md#incremental-lz4-writing) writes a frame in pieces and ends it with a checksum of the content.
 - [`gzip::describe`](API.md#gzip-member-metadata) reads the name, comment, time and extra field of a GZIP member.
 - [`crc32_combine`, `crc32c_combine` and `adler32_combine`](API.md#checksums) give the checksum of two pieces

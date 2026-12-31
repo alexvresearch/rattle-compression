@@ -5,10 +5,10 @@
 | **GZIP** | Read and write, levels 0 to 9, several members | Also in pieces, one member at a time, names, times and comments |
 | **zlib, plain DEFLATE** | Read and write, levels 0 to 9, preset dictionaries | Also in pieces |
 | **Snappy** | Blocks and framed files | Also framed files in pieces |
-| **LZ4** | Blocks and frames, levels 1 to 9 | Also in pieces, several frames, reading with a dictionary |
+| **LZ4** | Blocks and frames, levels 1 to 9 | Also in pieces, several frames, with a dictionary in both directions |
 | **Zstandard** | Read and write, levels 1 to 9, several frames | Also in pieces, dictionaries, checksums when writing, levels 10 to 15 |
 | **Brotli** | | Read files up to window 24, write stored blocks and small ASCII assets |
-| **Dictionaries from samples** | | For Zstandard, zlib and DEFLATE, and for reading LZ4 |
+| **Dictionaries from samples** | | For Zstandard, zlib, DEFLATE and LZ4 |
 | **Errors that say why** | | Every format except Brotli and framed Snappy |
 | **Parquet pages** | Version 2 pages, levels, INT32 and byte arrays | Also INT64, dictionary indices, lists and checks of header numbers |
 | **CRC32, CRC32C, Adler-32** | One buffer | Also in pieces |

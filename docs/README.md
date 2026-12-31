@@ -55,8 +55,7 @@ let back = zlib::decode_with(common, &packed, 4096).unwrap();
 ```
 
 Put the most common parts last. `zlib` and `raw` write and read with a dictionary.
-[`lz4::decode_frame_with`](../API.md#lz4-frames-with-a-dictionary)
-reads files from `lz4 -D`, and a [`zstd::Dictionary`](../API.md#zstandard-dictionaries)
+So does [`lz4`](../API.md#writing-lz4-with-a-dictionary), like `lz4 -D`, and a [`zstd::Dictionary`](../API.md#zstandard-dictionaries)
 writes and reads frames like `zstd -D`. To make one from old messages, use
 [`dictionary::train`](../API.md#dictionaries-from-samples).
 
@@ -70,8 +69,8 @@ let bytes = zstd::decode_within(&packed, 1 << 30).unwrap();
 ```
 
 This works for files from `gzip`, `zstd`, `lz4` and framed Snappy, and those tools open what
-this library writes. Two kinds aren't read yet: LZ4 files with several frames, as you get from
-`cat a.lz4 b.lz4`, and Zstandard files made with `--ultra --long=30` or more.
+this library writes. LZ4 files with several frames, as you get from `cat a.lz4 b.lz4`, need
+`lz4::decode_frames_within`. Zstandard files made with `--ultra --long=30` or more aren't read yet.
 
 ## Mix formats in one file
 

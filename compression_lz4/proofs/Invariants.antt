@@ -83,14 +83,14 @@ encode-encode_block = record {
     slots : length now.recent ≡ 4096;
     older : specs.Older now.pos now.recent;
     placed : (now.anchor ≤ now.pos) × (now.pos ≤ length now.input.now);
-    begun : specs.Begun now.input.now now.anchor now.out;
+    begun : specs.Begun now.input.now 0 now.anchor now.out;
   };
   loop-pos-measure = λ now. length now.input - now.pos;
 }
 
-abbrev pub encode-encode_block_at : goal.encode-encode_block_at-given {0}
-encode-encode_block_at = record {
-  loop-pos = λ now. (now.anchor ≤ now.pos) × (now.pos ≤ length now.input.now) × specs.Begun now.input.now now.anchor now.out;
+abbrev pub encode-encode_from : goal.encode-encode_from-given {0}
+encode-encode_from = record {
+  loop-pos = λ now. (now.anchor ≤ now.pos) × (now.pos ≤ length now.input.now) × specs.Begun now.input.now now.from now.anchor now.out;
   loop-pos-measure = λ now. length now.input - now.pos;
 }
 
@@ -162,4 +162,12 @@ pieces-impl-Reader-read = record {
   loop-step = λ now. specs.Sound now.self.old × (now.start ≡ length now.args.output.old)
     × pieces.Reads (specs.lz4_to_come now.args.self.old) (specs.lz4_to_come now.self.old) now.input.now now.args.output.old now.output.old now.room;
   loop-step-measure = λ now. specs.ahead_now now.self;
+}
+
+abbrev pub encode-frame_after : goal.encode-frame_after-given {0}
+encode-frame_after = record {
+  loop-pos = λ now. (now.pos ≤ length now.input.now) × ((parts : List specs.Chunk)
+    × (now.out ≡ specs.seeded_header now.id now.code (length now.input.now) ++ specs.chunks_bytes false parts)
+    × specs.SeededParts now.seed.now now.max parts × (specs.all_added parts ≡ take now.pos now.input.now));
+  loop-pos-measure = λ now. length now.input - now.pos;
 }
