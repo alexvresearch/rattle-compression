@@ -29,13 +29,15 @@ against the supported format rules. Readers return `None` on malformed framing.
 A changed payload can still be valid. For example, Brotli stored blocks have
 no checksum, so a flipped bit in a literal can pass through undetected.
 
+[Version 0.3.0](CHANGELOG.md) includes the features marked as available on main.
+
 ## Quick start
 
 You need Docker with Linux x86-64 and AVX2. On Apple silicon it runs under
 translation. You can also [use a compiler that you built](docs/install.md#use-a-compiler-that-you-built).
 
 ```sh
-git clone --branch v0.2.0 https://github.com/alexvresearch/rattle-compression.git
+git clone --branch v0.3.0 https://github.com/alexvresearch/rattle-compression.git
 cd rattle-compression
 ./run
 ```

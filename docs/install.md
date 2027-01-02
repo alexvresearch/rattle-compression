@@ -6,7 +6,7 @@ Use Git, tar and Docker with Linux x86-64 and AVX2 support. On Apple silicon
 the Linux container runs under translation. The community macOS port is untested.
 
 ```sh
-git clone --branch v0.2.0 https://github.com/alexvresearch/rattle-compression.git
+git clone --branch v0.3.0 https://github.com/alexvresearch/rattle-compression.git
 cd rattle-compression
 ./run examples/quickstart.rt
 ```
@@ -78,7 +78,7 @@ In `sample/MODULE.bazel`, declare the local library.
 module(name = "sample")
 
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattle_compression", version = "0.2.0")
+bazel_dep(name = "rattle_compression", version = "0.3.0")
 local_path_override(
     module_name = "rattle_compression",
     path = "../rattle-compression",
@@ -118,4 +118,4 @@ Run `./run prove` in the library checkout to check it.
 
 ## Call the library from proved code
 
-The same target works in a proved library, such as [this small one](../tests/consumer). No public function has a condition. To name terms from the contracts, use `Rattle.compression_codecs.specs`, `Rattle.compression_lz4.specs` or `Rattle.compression_zstd.specs`. On unreleased main, the stored Brotli contracts are in `Rattle.compression_brotli.specs`.
+The same target works in a proved library, such as [this small one](../tests/consumer). No public function has a condition. To name terms from the contracts, use `Rattle.compression_codecs.specs`, `Rattle.compression_lz4.specs` or `Rattle.compression_zstd.specs`. In 0.3.0, the stored Brotli contracts are in `Rattle.compression_brotli.specs`.

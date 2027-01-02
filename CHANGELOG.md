@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - [`lz4::encode_frame_with` and `lz4::encode_block_with`](API.md#writing-lz4-with-a-dictionary) write with a dictionary, for `lz4 -D` and this library's readers.
 - [`lz4::SummedFrameWriter`](API.md#incremental-lz4-writing) writes a frame in pieces and ends it with a checksum of the content.
